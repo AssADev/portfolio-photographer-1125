@@ -1,0 +1,398 @@
+{
+	"fr": {
+		"title": "Tout commence ici",
+		"text": "Envie de réserver une séance photo ou besoin d’un renseignement ? Confiez-moi vos idées et je vous apporterai une réponse rapide et sur-mesure.",
+		"forms": [
+			{
+				"id": "booking",
+				"title": "Réserver une séance photo",
+				"text": "Que ce soit pour un portrait, une séance en couple ou un moment en famille, réservez dès aujourd’hui votre séance photo personnalisée.",
+				"submit": "Soumettre votre réservation",
+				"inputs": [
+					{
+						"type": "text",
+						"name": "identity",
+						"label": "Comment vous appelez-vous ?",
+						"placeholder": "Moi c’est Téo, enchanté"
+					},
+					{
+						"type": "email",
+						"name": "email",
+						"label": "Quel est votre e-mail ?",
+						"placeholder": "Le mien c’est hello@teogravel.com"
+					},
+					{
+						"type": "text",
+						"name": "location",
+						"label": "Où vous situez-vous ?",
+						"placeholder": "Pour ma part, je vadrouille entre Metz et Nancy"
+					},
+					{
+						"type": "datetime",
+						"name": "datetime",
+						"label": "Quelle est la date qui vous conviendrait ?",
+						"placeholder": "J’espère que je n’ai rien prévu ce jour-là..."
+					},
+					{
+						"type": "radios",
+						"name": "services",
+						"label": "Quelle prestation désirez-vous ?",
+						"items": [
+							"Prestation Individuels",
+							"Prestation Animaliers",
+							"Prestation Couples & Familles",
+							"Prestation Événements"
+						]
+					},
+					{
+						"type": "textarea",
+						"name": "message",
+						"label": "Comment imaginez-vous votre séance ?",
+						"placeholder": "Parlez-moi de vous, de vos envies, et donnez-moi un peu de contexte : plus j’en sais, mieux je peux préparer une séance qui vous ressemble"
+					}
+				],
+				"done": {
+					"title": "Votre réservation a bien été transmise",
+					"sub": "Un grand merci {%i}, et à très vite",
+					"text": "Je reviendrai vers vous rapidement pour confirmer votre réservation et finaliser ensemble les détails concernant cette séance photo sur mesure."
+				}
+			},
+			{
+				"id": "professional",
+				"title": "Proposer une collaboration professionnelle",
+				"text": "Un projet professionnel à concrétiser ? Que vous soyez un particulier ou une entreprise, je serai ravi d’en explorer les opportunités à vos côtés.",
+				"submit": "Soumettre votre proposition",
+				"inputs": [
+					{
+						"type": "text",
+						"name": "identity",
+						"label": "Comment vous appelez-vous ?",
+						"placeholder": "Moi c’est Téo, enchanté"
+					},
+					{
+						"type": "email",
+						"name": "email",
+						"label": "Quel est votre e-mail ?",
+						"placeholder": "Le mien c’est hello@teogravel.com"
+					},
+					{
+						"type": "text",
+						"name": "location",
+						"label": "Où vous situez-vous ?",
+						"placeholder": "Pour ma part, je vadrouille entre Metz et Nancy"
+					},
+					{
+						"type": "text",
+						"name": "website",
+						"label": "Votre projet est-il visible en ligne (site, réseaux) ?",
+						"placeholder": "Si oui, partagez-moi le lien de ce dernier"
+					},
+					{
+						"type": "textarea",
+						"name": "message",
+						"label": "Pouvez-vous me décrire votre projet ?",
+						"placeholder": "Présentez-moi votre projet, vos objectifs, ainsi que les éléments essentiels permettant de concevoir une séance adaptée à vos besoins."
+					}
+				],
+				"done": {
+					"title": "Votre proposition a bien été transmise",
+					"sub": "{%i}, merci pour votre confiance ",
+					"text": "Je vous contacterai prochainement afin d’échanger sur votre projet, afin d’élaborer ensemble une collaboration à votre image."
+				}
+			},
+			{
+				"id": "informations and quote",
+				"title": "Obtenir des renseignements, un devis personnalisé ou autre chose",
+				"text": "Une question sur mes services, mes tarifs, ou une idée photo à partager ? Je vous recontacterez avec des réponses claires et un devis pensé pour vous.",
+				"submit": "Soumettre votre demande",
+				"inputs": [
+					{
+						"type": "text",
+						"name": "identity",
+						"label": "Comment vous appelez-vous ?",
+						"placeholder": "Moi c’est Téo, enchanté"
+					},
+					{
+						"type": "email",
+						"name": "email",
+						"label": "Quel est votre e-mail ?",
+						"placeholder": "Le mien c’est hello@teogravel.com"
+					},
+					{
+						"type": "text",
+						"name": "location",
+						"label": "Où vous situez-vous ?",
+						"placeholder": "Pour ma part, je vadrouille entre Metz et Nancy"
+					},
+					{
+						"type": "radios",
+						"name": "quote",
+						"label": "Souhaitez-vous obtenir un devis ?",
+						"items": [
+							"Oui, je souhaite un devis",
+							"Non, ce n’est pas nécessaire"
+						]
+					},
+					{
+						"type": "text",
+						"name": "request",
+						"label": "Quel est le sujet de votre demande ?",
+						"placeholder": "Comment se déroule une séance photo ?"
+					},
+					{
+						"type": "textarea",
+						"name": "message",
+						"label": "Pouvez-vous détailler votre demande ?",
+						"placeholder": "Quelle que soit votre demande, n’hésitez pas à détailler vos besoins et poser vos questions."
+					}
+				],
+				"done": {
+					"title": "Votre demande a bien été transmise",
+					"sub": "C’est noté {%i}, merci à vous",
+					"text": "Je prendrai contact avec vous prochainement afin de clarifier vos besoins et répondre au mieux à vos attentes."
+				}
+			},
+			{
+				"id": "share",
+				"title": "Partager votre expérience",
+				"text": "Votre avis m’intéresse ! Si nous avons déjà collaboré, n’hésitez pas à partager votre ressenti.",
+				"submit": "Soumettre votre expérience",
+				"inputs": [
+					{
+						"type": "text",
+						"name": "identity",
+						"label": "Comment vous appelez-vous ?",
+						"placeholder": "Moi c’est Téo, enchanté"
+					},
+					{
+						"type": "email",
+						"name": "email",
+						"label": "Quel est votre e-mail ?",
+						"placeholder": "Le mien c’est hello@teogravel.com"
+					},
+					{
+						"type": "text",
+						"name": "location",
+						"label": "Où avions-nous réalisé cette séance photo ?",
+						"placeholder": "Rappelez-moi ce décor de rêve"
+					},
+					{
+						"type": "date",
+						"name": "date",
+						"label": "Et c'était à quelle date ?",
+						"placeholder": "Cette journée restera inoubliable"
+					},
+					{
+						"type": "textarea",
+						"name": "message",
+						"label": "Dites-moi tout, comment ça s’est passé ?",
+						"placeholder": "Racontez-moi en détail comment s’est passée votre séance, vos émotions, et vos idées pour la prochaine fois."
+					}
+				],
+				"done": {
+					"title": "Votre expérience a bien été transmise",
+					"sub": "Merci {%i}, votre avis compte beaucoup pour moi",
+					"text": "Je suis reconnaissant que vous ayez pris le temps de partager votre ressenti, ce témoignage est précieux et contribue à faire évoluer mon travail."
+				}
+			}
+		]
+	},
+	"en": {
+		"title": "It all starts here",
+		"text": "Looking to book a photoshoot or need more information? Share your ideas with me, and I’ll provide a prompt, personalized response.",
+		"forms": [
+			{
+				"id": "booking",
+				"title": "Book a photo shoot",
+				"text": "Whether it's for a portrait, a couple's shoot, or a family photo, book your personalized photo session today.",
+				"submit": "Submit your reservation",
+				"inputs": [
+					{
+						"type": "text",
+						"name": "identity",
+						"label": "What's your name?",
+						"placeholder": "My name is Téo, nice to meet you"
+					},
+					{
+						"type": "email",
+						"name": "email",
+						"label": "What's your email?",
+						"placeholder": "Mine is hello@teogravel.com"
+					},
+					{
+						"type": "text",
+						"name": "location",
+						"label": "Where do you stand?",
+						"placeholder": "As for me, I wander between Metz and Nancy"
+					},
+					{
+						"type": "datetime",
+						"name": "datetime",
+						"label": "Which date would suit you?",
+						"placeholder": "I hope I haven't got anything planned for that day..."
+					},
+					{
+						"type": "radios",
+						"name": "services",
+						"label": "Which service would you like?",
+						"items": [
+							"Individual service",
+							"Pets service",
+							"Couples & Families service",
+							"Events service"
+						]
+					},
+					{
+						"type": "textarea",
+						"name": "message",
+						"label": "How do you envisage your session?",
+						"placeholder": "Tell me about yourself, your desires, and give me some context: the more I know, the better I can prepare a session that suits you"
+					}
+				],
+				"done": {
+					"title": "Your booking has been successfully submitted",
+					"sub": "Many thanks {%i}, and see you soon",
+					"text": "I will get back to you shortly to confirm your booking and finalise the details of this bespoke photo shoot together."
+				}
+			},
+			{
+				"id": "professional",
+				"title": "Propose a professional collaboration",
+				"text": "Do you have a professional project you want to bring to fruition? Whether you are an individual or a company, I would be delighted to explore the opportunities with you.",
+				"submit": "Submit your proposal",
+				"inputs": [
+					{
+						"type": "text",
+						"name": "identity",
+						"label": "What's your name?",
+						"placeholder": "My name is Téo, nice to meet you"
+					},
+					{
+						"type": "email",
+						"name": "email",
+						"label": "What's your e-mail?",
+						"placeholder": "Mine is hello@teogravel.com"
+					},
+					{
+						"type": "text",
+						"name": "location",
+						"label": "Where do you stand?",
+						"placeholder": "For my part, I wander between Metz and Nancy"
+					},
+					{
+						"type": "text",
+						"name": "website",
+						"label": "Is your project visible online (website, social media)?",
+						"placeholder": "If so, please share the link with me"
+					},
+					{
+						"type": "textarea",
+						"name": "message",
+						"label": "Can you describe your project to me?",
+						"placeholder": "Tell me about your project, your objectives, and the key elements needed to design a session tailored to your needs."
+					}
+				],
+				"done": {
+					"title": "Your proposal has been successfully submitted",
+					"sub": "{%i}, thank you for your trust",
+					"text": "I will contact you shortly to discuss your project and work together to develop a collaboration that reflects your image."
+				}
+			},
+			{
+				"id": "informations and quote",
+				"title": "Obtain information, a personalised quote or anything else",
+				"text": "Do you have a question about my services or rates, or a photo idea you'd like to share? I will get back to you with clear answers and a quote tailored to your needs.",
+				"submit": "Submit your request",
+				"inputs": [
+					{
+						"type": "text",
+						"name": "identity",
+						"label": "What's your name?",
+						"placeholder": "My name is Téo, nice to meet you"
+					},
+					{
+						"type": "email",
+						"name": "email",
+						"label": "What's your e-mail?",
+						"placeholder": "Mine is hello@teogravel.com"
+					},
+					{
+						"type": "text",
+						"name": "location",
+						"label": "Where do you stand?",
+						"placeholder": "As for me, I wander between Metz and Nancy"
+					},
+					{
+						"type": "radios",
+						"name": "quote",
+						"label": "Would you like to receive a quote?",
+						"items": [
+							"Yes, I would like a quote",
+							"No, it is not necessary"
+						]
+					},
+					{
+						"type": "text",
+						"name": "request",
+						"label": "What's the subject of your request?",
+						"placeholder": "How does a photo shoot work?"
+					},
+					{
+						"type": "textarea",
+						"name": "message",
+						"label": "Could you please elaborate on your request?",
+						"placeholder": "Whatever your request, please do not hesitate to detail your requirements and ask any questions you may have."
+					}
+				],
+				"done": {
+					"title": "Your request has been successfully submitted",
+					"sub": "Noted, {%i}, thank you",
+					"text": "I will contact you shortly to clarify your requirements and best meet your expectations."
+				}
+			},
+			{
+				"id": "share",
+				"title": "Share your experience",
+				"text": "I would love to hear your thoughts! If we have already worked together, please feel free to share your feedback.",
+				"submit": "Submit your experience",
+				"inputs": [
+					{
+						"type": "text",
+						"name": "identity",
+						"label": "What's your name?",
+						"placeholder": "My name is Téo, nice to meet you"
+					},
+					{
+						"type": "email",
+						"name": "email",
+						"label": "What's your e-mail?",
+						"placeholder": "Mine is hello@teogravel.com"
+					},
+					{
+						"type": "text",
+						"name": "location",
+						"label": "Where did we do this photo shoot?",
+						"placeholder": "Remind me of that dream setting"
+					},
+					{
+						"type": "date",
+						"name": "date",
+						"label": "And what was the date?",
+						"placeholder": "This day will remain unforgettable"
+					},
+					{
+						"type": "textarea",
+						"name": "message",
+						"label": "Tell me everything, how did it go?",
+						"placeholder": "Tell me in detail how your session went, how you felt, and your ideas for next time."
+					}
+				],
+				"done": {
+					"title": "Your experience has been successfully submitted",
+					"sub": "Thank you {%i}, your opinion means a lot to me.",
+					"text": "I am grateful that you took the time to share your thoughts. Your feedback is valuable and helps me to improve my work."
+				}
+			}
+		]
+	}
+}

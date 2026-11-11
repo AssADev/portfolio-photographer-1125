@@ -1,0 +1,326 @@
+[
+	{
+		"name": "Carpenter Brut",
+		"slug": "carpenter-brut-10-2026",
+		"cat": "events",
+		"date": "10.2026",
+		"land": true,
+		"ink": [
+			0.98,
+			0.06,
+			0.04
+		]
+	},
+	{
+		"name": "Ghost Dance",
+		"slug": "ghost-dance-10-2026",
+		"cat": "events",
+		"date": "10.2026",
+		"land": false,
+		"ink": [
+			0.1,
+			0.1,
+			0.12
+		]
+	},
+	{
+		"name": "Fredz",
+		"slug": "fredz-10-2026",
+		"cat": "events",
+		"date": "10.2026",
+		"land": false,
+		"ink": [
+			0.04,
+			0.98,
+			0.941
+		]
+	},
+	{
+		"name": "Margot",
+		"slug": "margot-10-2026",
+		"cat": "events",
+		"date": "10.2026",
+		"land": false,
+		"ink": [
+			0.04,
+			0.378,
+			0.98
+		]
+	},
+	{
+		"name": "Suzane",
+		"slug": "suzane-10-2026",
+		"cat": "events",
+		"date": "10.2026",
+		"land": true,
+		"ink": [
+			0.04,
+			0.669,
+			0.98
+		]
+	},
+	{
+		"name": "Miki",
+		"slug": "miki-10-2026",
+		"cat": "events",
+		"date": "10.2026",
+		"land": false,
+		"ink": [
+			0.98,
+			0.207,
+			0.04
+		]
+	},
+	{
+		"name": "Kalika",
+		"slug": "kalika-10-2026",
+		"cat": "events",
+		"date": "10.2026",
+		"land": false,
+		"ink": [
+			0.1,
+			0.1,
+			0.12
+		]
+	},
+	{
+		"name": "Houdi",
+		"slug": "houdi-10-2026",
+		"cat": "events",
+		"date": "10.2026",
+		"land": true,
+		"ink": [
+			0.04,
+			0.435,
+			0.98
+		]
+	},
+	{
+		"name": "Juste Shani",
+		"slug": "juste-shani-10-2026",
+		"cat": "events",
+		"date": "10.2026",
+		"land": false,
+		"ink": [
+			0.04,
+			0.352,
+			0.98
+		]
+	},
+	{
+		"name": "La Rvfleuse",
+		"slug": "la-rvfleuse-10-2026",
+		"cat": "events",
+		"date": "10.2026",
+		"land": true,
+		"ink": [
+			0.1,
+			0.1,
+			0.12
+		]
+	},
+	{
+		"name": "Tiphanie & Umex",
+		"slug": "tiphanie-and-umex-06-2026",
+		"cat": "pets",
+		"date": "06.2026",
+		"land": false,
+		"ink": [
+			0.98,
+			0.53,
+			0.04
+		]
+	},
+	{
+		"name": "Chloé",
+		"slug": "chloe-04-2026",
+		"cat": "events",
+		"date": "04.2026",
+		"land": false,
+		"ink": [
+			0.98,
+			0.328,
+			0.04
+		]
+	},
+	{
+		"name": "Graphy-T",
+		"slug": "graphy-t-04-2026",
+		"cat": "events",
+		"date": "04.2026",
+		"land": false,
+		"ink": [
+			0.98,
+			0.807,
+			0.04
+		]
+	},
+	{
+		"name": "Arøne",
+		"slug": "arone-04-2026",
+		"cat": "events",
+		"date": "04.2026",
+		"land": true,
+		"ink": [
+			0.078,
+			0.04,
+			0.98
+		]
+	},
+	{
+		"name": "François",
+		"slug": "francois-10-2024",
+		"cat": "events",
+		"date": "10.2024",
+		"land": false,
+		"ink": [
+			0.04,
+			0.613,
+			0.98
+		]
+	},
+	{
+		"name": "Adèle & Baptiste",
+		"slug": "adele-and-baptiste-06-2025",
+		"cat": "events",
+		"date": "06.2025",
+		"land": false,
+		"ink": [
+			0.04,
+			0.627,
+			0.98
+		]
+	},
+	{
+		"name": "Tabita",
+		"slug": "tabita-07-2024",
+		"cat": "individual",
+		"date": "07.2024",
+		"land": false,
+		"ink": [
+			0.98,
+			0.421,
+			0.04
+		]
+	},
+	{
+		"name": "Colin & Justine",
+		"slug": "colin-and-justine-11-2024",
+		"cat": "couples",
+		"date": "11.2024",
+		"land": false,
+		"ink": [
+			0.98,
+			0.34,
+			0.04
+		]
+	},
+	{
+		"name": "Amélie & Cloé",
+		"slug": "amelie-and-cloe-08-2024",
+		"cat": "individual",
+		"date": "08.2024",
+		"land": false,
+		"ink": [
+			0.04,
+			0.86,
+			0.98
+		]
+	},
+	{
+		"name": "Audrey",
+		"slug": "audrey-09-2024",
+		"cat": "individual",
+		"date": "09.2024",
+		"land": false,
+		"ink": [
+			0.98,
+			0.387,
+			0.04
+		]
+	},
+	{
+		"name": "Donovan, Émilie, Sandrine & Vanille",
+		"slug": "donovan-emilie-sandrine-and-vanille-10-2024",
+		"cat": "couples",
+		"date": "10.2024",
+		"land": false,
+		"ink": [
+			0.683,
+			0.98,
+			0.04
+		]
+	},
+	{
+		"name": "Jana & Téo",
+		"slug": "jana-and-teo-10-2024",
+		"cat": "couples",
+		"date": "10.2024",
+		"land": false,
+		"ink": [
+			0.04,
+			0.98,
+			0.443
+		]
+	},
+	{
+		"name": "Clélia, Guillaume & Mako",
+		"slug": "clelia-guillaume-and-mako-10-2024",
+		"cat": "pets",
+		"date": "10.2024",
+		"land": false,
+		"ink": [
+			0.1,
+			0.1,
+			0.12
+		]
+	},
+	{
+		"name": "Nasco",
+		"slug": "nasco-12-2024",
+		"cat": "individual",
+		"date": "12.2024",
+		"land": false,
+		"ink": [
+			0.04,
+			0.711,
+			0.98
+		]
+	},
+	{
+		"name": "Léa Kaczala",
+		"slug": "lea-kaczala-05-2025",
+		"cat": "individual",
+		"date": "05.2025",
+		"land": true,
+		"ink": [
+			0.98,
+			0.04,
+			0.148
+		]
+	},
+	{
+		"name": "Maya",
+		"slug": "maya-10-2025",
+		"cat": "individual",
+		"date": "10.2025",
+		"land": true,
+		"ink": [
+			0.98,
+			0.652,
+			0.04
+		]
+	},
+	{
+		"name": "Chloé & Nicolas",
+		"slug": "chloe-and-nicolas-11-2024",
+		"cat": "couples",
+		"date": "11.2024",
+		"land": true,
+		"ink": [
+			0.98,
+			0.672,
+			0.04
+		]
+	}
+]

@@ -1,0 +1,1639 @@
+[
+	{
+		"id": "01",
+		"slug": "carpenter-brut-10-2026",
+		"title": "Carpenter <em>Brut</em>",
+		"cat": "events",
+		"date": {
+			"fr": "Octobre 2026",
+			"en": "October 2026"
+		},
+		"place": {
+			"fr": "L'Autre Canal, Nancy",
+			"en": "L'Autre Canal, Nancy"
+		},
+		"box": [
+			0.3029,
+			0.1479,
+			0.8371,
+			0.9282
+		],
+		"area": 0.204,
+		"all": [
+			[
+				"5980x3987/de45bcbd78/carpenter-brut-teo-gravel-23-10-2026-2.jpg",
+				1.4999
+			],
+			[
+				"3951x5927/f0bcff0a3b/carpenter-brut-teo-gravel-23-10-2026-7.jpg",
+				0.6666
+			],
+			[
+				"3899x2599/4fd9189a8b/carpenter-brut-teo-gravel-23-10-2026-24.jpg",
+				1.5002
+			],
+			[
+				"3203x4804/29e4ff8a35/carpenter-brut-teo-gravel-23-10-2026-6.jpg",
+				0.6667
+			],
+			[
+				"3000x4500/b2c56b1562/carpenter-brut-teo-gravel-23-10-2026-13.jpg",
+				0.6667
+			],
+			[
+				"5816x3877/9f55829c9e/carpenter-brut-teo-gravel-23-10-2026-15.jpg",
+				1.5001
+			],
+			[
+				"3571x5357/f7daa856ec/carpenter-brut-teo-gravel-23-10-2026-23.jpg",
+				0.6666
+			],
+			[
+				"3540x5310/a1032df372/carpenter-brut-teo-gravel-23-10-2026-20.jpg",
+				0.6667
+			],
+			[
+				"3901x5851/8d239031ee/carpenter-brut-teo-gravel-23-10-2026-21.jpg",
+				0.6667
+			],
+			[
+				"4698x3132/73ffae9ca3/carpenter-brut-teo-gravel-23-10-2026-18.jpg",
+				1.5
+			]
+		]
+	},
+	{
+		"id": "02",
+		"slug": "ghost-dance-10-2026",
+		"title": "Ghost <em>Dance</em>",
+		"cat": "events",
+		"date": {
+			"fr": "Octobre 2026",
+			"en": "October 2026"
+		},
+		"place": {
+			"fr": "L'Autre Canal, Nancy",
+			"en": "L'Autre Canal, Nancy"
+		},
+		"box": [
+			0,
+			0.2917,
+			0.8271,
+			1
+		],
+		"area": 0.326,
+		"all": [
+			[
+				"3461x5192/e78ecfc772/ghost-dance-teo-gravel-23-10-2026-2.jpg",
+				0.6666
+			],
+			[
+				"3995x5992/a08e4969d4/ghost-dance-teo-gravel-23-10-2026-11.jpg",
+				0.6667
+			],
+			[
+				"3517x5275/79aadb79aa/ghost-dance-teo-gravel-23-10-2026-1.jpg",
+				0.6667
+			],
+			[
+				"5655x3770/59c7774633/ghost-dance-teo-gravel-23-10-2026-6.jpg",
+				1.5
+			],
+			[
+				"3622x5433/5ea4f42ec4/ghost-dance-teo-gravel-23-10-2026-7.jpg",
+				0.6667
+			],
+			[
+				"3517x5275/ee1bdf3103/ghost-dance-teo-gravel-23-10-2026-13.jpg",
+				0.6667
+			],
+			[
+				"3916x5874/7a791ad307/ghost-dance-teo-gravel-23-10-2026-5.jpg",
+				0.6667
+			],
+			[
+				"5910x3940/f01680dc5e/ghost-dance-teo-gravel-23-10-2026-3.jpg",
+				1.5
+			],
+			[
+				"3234x4851/6461c57452/ghost-dance-teo-gravel-23-10-2026-12.jpg",
+				0.6667
+			],
+			[
+				"3799x5698/3ff2b548f3/ghost-dance-teo-gravel-23-10-2026-10.jpg",
+				0.6667
+			],
+			[
+				"4362x2908/f406ece1c3/ghost-dance-teo-gravel-23-10-2026-8.jpg",
+				1.5
+			],
+			[
+				"3018x4527/aee53d2e11/ghost-dance-teo-gravel-23-10-2026-9.jpg",
+				0.6667
+			],
+			[
+				"3781x5672/0ce75960e0/ghost-dance-teo-gravel-23-10-2026-14.jpg",
+				0.6666
+			]
+		]
+	},
+	{
+		"id": "03",
+		"slug": "fredz-10-2026",
+		"title": "Fredz",
+		"cat": "events",
+		"date": {
+			"fr": "Octobre 2026",
+			"en": "October 2026"
+		},
+		"place": {
+			"fr": "L'Autre Canal, Nancy",
+			"en": "L'Autre Canal, Nancy"
+		},
+		"box": [
+			0.1958,
+			0.1931,
+			0.9135,
+			1
+		],
+		"area": 0.32,
+		"all": [
+			[
+				"2356x3534/f0ddb111c2/fredz-teo-gravel-21-10-2026-20.jpg",
+				0.6667
+			],
+			[
+				"5448x3632/8d2e312126/fredz-teo-gravel-21-10-2026-15.jpg",
+				1.5
+			],
+			[
+				"2394x3591/d606e4d7b4/fredz-teo-gravel-21-10-2026-14.jpg",
+				0.6667
+			],
+			[
+				"3611x5416/5a1ea9b547/fredz-teo-gravel-21-10-2026-2.jpg",
+				0.6667
+			],
+			[
+				"5411x3607/3c0788714b/fredz-teo-gravel-21-10-2026-13.jpg",
+				1.5001
+			],
+			[
+				"3999x5998/bbabfff928/fredz-teo-gravel-21-10-2026-12.jpg",
+				0.6667
+			],
+			[
+				"3140x4710/7ae076fdc7/fredz-teo-gravel-21-10-2026-5.jpg",
+				0.6667
+			],
+			[
+				"4569x3046/8f0bff382f/fredz-teo-gravel-21-10-2026-6.jpg",
+				1.5
+			],
+			[
+				"3383x5075/c41841b260/fredz-teo-gravel-21-10-2026-1.jpg",
+				0.6666
+			],
+			[
+				"5467x3645/c804637067/fredz-teo-gravel-21-10-2026-17.jpg",
+				1.4999
+			],
+			[
+				"3807x5710/8aa6e0ce6f/fredz-teo-gravel-21-10-2026-7.jpg",
+				0.6667
+			],
+			[
+				"3669x5504/f1c383158f/fredz-teo-gravel-21-10-2026-21.jpg",
+				0.6666
+			],
+			[
+				"3203x4804/7194acb4c6/fredz-teo-gravel-21-10-2026-24.jpg",
+				0.6667
+			],
+			[
+				"5599x3733/6e8435eaf1/fredz-teo-gravel-21-10-2026-4.jpg",
+				1.4999
+			]
+		]
+	},
+	{
+		"id": "04",
+		"slug": "margot-10-2026",
+		"title": "Margot",
+		"cat": "events",
+		"date": {
+			"fr": "Octobre 2026",
+			"en": "October 2026"
+		},
+		"place": {
+			"fr": "L'Autre Canal, Nancy",
+			"en": "L'Autre Canal, Nancy"
+		},
+		"box": [
+			0,
+			0.1417,
+			0.9313,
+			1
+		],
+		"area": 0.473,
+		"all": [
+			[
+				"2489x3734/3720810dcd/margot-teo-gravel-21-10-2026-6.jpg",
+				0.6666
+			],
+			[
+				"2583x3875/95f328054a/margot-teo-gravel-21-10-2026-5.jpg",
+				0.6666
+			],
+			[
+				"4073x6110/e475f1996b/margot-teo-gravel-21-10-2026-3.jpg",
+				0.6666
+			],
+			[
+				"3027x4540/b92762e351/margot-teo-gravel-21-10-2026-2.jpg",
+				0.6667
+			],
+			[
+				"3791x5686/80bedba15d/margot-teo-gravel-21-10-2026-4.jpg",
+				0.6667
+			],
+			[
+				"5006x3337/14015577b0/margot-teo-gravel-21-10-2026-9.jpg",
+				1.5001
+			],
+			[
+				"3744x5616/43971d1790/margot-teo-gravel-21-10-2026-7.jpg",
+				0.6667
+			],
+			[
+				"3999x5998/2023e6bfe0/margot-teo-gravel-21-10-2026-1.jpg",
+				0.6667
+			],
+			[
+				"4910x3273/60cee1ec2a/margot-teo-gravel-21-10-2026-8.jpg",
+				1.5002
+			]
+		]
+	},
+	{
+		"id": "05",
+		"slug": "suzane-10-2026",
+		"title": "Suzane",
+		"cat": "events",
+		"date": {
+			"fr": "Octobre 2026",
+			"en": "October 2026"
+		},
+		"place": {
+			"fr": "Nancy Jazz Pulsations, Nancy",
+			"en": "Nancy Jazz Pulsations, Nancy"
+		},
+		"box": [
+			0.46,
+			0.4469,
+			0.5286,
+			0.6795
+		],
+		"area": 0.006,
+		"all": [
+			[
+				"5412x3608/a8ed6ed8d4/suzane-njp-teo-gravel-11.jpg",
+				1.5
+			],
+			[
+				"3744x5616/b0536e050c/suzane-njp-teo-gravel-3.jpg",
+				0.6667
+			],
+			[
+				"2292x3438/29ca0b0260/suzane-njp-teo-gravel-6.jpg",
+				0.6667
+			],
+			[
+				"3148x4722/641c43aef6/suzane-njp-teo-gravel-2.jpg",
+				0.6667
+			],
+			[
+				"4833x3222/b2492467cb/suzane-njp-teo-gravel-8.jpg",
+				1.5
+			],
+			[
+				"4972x3315/935618e672/suzane-njp-teo-gravel-9.jpg",
+				1.4998
+			],
+			[
+				"5322x3548/9d0b7844aa/suzane-njp-teo-gravel-12.jpg",
+				1.5
+			],
+			[
+				"5392x3595/1f394b9a19/suzane-njp-teo-gravel-4.jpg",
+				1.4999
+			],
+			[
+				"5698x3799/5abbcb8b7b/suzane-njp-teo-gravel-1.jpg",
+				1.4999
+			]
+		]
+	},
+	{
+		"id": "06",
+		"slug": "miki-10-2026",
+		"title": "Miki",
+		"cat": "events",
+		"date": {
+			"fr": "Octobre 2026",
+			"en": "October 2026"
+		},
+		"place": {
+			"fr": "Nancy Jazz Pulsations, Nancy",
+			"en": "Nancy Jazz Pulsations, Nancy"
+		},
+		"box": [
+			0.1531,
+			0.2604,
+			0.8146,
+			1
+		],
+		"area": 0.281,
+		"all": [
+			[
+				"3313x4969/72ab024d7a/miki-njp-teo-gravel-2.jpg",
+				0.6667
+			],
+			[
+				"3869x5804/baf82980f2/miki-njp-teo-gravel-8.jpg",
+				0.6666
+			],
+			[
+				"3258x4887/edb2de8b7c/miki-njp-teo-gravel-5.jpg",
+				0.6667
+			],
+			[
+				"3846x5769/d7c1e04a53/miki-njp-teo-gravel-6.jpg",
+				0.6667
+			],
+			[
+				"3763x5645/b9aee730ee/miki-njp-teo-gravel-10.jpg",
+				0.6666
+			]
+		]
+	},
+	{
+		"id": "07",
+		"slug": "kalika-10-2026",
+		"title": "Kalika",
+		"cat": "events",
+		"date": {
+			"fr": "Octobre 2026",
+			"en": "October 2026"
+		},
+		"place": {
+			"fr": "Nancy Jazz Pulsations, Nancy",
+			"en": "Nancy Jazz Pulsations, Nancy"
+		},
+		"box": [
+			0.1042,
+			0.2507,
+			0.7562,
+			1
+		],
+		"area": 0.329,
+		"all": [
+			[
+				"2889x4334/ef078074d1/kalika-njp-teo-gravel-3.jpg",
+				0.6666
+			],
+			[
+				"4128x6192/8f967fed9a/kalika-njp-teo-gravel-5.jpg",
+				0.6667
+			],
+			[
+				"3669x5504/2b955b3ffe/kalika-njp-teo-gravel-4.jpg",
+				0.6666
+			],
+			[
+				"3603x5404/9a7974d8f2/kalika-njp-teo-gravel-7.jpg",
+				0.6667
+			],
+			[
+				"1024x1536/ee9af85d8d/kalika-njp-teo-gravel-6.png",
+				0.6667
+			]
+		]
+	},
+	{
+		"id": "08",
+		"slug": "houdi-10-2026",
+		"title": "Houdi",
+		"cat": "events",
+		"date": {
+			"fr": "Octobre 2026",
+			"en": "October 2026"
+		},
+		"place": {
+			"fr": "Nancy Jazz Pulsations, Nancy",
+			"en": "Nancy Jazz Pulsations, Nancy"
+		},
+		"box": [
+			0.1667,
+			0.309,
+			0.875,
+			1
+		],
+		"area": 0.298,
+		"all": [
+			[
+				"3902x5853/37cb703020/houdi-njp-3.jpg",
+				0.6667
+			],
+			[
+				"3622x5433/f6ee153f31/houdi-njp-12.jpg",
+				0.6667
+			],
+			[
+				"3599x5398/2fcc39773f/houdi-njp-1.jpg",
+				0.6667
+			],
+			[
+				"5008x3339/13707e219c/houdi-njp-14.jpg",
+				1.4999
+			],
+			[
+				"3640x5460/4d668dfe24/houdi-njp-17.jpg",
+				0.6667
+			],
+			[
+				"3171x4757/9fbaff51c6/houdi-njp-8.jpg",
+				0.6666
+			],
+			[
+				"3751x5627/be55fd62cd/houdi-njp-10.jpg",
+				0.6666
+			],
+			[
+				"5980x3987/e6da08cabc/houdi-njp-11.jpg",
+				1.4999
+			]
+		]
+	},
+	{
+		"id": "09",
+		"slug": "juste-shani-10-2026",
+		"title": "Juste <em>Shani</em>",
+		"cat": "events",
+		"date": {
+			"fr": "Octobre 2026",
+			"en": "October 2026"
+		},
+		"place": {
+			"fr": "Nancy Jazz Pulsations, Nancy",
+			"en": "Nancy Jazz Pulsations, Nancy"
+		},
+		"box": [
+			0.1344,
+			0.234,
+			0.8688,
+			1
+		],
+		"area": 0.346,
+		"all": [
+			[
+				"3834x5751/65f4a83b28/juste-shani-njp-1.jpg",
+				0.6667
+			],
+			[
+				"1262x1893/3c94b1280d/juste-shani-njp-5.jpg",
+				0.6667
+			],
+			[
+				"3834x5751/5e924294e0/juste-shani-njp-2.jpg",
+				0.6667
+			],
+			[
+				"3814x5721/f63dcbf46d/juste-shani-njp-10.jpg",
+				0.6667
+			],
+			[
+				"4128x6192/6d68329a79/juste-shani-njp-14.jpg",
+				0.6667
+			],
+			[
+				"3613x5419/b45e025e61/juste-shani-njp-15.jpg",
+				0.6667
+			],
+			[
+				"6027x4018/9650b98a8a/juste-shani-njp-21.jpg",
+				1.5
+			],
+			[
+				"3203x4804/14073126d2/juste-shani-njp-9.jpg",
+				0.6667
+			],
+			[
+				"3669x5503/033465ea7d/juste-shani-njp-6.jpg",
+				0.6667
+			]
+		]
+	},
+	{
+		"id": "10",
+		"slug": "la-rvfleuse-10-2026",
+		"title": "La <em>Rvfleuse</em>",
+		"cat": "events",
+		"date": {
+			"fr": "Octobre 2026",
+			"en": "October 2026"
+		},
+		"place": {
+			"fr": "Nancy Jazz Pulsations, Nancy",
+			"en": "Nancy Jazz Pulsations, Nancy"
+		},
+		"box": [
+			0.4219,
+			0.3882,
+			0.4969,
+			0.5458
+		],
+		"area": 0.008,
+		"all": [
+			[
+				"4128x6192/561ead1040/la-rvfleuse-njp-13.jpg",
+				0.6667
+			],
+			[
+				"3853x5780/a877ae6451/la-rvfleuse-njp-10.jpg",
+				0.6666
+			],
+			[
+				"2423x3634/316b8ee4e1/la-rvfleuse-njp-18.jpg",
+				0.6668
+			],
+			[
+				"3109x4663/34e6f03a8d/la-rvfleuse-njp-19.jpg",
+				0.6667
+			],
+			[
+				"3857x5786/006ababfcc/la-rvfleuse-njp-4.jpg",
+				0.6666
+			],
+			[
+				"5604x3736/f172c108ff/la-rvfleuse-njp-7.jpg",
+				1.5
+			],
+			[
+				"2423x3634/694d3960f8/la-rvfleuse-njp-12.jpg",
+				0.6668
+			],
+			[
+				"6192x4128/78dd3c8706/la-rvfleuse-njp-9.jpg",
+				1.5
+			],
+			[
+				"2677x4015/94c4dd2123/la-rvfleuse-njp-1.jpg",
+				0.6667
+			],
+			[
+				"3642x5463/4aeef3e16a/la-rvfleuse-njp-20.jpg",
+				0.6667
+			],
+			[
+				"2203x3305/df2c93443e/la-rvfleuse-njp-21.jpg",
+				0.6666
+			],
+			[
+				"6016x4011/7713b498ec/la-rvfleuse-njp-16.jpg",
+				1.4999
+			]
+		]
+	},
+	{
+		"id": "11",
+		"slug": "tiphanie-and-umex-06-2026",
+		"title": "Tiphanie <em>&</em> Umex",
+		"cat": "pets",
+		"date": {
+			"fr": "Juin 2026",
+			"en": "June 2026"
+		},
+		"place": {
+			"fr": "Nancy, France",
+			"en": "Nancy, France"
+		},
+		"box": [
+			0.1115,
+			0.1986,
+			1,
+			1
+		],
+		"area": 0.594,
+		"all": [
+			[
+				"3611x5416/f240a0704b/tiphanie-umex-11.jpg",
+				0.6667
+			],
+			[
+				"3657x5486/b8b2e9e240/tiphanie-umex-2.jpg",
+				0.6666
+			],
+			[
+				"2846x4269/a6a9eef80b/tiphanie-umex-8.jpg",
+				0.6667
+			],
+			[
+				"3846x5769/629cd1d457/tiphanie-umex-5.jpg",
+				0.6667
+			],
+			[
+				"3563x5345/fd0a4ae0d6/tiphanie-umex-13.jpg",
+				0.6666
+			],
+			[
+				"3611x5416/fe581c2246/tiphanie-umex-4.jpg",
+				0.6667
+			],
+			[
+				"2846x4269/5e9b00c95a/animal-tiphanie-umex-01-06-2026.jpg",
+				0.6667
+			]
+		]
+	},
+	{
+		"id": "12",
+		"slug": "chloe-04-2026",
+		"title": "Chloé",
+		"cat": "events",
+		"date": {
+			"fr": "Avril 2026",
+			"en": "April 2026"
+		},
+		"place": {
+			"fr": "Nancy, France",
+			"en": "Nancy, France"
+		},
+		"box": [
+			0.0781,
+			0.1826,
+			0.9229,
+			1
+		],
+		"area": 0.339,
+		"all": [
+			[
+				"3807x5710/33e721bac4/louis-chloe-25-ans-32.jpg",
+				0.6667
+			],
+			[
+				"5808x3872/f2d2dc7b83/louis-chloe-25-ans-11.jpg",
+				1.5
+			],
+			[
+				"5687x3791/a2098995e7/louis-chloe-25-ans-14.jpg",
+				1.5001
+			],
+			[
+				"5949x3966/ef92aa9349/louis-chloe-25-ans-21.jpg",
+				1.5
+			],
+			[
+				"5792x3861/88184daf1d/louis-chloe-25-ans-8.jpg",
+				1.5001
+			],
+			[
+				"2746x4128/3fdf9b3d36/louis-chloe-25-ans-1.jpg",
+				0.6652
+			],
+			[
+				"3611x5416/cbc6ced23c/louis-chloe-25-ans-31.jpg",
+				0.6667
+			],
+			[
+				"3857x5786/ce5bb540f6/louis-chloe-25-ans-12.jpg",
+				0.6666
+			],
+			[
+				"5608x3739/a5cda5e861/louis-chloe-25-ans-2.jpg",
+				1.4999
+			],
+			[
+				"5273x3515/7de94b9572/louis-chloe-25-ans-24.jpg",
+				1.5001
+			],
+			[
+				"5957x3971/c63944c480/louis-chloe-25-ans-26.jpg",
+				1.5001
+			]
+		]
+	},
+	{
+		"id": "13",
+		"slug": "graphy-t-04-2026",
+		"title": "Graphy-T",
+		"cat": "events",
+		"date": {
+			"fr": "Avril 2026",
+			"en": "April 2026"
+		},
+		"place": {
+			"fr": "L'Autre Canal, Nancy",
+			"en": "L'Autre Canal, Nancy"
+		},
+		"box": [
+			0.2177,
+			0.2813,
+			0.8885,
+			1
+		],
+		"area": 0.272,
+		"all": [
+			[
+				"3728x5592/dc881596b3/graphy-t-2.jpg",
+				0.6667
+			],
+			[
+				"4128x6192/b654c06baa/graphy-t-22.jpg",
+				0.6667
+			],
+			[
+				"5216x3477/8192f05bad/graphy-t-21.jpg",
+				1.5001
+			],
+			[
+				"6192x4128/953b34b67b/graphy-t-8.jpg",
+				1.5
+			],
+			[
+				"5349x3566/fdf2714b4c/graphy-t-11.jpg",
+				1.5
+			],
+			[
+				"6192x4128/d7c9c146bb/graphy-t-17.jpg",
+				1.5
+			],
+			[
+				"5839x3893/d443d27c60/graphy-t-18.jpg",
+				1.4999
+			],
+			[
+				"5569x3713/3a2ee4d444/graphy-t-12.jpg",
+				1.4999
+			],
+			[
+				"3893x5839/68b3021bfa/graphy-t-6.jpg",
+				0.6667
+			],
+			[
+				"5957x3971/36558053bb/graphy-t-16.jpg",
+				1.5001
+			],
+			[
+				"5992x3995/b4fc7aac68/graphy-t-9.jpg",
+				1.4999
+			],
+			[
+				"6192x4128/37d9a9c65c/graphy-t-19.jpg",
+				1.5
+			]
+		]
+	},
+	{
+		"id": "14",
+		"slug": "arone-04-2026",
+		"title": "Arøne",
+		"cat": "events",
+		"date": {
+			"fr": "Avril 2026",
+			"en": "April 2026"
+		},
+		"place": {
+			"fr": "L'Autre Canal, Nancy",
+			"en": "L'Autre Canal, Nancy"
+		},
+		"box": [
+			0.2865,
+			0.2458,
+			0.7312,
+			1
+		],
+		"area": 0.253,
+		"all": [
+			[
+				"3955x5933/7611a781bf/arone-2.jpg",
+				0.6666
+			],
+			[
+				"3717x5575/03bdf76fe8/arone-13.jpg",
+				0.6667
+			],
+			[
+				"5980x3987/3941635267/arone-15.jpg",
+				1.4999
+			],
+			[
+				"4128x6192/a2d34d91d0/arone-1.jpg",
+				0.6667
+			],
+			[
+				"3344x5016/ed58a1c3f1/arone-10.jpg",
+				0.6667
+			],
+			[
+				"5263x3509/ae048d412e/arone-18.jpg",
+				1.4999
+			],
+			[
+				"3987x5980/f99976a7f5/arone-14.jpg",
+				0.6667
+			],
+			[
+				"3975x5963/6cf9d5a55d/arone-16.jpg",
+				0.6666
+			],
+			[
+				"5191x3461/59a774906b/arone-9.jpg",
+				1.4999
+			],
+			[
+				"5804x3869/d4b3a3298b/arone-6.jpg",
+				1.5001
+			],
+			[
+				"5753x3824/642866433b/arone-8.jpg",
+				1.5044
+			],
+			[
+				"3493x5239/d9f7eb7a68/arone-17.jpg",
+				0.6667
+			],
+			[
+				"5910x3940/c2315eef1c/arone-11.jpg",
+				1.5
+			]
+		]
+	},
+	{
+		"id": "15",
+		"slug": "francois-10-2024",
+		"title": "François",
+		"cat": "events",
+		"date": {
+			"fr": "Octobre 2024",
+			"en": "October 2024"
+		},
+		"place": {
+			"fr": "Domaine de Fillières, Avril, France",
+			"en": "Domaine de Fillières, Avril, France"
+		},
+		"box": [
+			0.1156,
+			0.2639,
+			1,
+			1
+		],
+		"area": 0.369,
+		"all": [
+			[
+				"4128x6192/17c330e5ff/anniversaire-de-francois-515.jpg",
+				0.6667
+			],
+			[
+				"6192x4128/491626d262/anniversaire-de-francois-331.jpg",
+				1.5
+			],
+			[
+				"6192x4128/de919e1ebf/anniversaire-de-francois-205.jpg",
+				1.5
+			],
+			[
+				"6192x4128/7076a6376b/anniversaire-de-francois-221.jpg",
+				1.5
+			],
+			[
+				"6192x4128/f5fdc1c589/anniversaire-de-francois-347.jpg",
+				1.5
+			],
+			[
+				"4128x6192/167cec03ad/anniversaire-de-francois-467.jpg",
+				0.6667
+			],
+			[
+				"6192x4128/de46e8d4e5/anniversaire-de-francois-300.jpg",
+				1.5
+			],
+			[
+				"4128x6192/9757a8aeeb/anniversaire-de-francois-443.jpg",
+				0.6667
+			],
+			[
+				"4128x6192/dcf4a79ff8/anniversaire-de-francois-298.jpg",
+				0.6667
+			],
+			[
+				"4128x6192/07eb855035/anniversaire-de-francois-441.jpg",
+				0.6667
+			],
+			[
+				"4128x6192/085c9b3540/anniversaire-de-francois-326.jpg",
+				0.6667
+			],
+			[
+				"4128x6192/495ed828a0/anniversaire-de-francois-328.jpg",
+				0.6667
+			],
+			[
+				"6192x4128/1880ffe8fd/anniversaire-de-francois-322.jpg",
+				1.5
+			],
+			[
+				"6192x4128/cd129a421c/anniversaire-de-francois-250.jpg",
+				1.5
+			],
+			[
+				"4128x6192/0db879671d/anniversaire-de-francois-336.jpg",
+				0.6667
+			],
+			[
+				"4128x6192/b10722c199/anniversaire-de-francois-247.jpg",
+				0.6667
+			],
+			[
+				"6192x4128/3f8960e7ec/anniversaire-de-francois-529.jpg",
+				1.5
+			],
+			[
+				"4128x6192/60e2566679/anniversaire-de-francois-7.jpg",
+				0.6667
+			],
+			[
+				"6192x4128/91251f9fcd/anniversaire-de-francois-493.jpg",
+				1.5
+			],
+			[
+				"6192x4128/a8bd8107b3/anniversaire-de-francois-287.jpg",
+				1.5
+			],
+			[
+				"6192x4128/8c45f9bca8/anniversaire-de-francois-188.jpg",
+				1.5
+			]
+		]
+	},
+	{
+		"id": "16",
+		"slug": "adele-and-baptiste-06-2025",
+		"title": "Adèle <em>&</em> Baptiste",
+		"cat": "events",
+		"date": {
+			"fr": "Juin 2025",
+			"en": "June 2025"
+		},
+		"place": {
+			"fr": "Château de Thillombois, France",
+			"en": "Château de Thillombois, France"
+		},
+		"box": [
+			0.0875,
+			0.2326,
+			1,
+			1
+		],
+		"area": 0.386,
+		"all": [
+			[
+				"3289x4934/e5ccbcc1e4/adele-baptiste-186.jpg",
+				0.6666
+			],
+			[
+				"4128x6192/ec36276f76/adele-baptiste-15.jpg",
+				0.6667
+			],
+			[
+				"5957x3971/652f2b16ee/adele-baptiste-36.jpg",
+				1.5001
+			],
+			[
+				"6192x4128/7ffa4cb863/adele-baptiste-55.jpg",
+				1.5
+			],
+			[
+				"4128x6192/bc58abce7a/adele-baptiste-38.jpg",
+				0.6667
+			],
+			[
+				"6192x4128/eb0be8c106/adele-baptiste-45.jpg",
+				1.5
+			],
+			[
+				"1345x2017/2152a2d57a/adele-baptiste-141.jpg",
+				0.6668
+			],
+			[
+				"6192x4128/77153963e2/adele-baptiste-84.jpg",
+				1.5
+			],
+			[
+				"3234x4851/0c4f23bb09/adele-baptiste-96.jpg",
+				0.6667
+			],
+			[
+				"4128x6192/3aa9551494/adele-baptiste-88.jpg",
+				0.6667
+			],
+			[
+				"4128x6192/76ae926f25/adele-baptiste-89.jpg",
+				0.6667
+			],
+			[
+				"6192x4128/cb389ff3bf/adele-baptiste-91.jpg",
+				1.5
+			],
+			[
+				"3681x5522/2c815be65d/adele-baptiste-102.jpg",
+				0.6666
+			],
+			[
+				"4128x6192/3882fac69d/adele-baptiste-178.jpg",
+				0.6667
+			],
+			[
+				"6192x4128/a09f0fe7f7/adele-baptiste-175.jpg",
+				1.5
+			],
+			[
+				"4232x2821/5e88acdde9/adele-baptiste-202.jpg",
+				1.5002
+			],
+			[
+				"4128x6192/f4421fd31f/adele-baptiste-157.jpg",
+				0.6667
+			],
+			[
+				"6192x4128/cb59b59174/adele-baptiste-170.jpg",
+				1.5
+			],
+			[
+				"6192x4128/e984d5a3b4/adele-baptiste-162.jpg",
+				1.5
+			]
+		]
+	},
+	{
+		"id": "17",
+		"slug": "tabita-07-2024",
+		"title": "Tabita",
+		"cat": "individual",
+		"date": {
+			"fr": "Juillet 2024",
+			"en": "July 2024"
+		},
+		"place": {
+			"fr": "Nancy, France",
+			"en": "Nancy, France"
+		},
+		"box": [
+			0.0156,
+			0.1868,
+			1,
+			1
+		],
+		"area": 0.52,
+		"all": [
+			[
+				"4128x6192/a97d07a857/tabita-59.jpg",
+				0.6667
+			],
+			[
+				"4128x6192/59f05b76d1/tabita-79.jpg",
+				0.6667
+			],
+			[
+				"4128x6192/7700825f11/tabita-56.jpg",
+				0.6667
+			],
+			[
+				"4128x6192/c284f934b7/tabita-51.jpg",
+				0.6667
+			],
+			[
+				"4128x6192/a9a1bbe487/tabita-64.jpg",
+				0.6667
+			],
+			[
+				"4128x6192/09c9605924/tabita-48.jpg",
+				0.6667
+			]
+		]
+	},
+	{
+		"id": "18",
+		"slug": "colin-and-justine-11-2024",
+		"title": "Colin <em>&</em> Justine",
+		"cat": "couples",
+		"date": {
+			"fr": "Novembre 2024",
+			"en": "November 2024"
+		},
+		"place": {
+			"fr": "Nancy, France",
+			"en": "Nancy, France"
+		},
+		"box": [
+			0.0229,
+			0.1368,
+			0.9406,
+			1
+		],
+		"area": 0.606,
+		"all": [
+			[
+				"3940x5910/393117a34f/colin-justine-7.jpg",
+				0.6667
+			],
+			[
+				"4128x6192/c2e1764d40/colin-justine-3.jpg",
+				0.6667
+			],
+			[
+				"3893x5839/a1d1302269/colin-justine-4.jpg",
+				0.6667
+			],
+			[
+				"4128x6192/741599c542/colin-justine-17.jpg",
+				0.6667
+			],
+			[
+				"3799x5698/0dc28c1784/colin-justine-14.jpg",
+				0.6667
+			],
+			[
+				"3669x5504/c65479a4e8/colin-justine-11.jpg",
+				0.6666
+			],
+			[
+				"3517x5275/9f6af0e605/couple-colin-justine-26-11-2024.jpg",
+				0.6667
+			]
+		]
+	},
+	{
+		"id": "19",
+		"slug": "amelie-and-cloe-08-2024",
+		"title": "Amélie <em>&</em> Cloé",
+		"cat": "individual",
+		"date": {
+			"fr": "Août 2024",
+			"en": "August 2024"
+		},
+		"place": {
+			"fr": "Milan, Italie",
+			"en": "Milan, Italy"
+		},
+		"box": [
+			0.1563,
+			0.29,
+			0.9229,
+			0.8083
+		],
+		"area": 0.232,
+		"all": [
+			[
+				"3901x4876/19121e5ce4/both-14.jpg",
+				0.8
+			],
+			[
+				"3852x4815/4980f11362/both-19.jpg",
+				0.8
+			],
+			[
+				"4128x5160/d6edf2f6fe/cloe-2.jpg",
+				0.8
+			],
+			[
+				"3728x4660/7fe1f611d8/cloe-4.jpg",
+				0.8
+			],
+			[
+				"4128x5160/64ccee41e4/cloe-9.jpg",
+				0.8
+			],
+			[
+				"3672x5508/db23b997ba/cloe-11.jpg",
+				0.6667
+			],
+			[
+				"3982x4978/a1caa3e73f/amelie-5.jpg",
+				0.7999
+			],
+			[
+				"4095x5119/078710cfee/amelie-2.jpg",
+				0.8
+			],
+			[
+				"3690x4613/b72dd83bc3/amelie-3.jpg",
+				0.7999
+			],
+			[
+				"3859x4824/b89fa42162/both-4.jpg",
+				0.8
+			],
+			[
+				"3901x4876/b7fb71f69f/individual-amelie-cloe-11-08-2024.jpg",
+				0.8
+			]
+		]
+	},
+	{
+		"id": "20",
+		"slug": "audrey-09-2024",
+		"title": "Audrey",
+		"cat": "individual",
+		"date": {
+			"fr": "Septembre 2024",
+			"en": "September 2024"
+		},
+		"place": {
+			"fr": "Nancy, France",
+			"en": "Nancy, France"
+		},
+		"box": [
+			0,
+			0,
+			0.9792,
+			1
+		],
+		"area": 0.509,
+		"all": [
+			[
+				"3622x5433/540a8297d7/audrey-8.jpg",
+				0.6667
+			],
+			[
+				"4128x6192/3e1e295a1f/audrey-2.jpg",
+				0.6667
+			],
+			[
+				"4128x6192/751fc5b80c/audrey-17.jpg",
+				0.6667
+			],
+			[
+				"5504x3848/d7c14c563e/audrey-12.jpg",
+				1.4304
+			],
+			[
+				"4128x6192/4a2e33ef25/audrey-9.jpg",
+				0.6667
+			],
+			[
+				"4128x6192/a4f84acab2/audrey-13.jpg",
+				0.6667
+			],
+			[
+				"3514x5271/5c8b40de15/individual-audrey-19-09-2024.jpg",
+				0.6667
+			]
+		]
+	},
+	{
+		"id": "21",
+		"slug": "donovan-emilie-sandrine-and-vanille-10-2024",
+		"title": "Donovan, Émilie, Sandrine <em>&</em> Vanille",
+		"cat": "couples",
+		"date": {
+			"fr": "Octobre 2024",
+			"en": "October 2024"
+		},
+		"place": {
+			"fr": "Nancy, France",
+			"en": "Nancy, France"
+		},
+		"box": [
+			0.1844,
+			0.2701,
+			0.8979,
+			0.7201
+		],
+		"area": 0.238,
+		"all": [
+			[
+				"3669x5504/17ac7c55b2/donovan-emilie-sandrine-vanille-3.jpg",
+				0.6666
+			],
+			[
+				"3622x5433/d0cd67f832/donovan-emilie-sandrine-vanille-7.jpg",
+				0.6667
+			],
+			[
+				"3928x5892/1e0156c35f/donovan-emilie-sandrine-vanille-18.jpg",
+				0.6667
+			],
+			[
+				"2623x3934/f86bc88bc9/donovan-emilie-sandrine-vanille-14.jpg",
+				0.6668
+			],
+			[
+				"3163x4745/cf94fa42c5/donovan-emilie-sandrine-vanille-9.jpg",
+				0.6666
+			],
+			[
+				"2623x3934/c30c65d22d/family-donovan-emilie-sandrine-vanille-21-10-2024.jpg",
+				0.6668
+			]
+		]
+	},
+	{
+		"id": "22",
+		"slug": "jana-and-teo-10-2024",
+		"title": "Jana <em>&</em> Téo",
+		"cat": "couples",
+		"date": {
+			"fr": "Octobre 2024",
+			"en": "October 2024"
+		},
+		"place": {
+			"fr": "Nancy, France",
+			"en": "Nancy, France"
+		},
+		"box": [
+			0.0938,
+			0.1389,
+			0.8594,
+			1
+		],
+		"area": 0.496,
+		"all": [
+			[
+				"3811x5716/26901bee24/jana-teo-10.jpg",
+				0.6667
+			],
+			[
+				"3893x5839/d470c7a9d1/jana-teo-5.jpg",
+				0.6667
+			],
+			[
+				"3451x5176/2abe8003db/jana-teo-6.jpg",
+				0.6667
+			],
+			[
+				"3763x5645/46c2df6c1d/jana-teo-3.jpg",
+				0.6666
+			],
+			[
+				"2846x4269/bd61d6132c/jana-teo-12.jpg",
+				0.6667
+			],
+			[
+				"3622x5433/70270efd89/jana-teo-2.jpg",
+				0.6667
+			]
+		]
+	},
+	{
+		"id": "23",
+		"slug": "clelia-guillaume-and-mako-10-2024",
+		"title": "Clélia, Guillaume <em>&</em> Mako",
+		"cat": "pets",
+		"date": {
+			"fr": "Octobre 2024",
+			"en": "October 2024"
+		},
+		"place": {
+			"fr": "Nancy, France",
+			"en": "Nancy, France"
+		},
+		"box": [
+			0.0802,
+			0.1688,
+			0.9021,
+			1
+		],
+		"area": 0.51,
+		"all": [
+			[
+				"3916x5874/9b3bd476d8/mako.jpg",
+				0.6667
+			],
+			[
+				"4128x6192/030d4fcaa0/mako-13.jpg",
+				0.6667
+			],
+			[
+				"4128x6192/0c67be761d/mako-6.jpg",
+				0.6667
+			],
+			[
+				"4128x6192/3b4522a4b9/animal-clelia-guillaume-mako-15-10-2024.jpg",
+				0.6667
+			]
+		]
+	},
+	{
+		"id": "24",
+		"slug": "nasco-12-2024",
+		"title": "Nasco",
+		"cat": "individual",
+		"date": {
+			"fr": "Décembre 2024",
+			"en": "December 2024"
+		},
+		"place": {
+			"fr": "Nancy, France",
+			"en": "Nancy, France"
+		},
+		"box": [
+			0.2302,
+			0.2938,
+			0.8917,
+			1
+		],
+		"area": 0.323,
+		"all": [
+			[
+				"3650x5475/3788bcb797/nasco.jpg",
+				0.6667
+			],
+			[
+				"4128x6192/22cc0a019a/nasco-3.jpg",
+				0.6667
+			],
+			[
+				"3974x5961/6eaae3722e/nasco-4.jpg",
+				0.6667
+			],
+			[
+				"5392x3595/20086876b4/nasco-2.jpg",
+				1.4999
+			]
+		]
+	},
+	{
+		"id": "25",
+		"slug": "lea-kaczala-05-2025",
+		"title": "Léa <em>Kaczala</em>",
+		"cat": "individual",
+		"date": {
+			"fr": "Mai 2025",
+			"en": "May 2025"
+		},
+		"place": {
+			"fr": "Montigny-Lès-Metz, France",
+			"en": "Montigny-Lès-Metz, France"
+		},
+		"box": [
+			0.1521,
+			0.1069,
+			0.8135,
+			1
+		],
+		"area": 0.391,
+		"all": [
+			[
+				"3717x5575/eecd453a6b/lea-6.jpg",
+				0.6667
+			],
+			[
+				"4020x6030/5d1e324de0/lea-3.jpg",
+				0.6667
+			],
+			[
+				"3834x5751/737454400a/lea-7.jpg",
+				0.6667
+			],
+			[
+				"4011x6016/a69b9598c2/lea-8.jpg",
+				0.6667
+			],
+			[
+				"3963x5945/71c29d1a0d/lea-2.jpg",
+				0.6666
+			],
+			[
+				"5918x3945/0970a8f433/lea-9.jpg",
+				1.5001
+			],
+			[
+				"5851x3901/b86ba53e95/lea-10.jpg",
+				1.4999
+			],
+			[
+				"4128x6192/bbaeb69c3b/lea-5.jpg",
+				0.6667
+			],
+			[
+				"5855x3903/63bffbdbfe/lea-1.jpg",
+				1.5001
+			]
+		]
+	},
+	{
+		"id": "26",
+		"slug": "maya-10-2025",
+		"title": "Maya",
+		"cat": "individual",
+		"date": {
+			"fr": "Octobre 2025",
+			"en": "October 2025"
+		},
+		"place": {
+			"fr": "Nancy, France",
+			"en": "Nancy, France"
+		},
+		"box": [
+			0.2021,
+			0.0111,
+			0.9146,
+			1
+		],
+		"area": 0.316,
+		"all": [
+			[
+				"3281x4922/f76c4e919c/maya-42.jpg",
+				0.6666
+			],
+			[
+				"3916x5874/5a7ab623da/maya-28.jpg",
+				0.6667
+			],
+			[
+				"5643x3762/8adb358a59/maya-32.jpg",
+				1.5
+			],
+			[
+				"6192x4128/4b153e7b9d/maya-35.jpg",
+				1.5
+			],
+			[
+				"3751x5627/21b174af06/maya-4.jpg",
+				0.6666
+			],
+			[
+				"4128x6192/9361eb2676/maya-1.jpg",
+				0.6667
+			],
+			[
+				"4128x6192/a138003b46/maya-18.jpg",
+				0.6667
+			],
+			[
+				"4128x6192/b3fdca3173/maya-19.jpg",
+				0.6667
+			],
+			[
+				"6192x4128/7a549161e1/maya-25.jpg",
+				1.5
+			],
+			[
+				"4128x6192/b35599a062/maya-38.jpg",
+				0.6667
+			],
+			[
+				"6192x4128/e3e2dadbf0/maya-39.jpg",
+				1.5
+			],
+			[
+				"6192x4128/9c05b323da/maya-36.jpg",
+				1.5
+			]
+		]
+	},
+	{
+		"id": "27",
+		"slug": "chloe-and-nicolas-11-2024",
+		"title": "Chloé <em>&</em> Nicolas",
+		"cat": "couples",
+		"date": {
+			"fr": "Novembre 2024",
+			"en": "November 2024"
+		},
+		"place": {
+			"fr": "Nancy, France",
+			"en": "Nancy, France"
+		},
+		"box": [
+			0.1471,
+			0.1533,
+			0.8243,
+			1
+		],
+		"area": 0.407,
+		"all": [
+			[
+				"5839x3893/81a2d50914/chloe-nicolas-3.jpg",
+				1.4999
+			],
+			[
+				"4128x6192/b1b8cc8f76/chloe-nicolas-8.jpg",
+				0.6667
+			],
+			[
+				"4128x6192/6764e0f4e2/chloe-nicolas-4.jpg",
+				0.6667
+			],
+			[
+				"4128x6192/7945c7bf1d/chloe-nicolas-10.jpg",
+				0.6667
+			],
+			[
+				"3669x5504/be665bee13/couple-chloe-nicolas-28-11-2024.jpg",
+				0.6666
+			]
+		]
+	}
+]
