@@ -214,7 +214,7 @@ export const animations: Record<string, (el: HTMLElement, options: AnimationOpti
 
 	'reveal-paragraphs': (el, options) => {
 		const originalHTML = el.innerHTML;
-		el.innerHTML = originalHTML.replace(/<br\s*\/?>/gi, '\u200B<br>\u200B');
+		el.innerHTML = originalHTML.replace(/[ \t\n\r]*<br\s*\/?>[ \t\n\r]*/gi, '\u200B<br>\u200B');
 
 		const target = el.querySelector('p') || el;
 		const split = new SplitText(target, { type: 'lines', mask: 'lines', autoSplit: true });
@@ -240,7 +240,7 @@ export const animations: Record<string, (el: HTMLElement, options: AnimationOpti
 
 	'reveal-titles': (el, options) => {
 		const originalHTML = el.innerHTML;
-		el.innerHTML = originalHTML.replace(/<br\s*\/?>/gi, '\u200B<br>\u200B');
+		el.innerHTML = originalHTML.replace(/[ \t\n\r]*<br\s*\/?>[ \t\n\r]*/gi, '\u200B<br>\u200B');
 
 		const targets = el.querySelectorAll('p, h1, h2, h3, h4, h5, h6, li');
 		const splitTarget = targets.length > 0 ? Array.from(targets) : [el];
