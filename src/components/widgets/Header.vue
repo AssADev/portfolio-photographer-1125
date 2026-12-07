@@ -152,6 +152,7 @@ const isInteractionToggled = computed<boolean>({
 
 // Composables :
 useTrap(interactionsRef, { model: isInteractionToggled, escapeDeactivates: true });
+watch(isInteractionToggled, (open) => document.body.classList.toggle('has-panel-open', open));
 
 // Methods :
 const toggleContact = () => {

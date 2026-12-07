@@ -21,7 +21,8 @@ const lenisRef = useTemplateRef<typeof VueLenis>('lenis');
 if (root) {
 	// Only lock the root scroll :
 	watchEffect((onCleanup) => {
-		if (globalStore.value.lockScroll) {
+		const { lockScroll, isMenuToggled, isContactToggled } = globalStore.value;
+		if (lockScroll || isMenuToggled || isContactToggled) {
 			lenisRef.value?.lenis?.stop();
 			// Makes sure we really can't scroll on mobile :
 			if (isTouchDevice()) {

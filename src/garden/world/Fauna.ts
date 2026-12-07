@@ -91,6 +91,22 @@ const between = (min: number, max: number) => min + Math.random() * (max - min);
 /** A point in a mesh's own frame, followed as it moves */
 type Spot = { mesh: Mesh; local: Vector3; size?: Vector2 };
 
+const _sheet = new Vector3();
+/** Keeps `position` off a print's face while it comes or goes : the sheet lifted to the camera never sweeps through it */
+function clearSheet(position: Vector3, spot: Spot, amount: number) {
+	const size = spot.size;
+	if (!size || amount <= 0) return;
+	const local = spot.mesh.worldToLocal(_sheet.copy(position));
+	const margin = 0.12;
+	const over =
+		MathUtils.smoothstep(size.x / 2 + margin - Math.abs(local.x), 0, margin) *
+		MathUtils.smoothstep(size.y / 2 + margin - Math.abs(local.y), 0, margin);
+	const least = 0.06 * amount * over;
+	if (local.z >= least || local.z < -0.3) return;
+	local.z = least;
+	position.copy(spot.mesh.localToWorld(local));
+}
+
 const _edge = new Vector3();
 const _aside = new Vector3();
 /** A point past the screen's edge beside `point`, whatever its shape : an insect never shows up nor vanishes in sight */
@@ -491,18 +507,7 @@ class Insect {
 	}
 
 	private clear(amount: number) {
-		const size = this.spot?.size;
-		if (!size || amount <= 0 || this.onFlower) return;
-		const mesh = this.spot!.mesh;
-		const local = mesh.worldToLocal(_v.copy(this.group.position));
-		const margin = 0.12;
-		const over =
-			MathUtils.smoothstep(size.x / 2 + margin - Math.abs(local.x), 0, margin) *
-			MathUtils.smoothstep(size.y / 2 + margin - Math.abs(local.y), 0, margin);
-		const least = 0.06 * amount * over;
-		if (local.z >= least || local.z < -0.3) return;
-		local.z = least;
-		this.group.position.copy(mesh.localToWorld(local));
+		if (this.spot && !this.onFlower) clearSheet(this.group.position, this.spot, amount);
 	}
 
 	/** Its shadow on the lawn : aside from the sun by its height, wider and fainter the higher (none from very high) */
@@ -998,6 +1003,7 @@ class Ladybird {
 			this.progress = Math.min(1, this.progress + delta / (3 * this.reach));
 			const target = this.spot.mesh.localToWorld(_v.copy(this.start).setZ(0.018));
 			this.group.position.copy(buzz(this.from, target, this.progress));
+			clearSheet(this.group.position, this.spot, 1 - MathUtils.smoothstep(this.progress, 0.72, 0.97));
 			if (this.progress >= 1) this.state = 'walking';
 		} else if (this.state === 'walking') {
 			this.walked += delta;
@@ -1012,8 +1018,11 @@ class Ladybird {
 		} else {
 			this.progress = Math.min(1, this.progress + delta / (2.6 * this.reach));
 			const t = this.progress;
+			// (from where it stood on the sheet, which follows the print held up to the eye)
+			this.spot.mesh.localToWorld(this.from.copy(this.start).setZ(0.018));
 			this.group.position.copy(buzz(this.from, this.away, t * t));
 			this.group.position.y += Math.sin(Math.min(1, t * 3) * Math.PI * 0.5) * 0.16 * (1 - t);
+			clearSheet(this.group.position, this.spot, 0.3 + 0.7 * MathUtils.smoothstep(t, 0, 0.1));
 			if (this.progress >= 1) {
 				this.active = false;
 				this.group.visible = false;

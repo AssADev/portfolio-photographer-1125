@@ -146,6 +146,7 @@ const start = () => {
 			.to(bar, { scaleX: 1, duration: 1.3, ease: 'power3.inOut' }, 1.18)
 			.to([left, right], { x: 0, duration: 1.3, ease: 'power3.inOut' }, 1.18)
 			.to(paper, { scaleX: 1, duration: 1.3, ease: 'power3.inOut' }, 1.18);
+	else if (chip) entrance.set(chip, { autoAlpha: 1 }, 0);
 	layCard(entrance, labelRef.value, 0.55);
 	if (reducedMotion()) entrance.progress(1);
 	const progress = { value: 0 };
@@ -306,6 +307,13 @@ onBeforeUnmount(() => {
 
 .error-chip {
 	position: relative;
+}
+
+// Unseen until they come in (as the page shows before it wakes up : they would else stand there, then go and come back)
+// ; without JavaScript, shown (`BaseLayout`)
+.error-chip,
+.error-label {
+	visibility: hidden;
 }
 
 .error-chip-ink {

@@ -538,8 +538,11 @@ export class Garden {
 		this.options.onGrown?.(grown);
 	}
 
-	/** The 404 meadow : a round of lawn, its prints held above the screen, until `fall` lets them down */
-	public meadow() {
+	/**
+	 * The 404 meadow : a round of lawn, its prints held above the screen, until `fall` lets them down. `grow` false :
+	 * no lawn yet (the loader still over it), the round only grows at `growMeadow`
+	 */
+	public meadow(grow = true) {
 		this.opened = true;
 		// (already drawn in by `shrink` : it stays, its prints held up there)
 		if (this.meadowing && this.meadowFrom !== SPREAD.none) {
@@ -560,8 +563,15 @@ export class Garden {
 			band: MEADOW_BAND
 		});
 		this.meadowing = true;
-		gsap.to(this.tweens, { meadow: 1, duration: this.reducedMotion ? 0 : 1.8, ease: 'power3.out', delay: 0.2 });
+		if (grow) this.growMeadow(0.2);
 		this.prints.hold(this.position);
+	}
+
+	/** The meadow's round grows from nothing (once : already growing or grown, it is left as it is) */
+	public growMeadow(delay = 0) {
+		const growing = gsap.getTweensOf(this.tweens).some((tween) => 'meadow' in tween.vars);
+		if (!this.meadowing || this.meadowFrom !== SPREAD.none || this.tweens.meadow > 0 || growing) return;
+		gsap.to(this.tweens, { meadow: 1, duration: this.reducedMotion ? 0 : 1.8, ease: 'power3.out', delay });
 	}
 
 	/** Home → 404 : the lawn draws in to the meadow's round instead of withdrawing, as its prints fly off */

@@ -9,6 +9,7 @@ import { projectWidth, resized } from '#utils/storyblokImage.ts';
 import locales from '#utils/locales.json';
 
 import { $garden, $gardenQuads } from '#stores/garden.ts';
+import { $global } from '#stores/global.ts';
 import { $seamless } from '#stores/transit.ts';
 
 import type { Garden, GardenItem } from '../../garden/Garden';
@@ -28,7 +29,10 @@ const instance = shallowRef<Garden | null>(null);
 const visible = ref(false);
 let creating: Promise<Garden | null> | null = null;
 let sleepTimeout: ReturnType<typeof setTimeout> | undefined;
-let sleeping = false;
+/** How many times the garden has waited for the next page's scene, left on a seamless way (none : it is not waiting) */
+let waits = 0;
+/** (as long as a page takes to give its scene, at most : 15 × 200 ms) */
+const MAX_WAITS = 15;
 /** The prints the garden shows now */
 let shownItems: GardenItem[] | null = null;
 /** Its lawn was kept under a page, its prints sent off (`backdrop`) : coming back, they only fall on it again */
@@ -104,12 +108,13 @@ const onScene = async () => {
 		return backdrop ? ('backdrop' as const) : null;
 	};
 	if (!wanted()) {
-		if ($seamless.get() && !sleeping) {
-			sleeping = true;
-			sleepTimeout = setTimeout(onScene, 400);
+		// (left on a seamless way : the next page is coming with its own scene, however long it takes to start)
+		if ($seamless.get() && waits < MAX_WAITS) {
+			waits++;
+			sleepTimeout = setTimeout(onScene, 200);
 			return;
 		}
-		sleeping = false;
+		waits = 0;
 		visible.value = false;
 		shownItems = null;
 		backdropped = false;
@@ -118,7 +123,7 @@ const onScene = async () => {
 		sleepTimeout = setTimeout(() => instance.value?.stop(), 900);
 		return;
 	}
-	sleeping = false;
+	waits = 0;
 	const created = await create();
 	const scene = wanted();
 	if (!created || !scene) return;
@@ -200,7 +205,8 @@ const onScene = async () => {
 	created.setProgress(garden.value.progress, true);
 	created.resize();
 	if (garden.value.meadow) {
-		created.meadow();
+		// (under the loader, no lawn yet : the round grows as it opens)
+		created.meadow(garden.value.opened);
 		created.start();
 		visible.value = true;
 		$garden.setKey('visible', true);
@@ -246,6 +252,7 @@ watch(
 		// (a new array each time the store changes : only a change of either counts)
 		if (opened === wasOpened && held === wasHeld) return;
 		if (opened && !wasOpened && garden.value.items?.length && !garden.value.meadow) instance.value?.open(0.1);
+		else if (opened && !wasOpened && garden.value.meadow) instance.value?.growMeadow(0.15);
 		else if (opened && !held && garden.value.backdrop && backdropped) instance.value?.bare(true);
 	}
 );
@@ -260,8 +267,12 @@ watch(
 const sameItems = (items: GardenItem[], others: GardenItem[] | null) =>
 	!!others && items.length === others.length && items.every((item, index) => item.id === others[index].id);
 
+/** The menu or the contact open : the lawn does not answer (no hover, no sowing, no print taken) until it closes */
+const global = useStore($global);
+const panelOpen = () => global.value.isMenuToggled || global.value.isContactToggled;
+
 const onPointerMove = (event: PointerEvent) => {
-	if (event.pointerType === 'touch') return;
+	if (event.pointerType === 'touch' || panelOpen()) return;
 	if (pressed && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 6) dragged = true;
 	instance.value?.setPointer(event.clientX, event.clientY);
 };
@@ -274,6 +285,7 @@ const onPointerDown = (event: PointerEvent) => {
 	dragged = false;
 	if (
 		event.pointerType === 'touch' ||
+		panelOpen() ||
 		event.button !== 0 ||
 		!visible.value ||
 		!garden.value.items?.length ||
@@ -287,14 +299,35 @@ const onPointerUp = () => {
 	if (pressed) instance.value?.setSowing(false);
 	pressed = null;
 };
+// (as it opens : the print under the pointer lies down again, a sowing stops)
+watch(panelOpen, (open) => {
+	if (!open) return;
+	if (pressed) instance.value?.setSowing(false);
+	pressed = null;
+	instance.value?.setPointer(0, 0, false);
+	$garden.setKey('hovered', null);
+});
 const onSelectStart = (event: Event) => pressed && event.preventDefault();
 const onPointerLeave = () => instance.value?.setPointer(0, 0, false);
+/** Pressed while the menu or the contact was open : the click that closes it (on its veil) takes no print with it */
+let pressedOpen = false;
+const onPressCapture = () => (pressedOpen = panelOpen());
 const onClick = (event: MouseEvent) => {
+	if (pressedOpen) {
+		pressedOpen = false;
+		return;
+	}
 	if (dragged) {
 		dragged = false;
 		return;
 	}
-	if (!visible.value || !garden.value.items?.length || (event.target as HTMLElement).closest(INTERACTIVE)) return;
+	if (
+		panelOpen() ||
+		!visible.value ||
+		!garden.value.items?.length ||
+		(event.target as HTMLElement).closest(INTERACTIVE)
+	)
+		return;
 	const index = instance.value?.click(event.clientX, event.clientY) ?? null;
 	const item = index === null ? null : garden.value.items?.[index];
 	if (item) void navigate(item.href);
@@ -485,6 +518,7 @@ onMounted(() => {
 		{ immediate: true }
 	);
 	addEventListener('pointermove', onPointerMove, { passive: true });
+	addEventListener('pointerdown', onPressCapture, { capture: true, passive: true });
 	addEventListener('pointerdown', onPointerDown, { passive: true });
 	document.addEventListener('selectstart', onSelectStart);
 	addEventListener('pointerup', onPointerUp, { passive: true });
@@ -497,6 +531,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
 	removeEventListener('pointermove', onPointerMove);
+	removeEventListener('pointerdown', onPressCapture, { capture: true });
 	removeEventListener('pointerdown', onPointerDown);
 	document.removeEventListener('selectstart', onSelectStart);
 	removeEventListener('pointerup', onPointerUp);

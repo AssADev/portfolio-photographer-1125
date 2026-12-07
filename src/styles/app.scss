@@ -27,6 +27,14 @@ main {
 	background: transparent;
 }
 
+body.has-panel-open {
+	#main,
+	.identity-cta,
+	.garden-controls {
+		pointer-events: none !important;
+	}
+}
+
 .modules {
 	position: relative;
 	overflow-x: clip;
