@@ -270,6 +270,8 @@ const whenLoaded = () =>
 
 onMounted(() => {
 	document.addEventListener('astro:page-load', clearAppVisibility);
+	// (it takes over from the paper laid in the page until it came : `BaseLayout`)
+	document.documentElement.classList.add('has-loader');
 
 	if ($global.get().isSiteLoaded) {
 		isVisible.value = false;

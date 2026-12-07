@@ -154,6 +154,23 @@ setState('url', Astro.url);
 					visibility: visible;
 				}
 			}
+
+			/* Until the loader is there, its paper (a page loaded after a change of language comes in under the shutter's
+			   colour, not on a blank page for a moment) */
+			html.is-site-loading:not(.has-loader)::after {
+				content: '';
+				position: fixed;
+				inset: 0;
+				z-index: 49;
+				background: #ede7db;
+				animation: hide-paper 0s 6s forwards;
+			}
+
+			@keyframes hide-paper {
+				to {
+					visibility: hidden;
+				}
+			}
 		</style>
 		<noscript>
 			<style is:inline>

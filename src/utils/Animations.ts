@@ -354,8 +354,8 @@ export const animations: Record<string, (el: HTMLElement, options: AnimationOpti
 			{ clipPath: start },
 			{
 				clipPath: `inset(0px 0px 0px 0px round ${radius})`,
-				duration: 1.35,
-				ease: 'expo.inOut',
+				duration: options.duration ?? 1.35,
+				ease: options.ease ?? 'expo.inOut',
 				delay: options.delay || 0,
 				immediateRender: true,
 				clearProps: 'clipPath'
@@ -409,9 +409,10 @@ export const animations: Record<string, (el: HTMLElement, options: AnimationOpti
 				},
 				0.2
 			);
-		// (from its right edge, under the menu's button : it seems to come out from behind it)
-		if (contact) tl.add(animations['reveal-side'](contact, {}), 0.25);
-		if (contactLabel) tl.add(animations['reveal-letters-speed'](contactLabel, {}), 1.05);
+		// (from its right edge, under the menu's button : it seems to come out from behind it ; with the name's ground,
+		// in step, its letters with the name's : `reveal-header-identity`)
+		if (contact) tl.add(animations['reveal-side'](contact, {}), 0);
+		if (contactLabel) tl.add(animations['reveal-letters-speed'](contactLabel, {}), 0.8);
 		return tl;
 	},
 

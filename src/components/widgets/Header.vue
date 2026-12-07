@@ -89,7 +89,7 @@ type Animated = HTMLElement & { _gsapAnim?: gsap.core.Animation };
 // back together the first time, would be gone from under the animation)
 const REVEALS = [
 	{ selector: '.identity-cta', type: 'reveal-header-identity', delay: 0 },
-	{ selector: '.interactions-container', type: 'reveal-header-interactions', delay: 0.1 }
+	{ selector: '.interactions-container', type: 'reveal-header-interactions', delay: 0 }
 ] as const;
 watch(away, (isAway, wasAway) => {
 	if (isAway || !wasAway) return;
@@ -500,7 +500,7 @@ onUnmounted(() => {
 
 			<div
 				ref="interactionsRef"
-				v-animate="{ type: 'reveal-header-interactions', options: { delay: 0.1 } }"
+				v-animate="{ type: 'reveal-header-interactions', options: { delay: 0 } }"
 				class="interactions-container"
 				:class="{ 'is-contact-open': isContactToggled, 'is-menu-open': isMenuToggled }"
 			>

@@ -1,8 +1,10 @@
 <script>
+	import gsap from 'gsap';
 	import { ScrollTrigger } from 'gsap/ScrollTrigger';
 	import { type TransitionBeforeSwapEvent, swapFunctions } from 'astro:transitions/client';
 
 	import { isWebView } from '#utils/iosWebViewDetector.ts';
+	import locales from '#utils/locales.json';
 
 	/* ----- Keyboard focus ----- */
 	document.addEventListener('keydown', (e) => {
@@ -21,6 +23,58 @@
 
 	document.addEventListener('astro:after-swap', () => {
 		window.scrollTo(0, 0);
+	});
+
+	/* ----- Language switch ----- */
+	// Another language is another site : a shutter of the loader's paper comes down over this one, from the top, then
+	// the page of the other language loads whole, its loader playing as on a first visit (nothing carried over : the
+	// garden, the interface, every page start again from the beginning)
+	const LOADER_PAPER = '#ede7db';
+	const languageOf = (path: string) => {
+		const first = path.split('/')[1];
+		return locales.slice(1).includes(first) ? first : locales[0];
+	};
+	let shutter: HTMLElement | null = null;
+
+	addEventListener(
+		'click',
+		(event) => {
+			if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+				return;
+			const link = (event.target as Element | null)?.closest?.('a');
+			if (!link || (link.target && link.target !== '_self') || link.hasAttribute('download')) return;
+			const url = new URL(link.href, location.href);
+			if (url.origin !== location.origin || languageOf(url.pathname) === languageOf(location.pathname)) return;
+			// (before Astro's router, which would bring the page in as any other)
+			event.preventDefault();
+			event.stopImmediatePropagation();
+			if (shutter) return;
+			shutter = document.createElement('div');
+			shutter.setAttribute('aria-hidden', 'true');
+			Object.assign(shutter.style, {
+				position: 'fixed',
+				inset: '0',
+				zIndex: '100',
+				background: LOADER_PAPER,
+				clipPath: 'inset(0% 0% 100% 0%)'
+			});
+			document.body.append(shutter);
+			const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+			gsap.to(shutter, {
+				clipPath: 'inset(0% 0% 0% 0%)',
+				duration: reduced ? 0 : 0.9,
+				ease: 'expo.inOut',
+				onComplete: () => location.assign(url.href)
+			});
+		},
+		{ capture: true }
+	);
+
+	// (back to this page from the browser's cache : without its shutter)
+	addEventListener('pageshow', (event) => {
+		if (!event.persisted || !shutter) return;
+		shutter.remove();
+		shutter = null;
 	});
 
 	/* ----- Custom swap ----- */
