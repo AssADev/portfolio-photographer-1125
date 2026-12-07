@@ -265,7 +265,6 @@ export class Garden {
 	private lost = false;
 	private lightTween: gsap.core.Tween | null = null;
 	private frontTween: gsap.core.Tween | null = null;
-	private fallTween: gsap.core.Tween | null = null;
 	private opened = false;
 	/** Its prints, since they were last set, have been called in by `open` */
 	private called = false;
@@ -786,7 +785,7 @@ export class Garden {
 		u.fallOrigin.value.set(origin.x, origin.y);
 		const far = this.farthest();
 		this.tweens.fall = far;
-		this.fallTween = gsap.to(this.tweens, {
+		gsap.to(this.tweens, {
 			fall: -FRONT_PAST,
 			duration: LEAF_FALL,
 			ease: 'none',
@@ -861,7 +860,7 @@ export class Garden {
 		this.stop();
 		this.meter?.remove();
 		document.removeEventListener('visibilitychange', this.onVisibility);
-		gsap.killTweensOf([this.tweens, this.airWeights, this.duskState]);
+		gsap.killTweensOf([this, this.tweens, this.airWeights, this.duskState]);
 		this.stopSpread();
 		this.lightTween?.kill();
 		this.prints.dispose();

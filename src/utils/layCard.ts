@@ -1,4 +1,4 @@
-import gsap from 'gsap';
+import type gsap from 'gsap';
 
 /**
  * A museum label laid down on `timeline` at `at` : it comes up, turned (`turn`, deg), and settles flat ; then, with

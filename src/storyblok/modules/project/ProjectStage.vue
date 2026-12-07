@@ -126,7 +126,7 @@ const indexAt = (pixels: number) => {
 	const last = middles.length - 1;
 	if (pixels <= 0 || !last) return 0;
 	if (pixels >= middles[last]) return last;
-	const from = middles.findIndex((middle, index) => pixels < middles[index + 1]);
+	const from = middles.findIndex((_, index) => pixels < middles[index + 1]);
 	return from + (pixels - middles[from]) / (middles[from + 1] - middles[from]);
 };
 

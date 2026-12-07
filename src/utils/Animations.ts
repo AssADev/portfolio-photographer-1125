@@ -25,13 +25,17 @@ export interface AnimationOptions {
 
 export const animations: Record<string, (el: HTMLElement, options: AnimationOptions) => gsap.core.Animation> = {
 	'fade-in': (el, options) => {
-		return gsap.from(el, {
-			opacity: 0,
-			duration: 1.2,
-			ease: 'power2.inOut',
-			delay: options.delay || 0,
-			immediateRender: true
-		});
+		return gsap.fromTo(
+			el,
+			{ opacity: 0 },
+			{
+				opacity: 1,
+				duration: 1.2,
+				ease: 'power2.inOut',
+				delay: options.delay || 0,
+				immediateRender: true
+			}
+		);
 	},
 
 	'mask-reveal': (el, options) => {
@@ -430,22 +434,27 @@ export const animations: Record<string, (el: HTMLElement, options: AnimationOpti
 		});
 	},
 
+	// (to its own values written out, as `fade-in`)
 	'scale-up': (el, options) => {
-		return gsap.from(el, {
-			scale: 0.25,
-			opacity: 0,
-			rotate: options.rotate || 0,
-			duration: options.duration || 1.2,
-			ease: options.ease || 'power3.out',
-			delay: options.delay || 0,
-			immediateRender: true,
-			onStart: () => {
-				gsap.set(el, { transition: 'none' });
-			},
-			onComplete: () => {
-				if (options.reset) gsap.set(el, { clearProps: 'all' });
+		return gsap.fromTo(
+			el,
+			{ scale: 0.25, opacity: 0, rotate: options.rotate || 0 },
+			{
+				scale: 1,
+				opacity: 1,
+				rotate: 0,
+				duration: options.duration || 1.2,
+				ease: options.ease || 'power3.out',
+				delay: options.delay || 0,
+				immediateRender: true,
+				onStart: () => {
+					gsap.set(el, { transition: 'none' });
+				},
+				onComplete: () => {
+					if (options.reset) gsap.set(el, { clearProps: 'all' });
+				}
 			}
-		});
+		);
 	},
 
 	'scale-from-left': (el, options) => {

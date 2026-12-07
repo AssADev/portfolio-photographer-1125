@@ -18,6 +18,9 @@ interface AssetsResponse {
 
 let isFetched = false;
 let imagesCache: StoryblokAsset[] = [];
+/** When the last attempt failed : not asked again before a while (every page using it would else wait on it) */
+let failedAt = 0;
+const RETRY_AFTER = 10 * 60 * 1000;
 
 // Utils :
 const fisherYatesShuffle = (arr: StoryblokAsset[]): StoryblokAsset[] => {
@@ -48,6 +51,7 @@ const fetchFromStoryblok = async <T>(endpoint: string, spaceId: string, token: s
 // Methods :
 export const fetchProjectImagesServer = async (): Promise<StoryblokAsset[]> => {
 	if (isFetched && imagesCache.length > 0) return imagesCache;
+	if (Date.now() - failedAt < RETRY_AFTER) return [];
 
 	try {
 		const spaceId = String(STORYBLOK_SPACE_ID);
@@ -90,6 +94,7 @@ export const fetchProjectImagesServer = async (): Promise<StoryblokAsset[]> => {
 
 		return imagesCache;
 	} catch (err) {
+		failedAt = Date.now();
 		console.error('Error fetching Storyblok images:', err);
 		return [];
 	}
