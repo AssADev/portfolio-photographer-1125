@@ -1,92 +1,45 @@
 ---
-import type {
-	StoryblokProject,
-	StoryblokProjectInformations,
-	StoryblokProjectLayout,
-	StoryblokProjectItemPicture,
-	StoryblokProjectsMarquee
-} from '#types/component-types-sb.js';
-import type { SbBlokData } from '@storyblok/astro';
-import StoryblokComponent from '@storyblok/astro/StoryblokComponent.astro';
-import ProjectHero from '#storyblok/modules/project/ProjectHero.astro';
-import ProjectMinimap from '#storyblok/modules/project/ProjectMinimap.astro';
-import ProjectsMarquee from '#storyblok/modules/ProjectsMarquee.astro';
+import type { ISbStoryData } from '@storyblok/astro';
+
+import fetchStory from '#storyblok/helpers/fetchStory.ts';
+import { getProjects } from '#storyblok/helpers/getProjects.ts';
+import { getServices } from '#storyblok/helpers/getServices.ts';
+import { nextProject, projectsOrder, toProjectPage } from '#storyblok/helpers/projectPage.ts';
+import { HOME_SLUG } from '#storyblok/helpers/specialSlugs.ts';
+import ProjectStage from '#storyblok/modules/project/ProjectStage.vue';
+import { getState } from '#utils/astro-state.ts';
+import locales from '#utils/locales.json';
+
+import type { StoryblokHome, StoryblokProject } from '#types/component-types-sb.js';
 
 type Props = { blok: StoryblokProject };
 
-const { blok } = Astro.props;
-const {
-	marqueeTitleProjectWithProjects,
-	marqueeTitleProjectWithoutProjects,
-	marqueeDescriptionProjectWithProjects,
-	marqueeDescriptionProjectWithoutProjects
-} = Astro.locals.siteConfig;
+const language = getState('language', locales[0]) as string;
+const preview = Astro.locals.isPreviewMode;
+const story = Astro.locals.story as ISbStoryData<StoryblokProject>;
 
-// Find all pictures :
-const pictures =
-	blok.body
-		?.filter((c): c is StoryblokProjectLayout => c.component === 'ProjectLayout')
-		.flatMap((c) => c.items)
-		.filter((i): i is StoryblokProjectItemPicture => i.component === 'ProjectItemPicture')
-		.map((i) => i.picture) ?? [];
-
-// Create a marquee blok :
-const marqueeBlok = {
-	_uid: `${blok._uid}-marquee`,
-	component: 'ProjectsMarquee'
-} as StoryblokProjectsMarquee;
+const [{ projects }, services, home] = await Promise.all([
+	getProjects(language, preview),
+	getServices(undefined, language, preview),
+	fetchStory(HOME_SLUG, language, preview).catch(() => null) as Promise<ISbStoryData<StoryblokHome> | null>
+]);
+const order = projectsOrder(projects, home);
+const { identity } = Astro.locals.siteConfig;
+const project = toProjectPage(story, order, services, language, identity);
+const following = nextProject(story, order);
+// (of the next one, only its cover : the end of the line)
+const next = following ? toProjectPage(following, order, services, language, identity, 1) : null;
+// (from one project to the next, the stage stays : its line moves on, its cards change what they say)
 ---
 
-{
-	!!blok.informations?.length && (
-		<ProjectHero
-			blok={blok.informations[0] as StoryblokProjectInformations}
-			pictures={pictures.map((p) => p.filename).filter((f): f is string => !!f)}
-		/>
-	)
-}
+<ProjectStage project={project} next={next} client:load transition:persist="project-stage" />
 
-<div class="modules-container">
-	<div class="modules-inner-container">
-		{
-			blok.body?.map((blok) => {
-				return (
-					<StoryblokComponent
-						blok={blok as SbBlokData}
-						id={blok._uid}
-						data-component-name={blok.component}
-						pictures={pictures}
-					/>
-				);
-			})
-		}
-	</div>
-	<ProjectsMarquee
-		titleWithProjects={marqueeTitleProjectWithProjects}
-		titleWithoutProjects={marqueeTitleProjectWithoutProjects}
-		descriptionWithProjects={marqueeDescriptionProjectWithProjects}
-		descriptionWithoutProjects={marqueeDescriptionProjectWithoutProjects}
-		blok={marqueeBlok}
-	/>
-</div>
-
-{pictures.length > 0 && <ProjectMinimap pictures={pictures} />}
-
-<style lang="scss" scoped>
-	.modules-container {
-		@include pseudo-gradient('before', 'top', 'white-white-transparent', 1, fluidSize(240px, 160px));
-
-		position: relative;
-		margin-block-start: calc(100vh + fluidSize(240px, 160px));
-		background: $white;
-
-		&::before {
-			transform: translate3d(0, calc(-100% + 2px), 0);
-		}
+<style lang="scss" is:global>
+	body {
+		background: #f7f5f1;
 	}
 
-	.modules-inner-container {
-		position: relative;
-		z-index: 1;
+	.grainient-canvas {
+		display: none;
 	}
 </style>

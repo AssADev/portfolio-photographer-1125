@@ -8,7 +8,6 @@ import { ClientRouter } from 'astro:transitions';
 	<meta name="author" content="Téo Gravel" />
 	<meta name="viewport" content="width=device-width, initial-scale=1" />
 	<meta name="generator" content={Astro.generator} />
-	<meta name="pinterest" content="nopin" />
 	<link rel="preconnect" href={`https://${STORYBLOK_ASSETS_DOMAIN}`} />
 	<link rel="preconnect" href="https://www.google-analytics.com" />
 	<link rel="preconnect" href="https://www.googletagmanager.com" />
@@ -27,6 +26,14 @@ import { ClientRouter } from 'astro:transitions';
 		href="/assets/fonts/Romie/Romie-ItalicMedium.woff2"
 		crossorigin="anonymous"
 	/>
+	<!--
+		No View Transition from page to page : the browser would freeze the screen on a still of the page left while
+		it swaps (the garden stopping, mid-flight), then cross-fade. The router swaps straight away instead (its
+		`swap` fallback), each page bringing its own moves
+	-->
+	<script is:inline>
+		document.startViewTransition = undefined;
+	</script>
 	<ClientRouter fallback="swap" />
 	<slot />
 </head>

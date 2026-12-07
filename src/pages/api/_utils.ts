@@ -1,5 +1,3 @@
-import type { APIContext } from 'astro';
-import { PREVIEW_HOSTS } from 'astro:env/server';
 import { serializeError } from 'serialize-error';
 
 import { createLogger } from '#lib/logger.ts';
@@ -44,43 +42,6 @@ export function invalidRequestResponse(error: unknown, status = 422) {
 	);
 }
 
-export function successfulResponse(data?: unknown, status = 200) {
-	return json(
-		{
-			success: true,
-			data
-		},
-		withCORS({ status })
-	);
-}
 
-export function isOriginAllowed({ request, site }: APIContext) {
-	if (import.meta.env.MODE === 'development') {
-		// Authorize origins in dev mode :
-		return true;
-	}
-
-	const origin = getOrigin(request);
-	if (!origin) return false;
-
-	// Allow requests from same hostname or preview domains :
-	const originHostname = new URL(origin).hostname;
-	const isFromSameHost = originHostname === site?.hostname;
-
-	// Check if origin is from a preview domain
-	const previewDomains =
-		PREVIEW_HOSTS?.split(',')
-			.map((d: string) => d.trim())
-			.filter(Boolean) ?? [];
-	const isFromPreviewDomain = previewDomains.some(
-		(domain: string) => originHostname === domain || originHostname.endsWith(`.${domain}`)
-	);
-
-	return isFromSameHost || isFromPreviewDomain;
-}
-
-export function getOrigin(request: Request) {
-	return request.headers.get('referer') || request.headers.get('origin');
-}
 
 export const apiLogger = createLogger('api');

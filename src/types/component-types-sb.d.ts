@@ -274,9 +274,7 @@ export interface StoryblokLinksMaterials {
 	title?: StoryblokRichtext;
 	description?: string;
 	materials?: (
-		| StoryblokLinksMaterialsItemProduct
-		| StoryblokLinksMaterialsItemTitle
-		| StoryblokLinksMaterialsItemEmpty
+		StoryblokLinksMaterialsItemProduct | StoryblokLinksMaterialsItemTitle | StoryblokLinksMaterialsItemEmpty
 	)[];
 	component: 'LinksMaterials';
 	_uid: string;

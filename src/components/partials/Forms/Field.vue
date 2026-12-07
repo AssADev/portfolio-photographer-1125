@@ -119,7 +119,7 @@ const accessibleLabel = computed(() => label || placeholder || name);
 		transition: color 0.4s $power2Out;
 
 		&::placeholder {
-			color: $khaki;
+			color: $mute;
 		}
 	}
 }
@@ -130,7 +130,7 @@ const accessibleLabel = computed(() => label || placeholder || name);
 	position: absolute;
 	top: 0;
 	right: 0;
-	color: $khaki;
+	color: $mute;
 }
 
 .label {

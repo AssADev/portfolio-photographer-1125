@@ -53,11 +53,11 @@ defineExpose({
 
 			& > div {
 				&:nth-child(1) {
-					transform: translate3d(0, -50%, 0) scale3d(0, 1, 1);
+					transform: translate(0, -50%) scale(0, 1);
 				}
 
 				&:nth-child(2) {
-					transform: translate3d(0, -50%, 0) scale3d(0, 1, 1);
+					transform: translate(0, -50%) scale(0, 1);
 				}
 			}
 		}
@@ -82,7 +82,7 @@ defineExpose({
 				left: 0;
 				width: var(--length);
 				height: var(--thickness);
-				transform: translate3d(0, -50%, 0);
+				transform: translate(0, -50%);
 				transform-origin: right center;
 			}
 
@@ -91,7 +91,7 @@ defineExpose({
 				right: 0;
 				width: var(--length);
 				height: var(--thickness);
-				transform: translate3d(0, -50%, 0);
+				transform: translate(0, -50%);
 				transform-origin: left center;
 			}
 
@@ -100,7 +100,7 @@ defineExpose({
 				left: 50%;
 				width: var(--thickness);
 				height: var(--length);
-				transform: translate3d(-50%, 0, 0);
+				transform: translate(-50%, 0);
 			}
 
 			&:nth-child(4) {
@@ -108,7 +108,7 @@ defineExpose({
 				left: 50%;
 				width: var(--thickness);
 				height: var(--length);
-				transform: translate3d(-50%, 0, 0);
+				transform: translate(-50%, 0);
 			}
 		}
 	}

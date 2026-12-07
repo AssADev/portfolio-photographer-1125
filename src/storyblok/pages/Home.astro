@@ -1,50 +1,40 @@
 ---
-import type { StoryblokHome } from '#types/component-types-sb.js';
-import StoryblokComponent from '@storyblok/astro/StoryblokComponent.astro';
-import type { SbBlokData } from '@storyblok/astro';
-import type { StoryblokHomeLayout, StoryblokHomeHero } from '#types/component-types-sb.js';
-import HomeHero from '#storyblok/modules/home/HomeHero.astro';
-import HomeHeroCircularStar from '#storyblok/modules/home/HomeHeroCircularStar.astro';
-import { slimProjectForFilter } from '#storyblok/helpers/slimStory.ts';
+import type { ISbStoryData } from '@storyblok/astro';
+
+import type { StoryblokHome, StoryblokHomeLayout } from '#types/component-types-sb.js';
+import HomeGarden from '#storyblok/modules/home/HomeGarden.vue';
+import { toGardenItems } from '#storyblok/helpers/gardenItems.ts';
+import { getProjects } from '#storyblok/helpers/getProjects.ts';
+import { getServices } from '#storyblok/helpers/getServices.ts';
+import { projectNumbers, projectsOrder } from '#storyblok/helpers/projectPage.ts';
+import { richTextToPlainText } from '#utils/richTextToPlainText.ts';
+import { getState } from '#utils/astro-state.ts';
+import locales from '#utils/locales.json';
+import { resized } from '#utils/storyblokImage.ts';
 
 type Props = { blok: StoryblokHome };
 
 const { blok } = Astro.props;
+const language = getState('language', locales[0]) as string;
 
-// Find all projects (only what is needed to filter / count them, as they are sent to every layout) :
-const projects = (
-	blok.body?.filter((c): c is StoryblokHomeLayout => c.component === 'HomeLayout').flatMap((c) => c.projects) || []
-).map(slimProjectForFilter);
+// The projects of the home's layouts, in their order :
+const projects =
+	blok.body?.filter((c): c is StoryblokHomeLayout => c.component === 'HomeLayout').flatMap((c) => c.projects) || [];
+
+// Their services (a relation of a relation : not always resolved), and all the projects : numbered as on their pages
+const preview = Astro.locals.isPreviewMode;
+const [services, { projects: all }] = await Promise.all([
+	getServices(undefined, language, preview),
+	getProjects(language, preview)
+]);
+const numbers = projectNumbers(projectsOrder(all, { content: blok } as ISbStoryData<StoryblokHome>));
+const items = toGardenItems(projects, language, services, numbers);
+// (the plain list's pictures : much smaller than the garden's)
+const thumbnails = items.map((item) => resized(item.image, 840));
+
+const title = richTextToPlainText(blok.hero?.[0]?.title) || Astro.locals.siteConfig.identity;
 ---
 
-<HomeHeroCircularStar />
+<h1 class="sr-only">{title}</h1>
 
-{!!blok.hero?.length && <HomeHero blok={blok.hero[0] as StoryblokHomeHero} projects={projects} />}
-
-<div class="modules-container">
-	<div class="modules-inner-container">
-		{
-			blok.body?.map((blok) => {
-				return (
-					<StoryblokComponent
-						blok={blok as SbBlokData}
-						id={blok._uid}
-						data-component-name={blok.component}
-						projects={projects}
-					/>
-				);
-			})
-		}
-	</div>
-</div>
-
-<style lang="scss" scoped>
-	.modules-container {
-		position: relative;
-	}
-
-	.modules-inner-container {
-		position: relative;
-		z-index: 1;
-	}
-</style>
+<HomeGarden items={items} thumbnails={thumbnails} client:load />

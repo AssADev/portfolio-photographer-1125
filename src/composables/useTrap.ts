@@ -18,8 +18,8 @@ export const useTrap = (
 	const { clickOutsideDeactivates, ...restOptions } = options;
 
 	if (options?.model) {
-		moreOptions.onDeactivate = () => {
-			options.onDeactivate?.();
+		moreOptions.onDeactivate = (params) => {
+			options.onDeactivate?.(params);
 			if (options.model) options.model.value = false;
 		};
 

@@ -85,30 +85,6 @@ export function slimStoryMeta<T>(story: T): T {
 }
 
 /**
- * Only keeps what is needed to filter / count projects by service :
- */
-export function slimProjectForFilter<T>(project: T): T {
-	if (!isStory(project)) return project;
-
-	const services = (project.content.informations?.[0]?.service ?? []) as (ISbStoryData | string)[];
-
-	return {
-		id: project.id,
-		uuid: project.uuid,
-		content: {
-			component: project.content.component,
-			informations: [
-				{
-					service: services.map((service) =>
-						typeof service === 'string' ? service : { uuid: service.uuid, slug: service.slug }
-					)
-				}
-			]
-		}
-	} as T;
-}
-
-/**
  * Deep copy of a value where every nested story (relation or link) is replaced by its lightweight version,
  * and the Storyblok editable comments are removed (they are only needed on the root bloks, server side).
  */

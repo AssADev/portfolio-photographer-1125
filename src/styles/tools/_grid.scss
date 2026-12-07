@@ -42,8 +42,13 @@ $gridBreakpoints: (
 
 // Mixin that is just called once to create all the grid selectors :
 @mixin create-selectors($breakpoint: null) {
-	$infix: if($breakpoint == null, '', '-#{$breakpoint}');
-	$columns: if($breakpoint == null, $baseColumns, map.get(map.get($gridBreakpoints, $breakpoint), columns));
+	$infix: '';
+	$columns: $baseColumns;
+
+	@if $breakpoint {
+		$infix: '-#{$breakpoint}';
+		$columns: map.get(map.get($gridBreakpoints, $breakpoint), columns);
+	}
 
 	// Grid columns
 	@for $i from 1 through ($columns + 1) {

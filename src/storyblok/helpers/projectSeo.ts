@@ -1,0 +1,114 @@
+import type { ISbStoryData } from '@storyblok/astro';
+
+import { business } from '#utils/business.ts';
+import { formatDateMonthYear } from '#utils/formatDate.ts';
+import locales from '#utils/locales.json';
+import { richTextToPlainText } from '#utils/richTextToPlainText.ts';
+
+import type { StoryblokProject, StoryblokService } from '#types/component-types-sb.js';
+
+import { generateAltText } from './extractImagesFromStory';
+
+/**
+ * What the search engines read of a project, written from its data (its name, its service, its place, its date) : its
+ * title, a few sentences about it, the alt texts of its pictures
+ */
+
+type Kind = 'pets' | 'individual' | 'couples-and-families' | 'events';
+
+/** The kind of session, by its service's slug (the same in every language) */
+const KINDS: Record<Kind, Record<string, string>> = {
+	pets: { fr: 'Séance photo animalière', en: 'Pet photo session' },
+	individual: { fr: 'Séance photo individuelle', en: 'Portrait photo session' },
+	'couples-and-families': { fr: 'Séance photo de couple et famille', en: 'Couple and family photo session' },
+	events: { fr: "Reportage photo d'événement", en: 'Event photography' }
+};
+/** The country, left out of a place (the site's sessions are all in it) */
+const COUNTRIES = ['france'];
+const SESSION: Record<string, string> = { fr: 'Séance photo', en: 'Photo session' };
+
+/** Past this length, the search engines cut a title */
+const TITLE_MOST = 60;
+
+const isFrench = (language: string) => language === locales[0];
+
+export type ProjectSeo = {
+	name: string;
+	kind?: Kind;
+	/** The kind of session, as it is said (« Séance photo animalière ») */
+	session: string;
+	/** Its city (the last part of its place, its country left out : « L'Autre Canal, Nancy » → « Nancy ») */
+	city: string;
+	/** Its whole place, its country left out (« L'Autre Canal, Nancy ») */
+	place: string;
+	/** Its month, in words (« juin 2026 ») */
+	when: string;
+	language: string;
+	identity: string;
+};
+
+/** The service of a project, if its relation is resolved */
+const serviceOf = (story: ISbStoryData<StoryblokProject>, services: ISbStoryData<StoryblokService>[] = []) => {
+	const relation = story.content.informations?.[0]?.service?.[0];
+	return typeof relation === 'string' ? services.find((service) => service.uuid === relation) : relation;
+};
+
+export const projectSeo = (
+	story: ISbStoryData<StoryblokProject>,
+	language: string,
+	identity: string,
+	services?: ISbStoryData<StoryblokService>[]
+): ProjectSeo => {
+	const informations = story.content.informations?.[0];
+	const slug = serviceOf(story, services)?.slug as Kind | undefined;
+	const parts = (informations?.location ?? '')
+		.split(',')
+		.map((part) => part.trim())
+		.filter((part) => part && !COUNTRIES.includes(part.toLocaleLowerCase()));
+	const date = informations?.date ? formatDateMonthYear(informations.date.replace(' ', 'T'), language) : '';
+	return {
+		name: richTextToPlainText(informations?.name) || story.name,
+		kind: slug && slug in KINDS ? slug : undefined,
+		session: (slug && KINDS[slug]?.[language]) || SESSION[language] || SESSION.fr,
+		city: parts.at(-1) ?? '',
+		place: parts.join(', '),
+		// (the months are written in lowercase in French only)
+		when: isFrench(language) ? date.toLocaleLowerCase(language) : date,
+		language,
+		identity
+	};
+};
+
+/** « Tiphanie & Umex · Séance photo animalière à Nancy », the photographer's name after it if it still fits */
+export const projectTitle = ({ name, session, city, language, identity }: ProjectSeo) => {
+	const where = city ? ` ${isFrench(language) ? 'à' : 'in'} ${city}` : '';
+	const title = `${name} · ${session}${where}`;
+	const signed = `${title} | ${identity}`;
+	return signed.length <= TITLE_MOST ? signed : title;
+};
+
+/** A few sentences about the project : what it was, where and when, by whom, what there is to see */
+export const projectSummary = (seo: ProjectSeo, pictures: number, films: number) => {
+	const { name, kind, session, place, when, language, identity } = seo;
+	const cities = business.areaServed.join(isFrench(language) ? ' et ' : ' and ');
+	if (isFrench(language)) {
+		const done = [place && `à ${place}`, when && `en ${when}`, `par ${identity}, photographe à ${cities}`];
+		const film = films ? (films > 1 ? `, dont ${films} vidéos` : ', dont une vidéo') : '';
+		// (« un reportage », « une séance »)
+		const made = kind === 'events' ? 'réalisé' : 'réalisée';
+		return `${session} : ${name}, ${made} ${done.filter(Boolean).join(' ')}. ${pictures} images à découvrir${film}, au fil du projet.`;
+	}
+	const done = [place && `in ${place}`, when && `in ${when}`, `by ${identity}, photographer in ${cities}`];
+	const film = films ? (films > 1 ? `, ${films} of them videos` : ', one of them a video') : '';
+	return `${session}: ${name}, shot ${done.filter(Boolean).join(' ')}. ${pictures} images to discover${film}, one after the other.`;
+};
+
+/** The alt text of its picture `index` (from 0) of `total`, when none was written in the CMS */
+export const projectPictureAlt = ({ name, session, city, language, identity }: ProjectSeo, index: number, total: number) =>
+	isFrench(language)
+		? `${name}${city ? ` à ${city}` : ''}, ${session.toLocaleLowerCase('fr')} par ${identity} (image ${index + 1} sur ${total})`
+		: `${name}${city ? ` in ${city}` : ''}, ${session.toLocaleLowerCase('en')} by ${identity} (image ${index + 1} of ${total})`;
+
+/** Whether an asset's alt text is the one made from its filename (none was written in the CMS) */
+export const isWrittenAlt = (alt: string | undefined, filename: string, story: ISbStoryData) =>
+	!!alt?.trim() && alt !== generateAltText({ filename }, story);

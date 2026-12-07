@@ -104,58 +104,14 @@ const handleClick = (e: Event) => {
 	// Themes :
 	//// Dot :
 	@mixin dot-theme($text-color, $bg-color) {
-		position: relative;
-		padding: 5px 8px fluidSize(7px, 6px) 18px;
-		overflow: hidden;
-		color: $text-color;
-		background: $bg-color;
-		border-radius: 3px;
+		@include dot-button($text-color, $bg-color);
 
 		@include hover {
-			span {
-				transform: translate3d(-10px, 0, 0);
-			}
-
-			svg {
-				&:first-of-type {
-					transform: translate3d(0, -50%, 0) scale3d(0, 0, 0) rotate(90deg);
-					transition: transform 0.4s $power2Out;
-				}
-
-				&:last-of-type {
-					transform: translate3d(0, -50%, 0) scale3d(1, 1, 1);
-					transition: transform 0.4s $elasticOut 0.2s;
-				}
-			}
+			@include dot-button-hovered;
 		}
 
 		.dot-wrapper {
 			display: flex;
-
-			span {
-				@include roobert-14-uppercase;
-
-				text-wrap: nowrap;
-				transition: transform 0.4s $power2Out 0.1s;
-			}
-
-			svg {
-				position: absolute;
-
-				&:first-of-type {
-					top: 50%;
-					left: 8px;
-					transform: translate3d(0, -50%, 0);
-					transition: transform 0.4s $elasticOut 0.2s;
-				}
-
-				&:last-of-type {
-					top: 50%;
-					right: 8px;
-					transform: translate3d(0, -50%, 0) scale3d(0, 0, 0) rotate(90deg);
-					transition: transform 0.4s $power2Out;
-				}
-			}
 		}
 	}
 

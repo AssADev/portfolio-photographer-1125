@@ -1,0 +1,379 @@
+import {
+	Fn,
+	If,
+	agxToneMapping,
+	clamp,
+	dot,
+	float,
+	floor,
+	hash,
+	int,
+	length,
+	luminance,
+	max,
+	mix,
+	normalize,
+	positionView,
+	pow,
+	saturate,
+	select,
+	sin,
+	cos,
+	smoothstep,
+	sqrt,
+	step,
+	texture,
+	uint,
+	uniform,
+	uniformArray,
+	vec2,
+	vec3,
+	vec4
+} from 'three/tsl';
+import {
+	AddEquation,
+	Color,
+	CustomBlending,
+	Matrix4,
+	type Node,
+	type NodeMaterial,
+	OneFactor,
+	SrcColorFactor,
+	type Texture,
+	Vector2,
+	Vector3,
+	Vector4,
+	ZeroFactor
+} from 'three/webgpu';
+
+import { SEASON_LOOKS, type SeasonLook } from './seasons';
+
+export type Float = Node<'float'>;
+export type Vec2 = Node<'vec2'>;
+export type Vec3 = Node<'vec3'>;
+export type Vec4 = Node<'vec4'>;
+
+/** A print and its label, two prints while the path goes from one to the next */
+export const MAX_HELD = 4;
+export const MAX_RECTS = 48;
+export const MAX_GLOWS = 8;
+export const SEASON_BAND = 4.5;
+
+export const u = {
+	time: uniform(0),
+	windTravel: uniform(0),
+	windStrength: uniform(1),
+	windDirection: uniform(new Vector2(1, 0)),
+
+	sunDirection: uniform(new Vector3(-0.45, 0.75, -0.5).normalize()),
+	/** Its length is the same whatever the season : a low winter sun would throw shadows far off what casts them */
+	shadowCast: uniform(new Vector2(-0.52, -0.855)),
+	sunColor: uniform(new Color(1, 0.93, 0.82)),
+	skyColor: uniform(new Color(0.5, 0.6, 0.7)),
+	bounceColor: uniform(new Color(0.25, 0.28, 0.12)),
+	dusk: uniform(0),
+	canopyShade: uniform(0.45),
+	canopyBare: uniform(0),
+	exposure: uniform(1),
+
+	/** Read by the compute passes too, which have no camera */
+	viewProjection: uniform(new Matrix4()),
+	eye: uniform(new Vector3()),
+
+	fieldOrigin: uniform(new Vector2()),
+	fieldSize: uniform(new Vector2(10, 10)),
+
+	/** (x, z, half width, half depth), (cos, sin, lift, shadow) */
+	rects: uniformArray<'vec4'>(
+		Array.from({ length: MAX_RECTS }, () => new Vector4(0, 0, 0, 0)),
+		'vec4'
+	),
+	rectsMore: uniformArray<'vec4'>(
+		Array.from({ length: MAX_RECTS }, () => new Vector4(1, 0, 0, 0)),
+		'vec4'
+	),
+
+	lamp: uniform(new Vector4(0, 2, 0, 0)),
+
+	glows: uniformArray<'vec4'>(
+		Array.from({ length: MAX_GLOWS }, () => new Vector4(0, -10, 0, 0)),
+		'vec4'
+	),
+
+	/** 0 until the lawn has spread to the screen's edges, then up to 1 : the leaves fall, the flowers open */
+	lawnLife: uniform(1),
+	/** `lawnLife` as the leaves last turned : the last season's leaves are the ones already coming down by then */
+	fallLife: uniform(1),
+
+	resting: uniform(0),
+
+	front: uniform(-1000),
+	fallFront: uniform(-1000),
+	/** The sheets held up in the air : centre (x, z) and half sizes on the ground. Nothing falls through them */
+	held: uniformArray<'vec4'>(
+		Array.from({ length: MAX_HELD }, () => new Vector4()),
+		'vec4'
+	),
+	fallOrigin: uniform(new Vector2()),
+	frontOrigin: uniform(new Vector2()),
+
+	/** The lawn as a ring on screen : inner front (leaving) and outer front (arriving), its centre (NDC), aspect, reach */
+	growth: uniform(-0.65),
+	growthOuter: uniform(1.6),
+	/** Thin for the 404 meadow's clean round edge */
+	growthBand: uniform(0.42),
+	growthCenter: uniform(new Vector2()),
+	growthAspect: uniform(1),
+	growthReach: uniform(2),
+	paper: uniform(new Color('#ede7db'))
+};
+
+const seasonUniform = <K extends keyof SeasonLook>(key: K) => {
+	const value = SEASON_LOOKS.autumn[key];
+	const make = () =>
+		(typeof value === 'string' ? uniform(new Color(value)) : uniform(value as number)) as unknown as Float & {
+			value: unknown;
+		};
+	return { from: make(), to: make() };
+};
+
+export const seasonUniforms = {
+	root: seasonUniform('root'),
+	mid: seasonUniform('mid'),
+	tip: seasonUniform('tip'),
+	dry: seasonUniform('dry'),
+	dryShare: seasonUniform('dryShare'),
+	length: seasonUniform('length'),
+	soil: seasonUniform('soil'),
+	leaves: seasonUniform('leaves'),
+	flowers: seasonUniform('flowers'),
+	frost: seasonUniform('frost'),
+	snow: seasonUniform('snow')
+};
+
+type SeasonKey = keyof typeof seasonUniforms;
+
+export function setSeasonUniforms(side: 'from' | 'to', look: SeasonLook) {
+	for (const key of Object.keys(seasonUniforms) as SeasonKey[]) {
+		const target = seasonUniforms[key][side];
+		const value = look[key];
+		if (typeof value === 'string') (target.value as unknown as Color).set(value);
+		else target.value = value;
+	}
+}
+
+/** R and G two fbm, B a finer one (scripts/garden/noise.mjs) */
+export const noise = { texture: null as unknown as Texture };
+
+export const sampleNoise = (coord: Vec2) => texture(noise.texture, coord);
+
+/** R crisp shadow, G soft shadow, B bare boughs (scripts/garden/canopy.mjs) */
+export const canopy = { texture: null as unknown as Texture };
+
+/** How much of the new season has reached `ground` : 1 beyond the front's radius, ragged edge */
+export const seasonShare = (ground: Vec2) => {
+	const ragged = sampleNoise(ground.mul(0.09)).r.sub(0.5).mul(3);
+	const distance = length(ground.sub(u.frontOrigin)).add(ragged);
+	return smoothstep(u.front, u.front.add(SEASON_BAND), distance);
+};
+
+/** Wider than the season's front, so each leaf has time to come down (× SEASON_BAND) */
+export const FALL_BAND = 2.2;
+
+export const seasonFall = (ground: Vec2) => {
+	const ragged = sampleNoise(ground.mul(0.09)).r.sub(0.5).mul(3);
+	const distance = length(ground.sub(u.fallOrigin)).add(ragged);
+	return smoothstep(u.fallFront, u.fallFront.add(SEASON_BAND * FALL_BAND), distance);
+};
+
+export const seasonValue = <K extends SeasonKey>(key: K, share: Float) => {
+	const { from, to } = seasonUniforms[key];
+	return mix(from, to, share) as unknown as K extends 'root' | 'mid' | 'tip' | 'dry' | 'soil' ? Vec3 : Float;
+};
+
+export const snowAt = (ground: Vec2, share: Float) => {
+	const drifts = sampleNoise(ground.mul(0.075).add(vec2(0.31, 0.77)))
+		.g.mul(0.72)
+		.add(sampleNoise(ground.mul(0.29)).r.mul(0.28));
+	return (seasonValue('snow', share) as Float).mul(smoothstep(0.4, 0.62, drifts));
+};
+
+export const GROWTH_BAND = 0.42;
+
+export const lawnAt = (ground: Vec2) => {
+	const clip = u.viewProjection.mul(vec4(ground.x, 0, ground.y, 1));
+	const ndc = clip.xy.div(clip.w.max(1e-3));
+	const offset = ndc.sub(u.growthCenter).mul(vec2(u.growthAspect, 1));
+	const round = length(offset).div(u.growthReach);
+	// (a thin front, a small round, is a clean edge)
+	const ragged = sampleNoise(ground.mul(0.45)).r.sub(0.5).mul(u.growthBand.div(GROWTH_BAND).mul(0.14));
+	const place = select(clip.w.greaterThan(0), round.add(ragged), float(9));
+	return smoothstep(u.growth, u.growth.add(GROWTH_BAND), place).mul(
+		smoothstep(u.growthOuter, u.growthOuter.sub(u.growthBand), place)
+	);
+};
+
+export const cellRandom = (cell: Vec2, salt: number) => {
+	const ix = uint(int(cell.x).add(65536));
+	const iz = uint(int(cell.y).add(65536));
+	return hash(
+		ix
+			.mul(uint(73856093))
+			.bitXor(iz.mul(uint(19349663)))
+			.add(uint(Math.imul(salt, 83492791) >>> 0))
+	);
+};
+
+export const RESTING = { cell: 1.9, height: 0.36 } as const;
+
+export const restingSpot = (cell: Vec2) => {
+	const random = (salt: number) => cellRandom(cell, 700 + salt);
+	const ground = cell.add(vec2(random(1), random(2)).mul(0.8).add(0.1)).mul(RESTING.cell) as Vec2;
+	const stay = sin(u.time.mul(random(4).mul(0.22).add(0.16)).add(random(5).mul(40)));
+	const breath = sin(u.time.mul(random(4).mul(0.9).add(1.3)).add(random(3).mul(20)))
+		.mul(0.22)
+		.add(0.78);
+	const glow = smoothstep(-0.15, 0.55, stay).mul(breath).mul(step(0.5, random(3))).mul(u.resting) as Float;
+	return { ground, glow };
+};
+
+export const restingAt = Fn(([world]: [Vec3]) => {
+	const total = float(0).toVar();
+	If(u.resting.greaterThan(0.002), () => {
+		const base = floor(world.xz.div(RESTING.cell).sub(0.5));
+		for (let j = 0; j < 2; j++) {
+			for (let i = 0; i < 2; i++) {
+				const { ground, glow } = restingSpot(base.add(vec2(i, j)) as Vec2);
+				const offset = world.sub(vec3(ground.x, RESTING.height, ground.y));
+				const squared = dot(offset, offset);
+				total.addAssign(
+					glow
+						.mul(float(1).div(squared.mul(9).add(1)))
+						.mul(smoothstep(0.92, 0.3, sqrt(squared)))
+				);
+			}
+		}
+	});
+	return vec3(1, 0.8, 0.36).mul(total.mul(3.4));
+});
+
+export const fieldUV = (ground: Vec2) => ground.sub(u.fieldOrigin).div(u.fieldSize);
+
+export const fieldInside = (uv: Vec2) => {
+	const edge = vec2(0.5).sub(uv.sub(0.5).abs());
+	return smoothstep(0, 0.06, edge.x).mul(smoothstep(0, 0.06, edge.y));
+};
+
+export const viewDistance = () => positionView.z.negate();
+
+export const dapple = (world: Vec3) => {
+	const along = u.sunDirection.xz.div(max(u.sunDirection.y, 0.2));
+	const ground = world.xz.add(along.mul(world.y));
+	const sway = vec2(sin(u.time.mul(0.55)), cos(u.time.mul(0.41)))
+		.mul(0.03)
+		.mul(u.windStrength.add(0.3));
+	const low = texture(canopy.texture, ground.add(sway).div(6.5));
+	const high = texture(canopy.texture, ground.sub(sway.mul(0.6)).div(11).add(vec2(0.37, 0.61)));
+	const leaves = smoothstep(0.12, 0.8, low.r.mul(0.62).add(high.g.mul(0.38)));
+	const boughs = low.b.mul(0.7).add(0.3).mul(high.b.mul(0.35).add(0.65));
+	const light = mix(leaves, boughs, u.canopyBare);
+	const drift = u.windDirection.mul(u.time.mul(0.012));
+	const clouds = smoothstep(0.3, 0.72, sampleNoise(ground.mul(0.016).add(drift.mul(1.4))).g);
+	return mix(u.canopyShade, float(1), light).mul(mix(float(0.9), float(1), clouds));
+};
+
+export const foliageLight = Fn(
+	([albedo, n, toEye, world, occlusion, sunlit, through]: [Vec3, Vec3, Vec3, Vec3, Float, Float, Float]) => {
+		const L = u.sunDirection;
+		const wrap = saturate(dot(n, L).add(0.22).div(1.22));
+		const skyAmount = n.y.mul(0.35).add(0.65).mul(occlusion);
+		const sky = u.skyColor.mul(skyAmount);
+		const bounce = u.bounceColor.mul(n.y.negate().mul(0.5).add(0.5)).mul(occlusion);
+		const sun = u.sunColor.mul(wrap.mul(sunlit));
+		const diffuse = albedo.mul(
+			sky
+				.add(bounce)
+				.add(sun)
+				.add(glowsAt(world).add(restingAt(world)).mul(occlusion.mul(0.5).add(0.5)))
+				.add(lampAt(world, n).mul(occlusion.mul(0.6).add(0.4)))
+		);
+		const view = toEye.negate();
+		const ahead = saturate(dot(normalize(view.xz.add(vec2(0, 1e-4))), normalize(L.xz.add(vec2(0, 1e-4)))));
+		const forward = pow(ahead, 2)
+			.mul(0.55)
+			.add(pow(saturate(dot(view, L)), 3));
+		const transmitted = albedo
+			.mul(vec3(1.08, 1.15, 0.5))
+			.mul(u.sunColor)
+			.mul(forward.mul(through).mul(sunlit).mul(1.3));
+		return diffuse.add(transmitted);
+	}
+);
+
+export const lampAt = (world: Vec3, n: Vec3) => {
+	const offset = u.lamp.xyz.sub(world);
+	const distanceSq = dot(offset, offset);
+	const facing = saturate(dot(n, normalize(offset)).mul(0.6).add(0.4));
+	const pool = float(1).div(distanceSq.mul(0.55).add(1)).pow(2);
+	return vec3(1, 0.78, 0.52).mul(u.lamp.w.mul(pool).mul(facing));
+};
+
+export const glowsAt = (world: Vec3) => {
+	let total: Vec3 = vec3(0);
+	for (let i = 0; i < MAX_GLOWS; i++) {
+		const glow = u.glows.element(i);
+		const offset = world.sub(glow.xyz);
+		const squared = dot(offset, offset);
+		const falloff = float(1).div(squared.mul(4).add(1)).mul(smoothstep(2.2, 0.4, squared));
+		total = total.add(vec3(1, 0.78, 0.32).mul(glow.w.mul(falloff).mul(2.6)));
+	}
+	return total;
+};
+
+export const grade = (color: Vec3) => {
+	const mapped = agxToneMapping(color, u.exposure) as unknown as Vec3;
+	const grey = luminance(mapped);
+	const saturated = mix(vec3(grey), mapped, float(1.24).sub(u.dusk.mul(0.1)));
+	const split = mix(
+		saturated.mul(vec3(0.93, 0.99, 1.05)),
+		saturated.mul(vec3(1.07, 1.0, 0.88)),
+		smoothstep(0.1, 0.7, grey)
+	);
+	const curved = mix(split, split.mul(split).mul(float(3).sub(split.mul(2))), 0.35);
+	const night = mix(vec3(luminance(curved)), curved, 0.82).mul(vec3(0.94, 0.98, 1.06));
+	return clamp(mix(curved, night, u.dusk), 0, 1) as unknown as Vec3;
+};
+
+export const output = (color: Vec3) => {
+	const distance = viewDistance();
+	const hazed = mix(color, u.skyColor.mul(1.6), smoothstep(8, 22, distance).mul(0.2));
+	return vec4(grade(hazed), distance);
+};
+
+/** Multiplies over what is drawn (a shadow, a glass wing), leaving the scene's alpha (view distance) as it is */
+export const multiplied = <T extends NodeMaterial>(material: T) => {
+	material.transparent = true;
+	material.depthWrite = false;
+	material.blending = CustomBlending;
+	material.blendEquation = AddEquation;
+	material.blendSrc = ZeroFactor;
+	material.blendDst = SrcColorFactor;
+	material.blendEquationAlpha = AddEquation;
+	material.blendSrcAlpha = ZeroFactor;
+	material.blendDstAlpha = OneFactor;
+	return material;
+};
+
+/** What falls there would pass through a held sheet : the air keeps clear of it */
+export const underHeld = (ground: Vec2) => {
+	let under: Float = float(0);
+	for (let i = 0; i < MAX_HELD; i++) {
+		const sheet = u.held.element(i);
+		const away = ground.sub(sheet.xy).abs();
+		const inside = smoothstep(sheet.z.add(0.3), sheet.z, away.x)
+			.mul(smoothstep(sheet.w.add(0.3), sheet.w, away.y))
+			.mul(step(0.001, sheet.z));
+		under = under.max(inside) as Float;
+	}
+	return under;
+};

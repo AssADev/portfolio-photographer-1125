@@ -1,0 +1,19 @@
+{
+	"gardenLabel": "Les projets, posés dans le jardin",
+	"gardenSeason": "Changer de saison (actuellement : {season})",
+	"season-spring": "Printemps",
+	"season-summer": "Été",
+	"season-autumn": "Automne",
+	"season-winter": "Hiver",
+	"gardenDusk": "Passer au crépuscule",
+	"gardenDay": "Revenir au jour",
+	"gardenIndex": "Index des projets",
+	"gardenIndexTitle": "Projets",
+	"projectBack": "Jardin",
+	"projectBackKicker": "Retour au",
+	"projectNext": "Projet suivant",
+	"projectWatchOn": "Voir sur",
+	"errorTitle": "Page introuvable",
+	"errorHome": "Retour à l'accueil",
+	"errorSoon": "Le retour au jardin est imminent"
+}

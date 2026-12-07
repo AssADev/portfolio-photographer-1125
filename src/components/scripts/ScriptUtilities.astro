@@ -51,11 +51,33 @@
 		// discarded), so any ScrollTrigger they created is never killed. Left alone, these stale
 		// triggers can pile up across navigations and corrupt GSAP's internal ScrollTrigger
 		// bookkeeping, making ScrollTrigger.create() throw on the new page :
+		// (those of an island kept from page to page, the header, stay : it is not rebuilt)
 		ScrollTrigger.getAll().forEach((st) => {
-			if (st.trigger && oldApp.contains(st.trigger)) st.kill();
+			if (st.trigger && oldApp.contains(st.trigger) && !st.trigger.closest('[data-astro-transition-persist]')) st.kill();
 		});
 
-		oldApp.replaceWith(newApp);
+		// In development, the styles of the components rendered late lie in the body, outside #app : brought into the
+		// head (left behind, a component already loaded once, as the home's garden, would come back without its style)
+		if (import.meta.env.DEV)
+			doc.body.querySelectorAll<HTMLStyleElement>('style[data-vite-dev-id]').forEach((style) => {
+				const id = style.dataset.viteDevId!;
+				if (newApp.contains(style) || document.querySelector(`style[data-vite-dev-id="${CSS.escape(id)}"]`)) return;
+				document.head.append(style);
+			});
+
+		// In development, Astro loads each next page in a hidden iframe (to find the styles of its `client:only` islands),
+		// counting on the whole body being replaced to drop it. Only #app is : left there, each would keep a whole copy of
+		// the site running (its garden, its listeners), one more at every page
+		if (import.meta.env.DEV)
+			document.body.querySelectorAll<HTMLIFrameElement>(':scope > iframe').forEach((frame) => {
+				if (frame.style.display === 'none' && new URL(frame.src, location.href).origin === location.origin) frame.remove();
+			});
+
+		// (Astro adds a new announcer of the page's title after each swap, counting on the body being replaced)
+		document.body.querySelectorAll(':scope > .astro-route-announcer').forEach((announcer) => announcer.remove());
+
+		// (the islands marked `transition:persist` are carried over, not rebuilt)
+		swapFunctions.swapBodyElement(newApp, oldApp);
 
 		restoreFocusFunction();
 	}

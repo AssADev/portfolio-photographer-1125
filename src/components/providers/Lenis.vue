@@ -29,6 +29,8 @@ if (root) {
 				onCleanup(cleanup);
 			}
 		} else {
+			// (its target synced to where the page is : it never scrolls back to where it was before the lock)
+			lenisRef.value?.lenis?.scrollTo(scrollY, { immediate: true, force: true });
 			lenisRef.value?.lenis?.start();
 		}
 	});

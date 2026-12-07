@@ -8,8 +8,6 @@ type Props = { blok: StoryblokLinks };
 const { blok } = Astro.props;
 ---
 
-{
-	blok.body?.map((blok) => {
-		return <StoryblokComponent blok={blok as SbBlokData} id={blok._uid} data-component-name={blok.component} />;
-	})
-}
+{blok.body?.map((blok) => {
+	return <StoryblokComponent blok={blok as SbBlokData} id={blok._uid} data-component-name={blok.component} />;
+})}

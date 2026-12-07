@@ -2,16 +2,18 @@
 	"version": "0.0.1",
 	"configurations": [
 		{
-			"name": "particles",
+			"name": "site",
 			"runtimeExecutable": "node",
-			"runtimeArgs": ["node_modules/vite/bin/vite.js", "prototypes/particles", "-c", "prototypes/particles/vite.config.js"],
-			"port": 5198
-		},
-		{
-			"name": "cassettes",
-			"runtimeExecutable": "node",
-			"runtimeArgs": ["node_modules/vite/bin/vite.js", "prototypes/cassettes", "-c", "prototypes/cassettes/vite.config.js"],
-			"port": 5200
+			"runtimeArgs": [
+				"node_modules/astro/bin/astro.mjs",
+				"dev",
+				"--port",
+				"4321"
+			],
+			"env": {
+				"DEV_HTTP": "1"
+			},
+			"port": 4321
 		}
 	]
 }

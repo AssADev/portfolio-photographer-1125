@@ -15,15 +15,10 @@ import RichText from '#components/utils/RichText.vue';
 import type { StoryblokProject } from '#types/component-types-sb.js';
 
 // Props :
-const { project, width } = withDefaults(
-	defineProps<{
-		project: ISbStoryData<StoryblokProject>;
-		width?: number;
-	}>(),
-	{
-		width: undefined
-	}
-);
+const { project, width } = defineProps<{
+	project: ISbStoryData<StoryblokProject>;
+	width?: number;
+}>();
 
 // Variables :
 let tl: gsap.core.Timeline;

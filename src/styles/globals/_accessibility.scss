@@ -11,3 +11,28 @@
 body:not(.a11y-active) .a11y-only {
 	@include sr-only;
 }
+
+// The way past the header, for the keyboard : unseen until it has the focus, then a card in the corner (out of the
+// flow either way : never pushing the page down)
+.skip-link {
+	position: absolute;
+	top: 0;
+	left: 0;
+}
+
+.skip-link:focus {
+	position: fixed;
+	top: 16px;
+	left: 16px;
+	z-index: 1000;
+	padding: 10px 14px;
+	font-size: 13px;
+	color: #2a2622;
+	background: #fcfbf7;
+	border-radius: 2px;
+	box-shadow: 0 10px 30px -14px rgb(28 27 25 / 45%);
+}
+
+main:focus {
+	outline: none;
+}

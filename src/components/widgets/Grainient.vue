@@ -5,6 +5,8 @@ import { onBeforeUnmount, onMounted, ref } from 'vue';
 import fragment from '#components/widgets/shaders/grainient.fs?raw';
 import vertex from '#components/widgets/shaders/grainient.vs?raw';
 
+import { $garden } from '#stores/garden.ts';
+
 import colors from '#styles/modules/colors.module.scss';
 
 interface GrainientProps {
@@ -72,6 +74,11 @@ const canvasRef = ref<HTMLCanvasElement | null>(null);
 const FRAME_INTERVAL = 1000 / 30;
 
 let raf = 0;
+// The garden's canvas covers this one (its lawn, a page's paper) : nothing of it shows, it is not drawn (a moment
+// after the garden has faded in, and at once again when it goes)
+const covered = ref(false);
+let coverTimeout: ReturnType<typeof setTimeout> | undefined;
+let uncover: (() => void) | undefined;
 let gl: OGLRenderingContext;
 let renderer: Renderer;
 let program: Program;
@@ -141,8 +148,37 @@ const onResize = () => {
 	resizeTimeout = setTimeout(setSize, 150);
 };
 
+/**
+ * Started only once a page needs it : under the garden (the home, a project's page, the meadow), it would never show,
+ * and creating its context and compiling its shader holds the page for a moment (half a second on a wide screen)
+ */
+let started = false;
+let unwait: (() => void) | undefined;
+let waitIdle = 0;
+const needed = () => {
+	const { status, covering, items, backdrop, meadow } = $garden.get();
+	return status === 'unsupported' || (!covering && !items?.length && !backdrop && !meadow);
+};
+const startWhenNeeded = () => {
+	if (started || !needed()) return;
+	started = true;
+	queueMicrotask(() => unwait?.());
+	start();
+};
+
 // Attach & Detach :
 onMounted(() => {
+	// (once the islands of the page have said whether it shows the garden)
+	const idle = window.requestIdleCallback ?? ((callback: () => void) => window.setTimeout(callback, 200));
+	waitIdle = idle(
+		() => {
+			unwait = $garden.subscribe(startWhenNeeded);
+		},
+		{ timeout: 400 }
+	);
+});
+
+const start = () => {
 	if (!canvasRef.value) return;
 
 	renderer = new Renderer({
@@ -214,10 +250,16 @@ onMounted(() => {
 	const t0 = performance.now();
 	let lastRender = -Infinity;
 
+	uncover = $garden.subscribe(({ covering }) => {
+		clearTimeout(coverTimeout);
+		if (covering) coverTimeout = setTimeout(() => (covered.value = true), 1000);
+		else covered.value = false;
+	});
+
 	const loop = (t: number) => {
 		raf = requestAnimationFrame(loop);
 
-		if (t - lastRender < FRAME_INTERVAL) return;
+		if (covered.value || t - lastRender < FRAME_INTERVAL) return;
 		lastRender = t;
 
 		(program.uniforms.iTime as { value: number }).value = (t - t0) * 0.001;
@@ -243,11 +285,15 @@ onMounted(() => {
 		renderer.render({ scene: mesh });
 	};
 	raf = requestAnimationFrame(loop);
-});
+};
 
 onBeforeUnmount(() => {
+	(window.cancelIdleCallback ?? window.clearTimeout)(waitIdle);
+	unwait?.();
 	cancelAnimationFrame(raf);
 	clearTimeout(resizeTimeout);
+	clearTimeout(coverTimeout);
+	uncover?.();
 	window.removeEventListener('resize', onResize);
 	window.removeEventListener('pointermove', onPointerMove);
 	window.removeEventListener('pointerleave', onPointerLeave);
@@ -257,7 +303,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-	<canvas ref="canvasRef" :class="['grainient-canvas', className]" />
+	<canvas ref="canvasRef" :class="['grainient-canvas', className, { 'is-covered': covered }]" aria-hidden="true" />
 </template>
 
 <style lang="scss" scoped>
@@ -270,5 +316,9 @@ onBeforeUnmount(() => {
 	z-index: -1;
 	width: 100%;
 	pointer-events: none;
+
+	&.is-covered {
+		visibility: hidden;
+	}
 }
 </style>

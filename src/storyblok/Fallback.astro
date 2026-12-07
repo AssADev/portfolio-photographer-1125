@@ -12,10 +12,8 @@ const props = Astro.props;
 const showDebug = import.meta.env.DEV || Astro.locals.isPreviewMode;
 ---
 
-{
-	showDebug && (
-		<div>
-			<Debug props={props} />
-		</div>
-	)
-}
+{showDebug && (
+	<div>
+		<Debug props={props} />
+	</div>
+)}

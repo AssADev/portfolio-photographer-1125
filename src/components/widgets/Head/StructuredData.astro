@@ -10,14 +10,14 @@ import type {
 	StoryblokAsset,
 	StoryblokLabelLink,
 	StoryblokProject,
-	StoryblokProjectItemPicture,
-	StoryblokProjectLayout,
 	StoryblokService,
 	StoryblokServiceFAQSection
 } from '#types/component-types-sb.js';
 import type { PageContentTypes } from '#types/utils.ts';
 
 import { getLocalizedUrl } from '#storyblok/helpers/getAlternatesForStory.ts';
+import { picturesOf } from '#storyblok/helpers/projectPage.ts';
+import { isWrittenAlt, projectPictureAlt, projectSeo, projectSummary } from '#storyblok/helpers/projectSeo.ts';
 
 /**
  * Structured data (JSON-LD) describing the business, the photographer and the current page,
@@ -186,17 +186,19 @@ if (content?.component === 'Project') {
 	);
 	const serviceName = richTextToPlainText(service?.content?.informations?.[0]?.name);
 
-	const pictures = (project.body ?? [])
-		.filter((item): item is StoryblokProjectLayout => item.component === 'ProjectLayout')
-		.flatMap((layout) => layout.items ?? [])
-		.filter((item): item is StoryblokProjectItemPicture => item.component === 'ProjectItemPicture')
-		.map((item) => item.picture)
-		.filter((picture) => picture?.filename);
+	// (the same pictures, and alt texts, as the page shows)
+	const seo = projectSeo(story as ISbStoryData<StoryblokProject>, language, identity);
+	const all = picturesOf(story as ISbStoryData<StoryblokProject>);
+	const pictures = all.map((picture, index) => ({
+		file: picture.file,
+		alt: isWrittenAlt(picture.alt, picture.file, story as ISbStoryData) ? picture.alt : projectPictureAlt(seo, index, all.length)
+	}));
 
 	graph.push({
 		'@type': 'ImageGallery',
 		'@id': `${pageUrl}#gallery`,
 		name,
+		description: projectSummary(seo, all.length, all.filter(({ video }) => video).length),
 		url: pageUrl,
 		inLanguage: locale,
 		dateCreated: informations?.date?.split(' ')[0] || undefined,
@@ -205,7 +207,7 @@ if (content?.component === 'Project') {
 		creator: { '@id': ids.person },
 		image: pictures.slice(0, 30).map((picture) => ({
 			'@type': 'ImageObject',
-			contentUrl: imageUrl(picture, 2048),
+			contentUrl: sbTransform(picture.file, { width: 2048 }) ?? picture.file,
 			caption: picture.alt || undefined,
 			creator: { '@id': ids.person },
 			creditText: identity,

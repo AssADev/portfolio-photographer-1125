@@ -26,10 +26,12 @@ import { formatDateMonthYear } from '#utils/formatDate.ts';
 import locales from '#utils/locales.json';
 import localesRegions from '#utils/localesRegions.ts';
 import { richTextToPlainText } from '#utils/richTextToPlainText.ts';
+import { projectSeo, projectTitle } from '#storyblok/helpers/projectSeo.ts';
 import getAlternatesForStory from '#storyblok/helpers/getAlternatesForStory.ts';
 import { fetchProjectImagesServer } from '#storyblok/helpers/getProjectImages.ts';
 import { slimRelations, slimStoryMeta } from '#storyblok/helpers/slimStory.ts';
 import Grainient from '#components/widgets/Grainient.vue';
+import Garden from '#components/widgets/Garden.vue';
 import type { StoryblokAsset, StoryblokProject, StoryblokService } from '#types/component-types-sb.js';
 
 type Props = {
@@ -74,9 +76,16 @@ const getProjectDescription = () => {
 	const cities = business.areaServed.join(language === locales[0] ? ' et ' : ' and ');
 
 	return language === locales[0]
-		? `${name}. Découvrez les photos de cette séance réalisée par ${siteConfig.identity}, photographe à ${cities}.`
-		: `${name}. Discover the photos of this session by ${siteConfig.identity}, photographer in ${cities}.`;
+		? `${name}. Découvrez les photos de ce projet, réalisées par ${siteConfig.identity}, photographe à ${cities}.`
+		: `${name}. Discover the photos of this project by ${siteConfig.identity}, photographer in ${cities}.`;
 };
+
+// A project's title says what it was and where (« Tiphanie & Umex · Séance photo animalière à Nancy »), its cover is
+// the picture shared :
+const projectStory = story?.content?.component === 'Project' ? (story as ISbStoryData<StoryblokProject>) : undefined;
+const projectInformations = projectStory?.content.informations?.[0];
+const projectTitleText = projectStory ? projectTitle(projectSeo(projectStory, language, siteConfig.identity)) : undefined;
+const projectCover = [projectInformations?.cover, projectInformations?.coverMobile].find((asset) => asset?.filename);
 
 // Only what the Header (menu & contact forms) needs, as its props are serialized in every page :
 const headerSiteConfig = {
@@ -114,7 +123,10 @@ setState('url', Astro.url);
 		<SEO
 			storyTitle={story?.name}
 			seo={seo}
+			fallbackTitle={projectTitleText}
 			fallbackDescription={getProjectDescription()}
+			fallbackImage={projectCover}
+			type={projectStory ? 'article' : undefined}
 			languageAlternates={languageAlternates}
 			locale={lang}
 			localeAlternates={localeAlternates}
@@ -158,9 +170,11 @@ setState('url', Astro.url);
 	</Head>
 	<body>
 		<Grainient client:only="vue" />
+		<Garden client:only="vue" />
 		<Loader client:only="vue" identity={siteConfig.identity} />
 		<Interloader client:only="vue" />
 		<div id="app">
+			<a class="skip-link sr-only-focusable" href="#main">{language === 'en' ? 'Skip to content' : 'Aller au contenu'}</a>
 			<Cursor client:load />
 			{showCursorProjects && <CursorProjects client:load images={projectImages} />}
 			<Header
@@ -168,8 +182,9 @@ setState('url', Astro.url);
 				language={language}
 				languageAlternates={languageAlternates}
 				client:load
+				transition:persist={`header-${language}`}
 			/>
-			<main>
+			<main id="main" tabindex="-1">
 				<Lenis client:load root />
 				<slot />
 			</main>

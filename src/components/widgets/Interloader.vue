@@ -4,10 +4,13 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 
 import { breakPointsNoUnits } from '#utils/breakpoints.ts';
+import locales from '#utils/locales.json';
 
 import { useDeferredLoading } from '#composables/useDeferredLoading.ts';
 import { useRouter } from '#composables/useRouter.ts';
+import { $garden } from '#stores/garden.ts';
 import { $global } from '#stores/global.ts';
+import { $seamless } from '#stores/transit.ts';
 
 // Constants :
 const ANIMATION_DURATION = 1500; // ms
@@ -16,9 +19,28 @@ const ANIMATION_DURATION = 1500; // ms
 const isTablet = ref(false);
 const isDesktop = ref(false);
 
+// Leaving the garden, its own transition plays (the lawn withdraws to the paper) : no panels then
+const fromGarden = ref(false);
+const gardenOnScreen = () => {
+	const { items, status } = $garden.get();
+	return !!items?.length && status === 'ready';
+};
+// A project over the veiled lawn going back home : the garden plays its own way
+// back (the page fades, the garden opens) — decided here, whichever of the two hears the navigation first
+const gardenBack = (to: URL) => {
+	const { backdrop, status } = $garden.get();
+	const path = to.pathname.replace(/\/$/, '');
+	const toHome = path === '' || locales.slice(1).some((locale) => path === `/${locale}`);
+	return status === 'ready' && toHome && backdrop;
+};
+
 // Composables :
 const { loading } = useRouter({
-	beforeLoad: () => new Promise((resolve) => setTimeout(resolve, ANIMATION_DURATION))
+	beforePreparation: (event) => {
+		fromGarden.value = gardenOnScreen() || gardenBack(event.to) || $seamless.get() !== null;
+	},
+	beforeLoad: () =>
+		fromGarden.value ? Promise.resolve() : new Promise((resolve) => setTimeout(resolve, ANIMATION_DURATION))
 });
 
 const deferredLoading = useDeferredLoading(loading, {
@@ -34,7 +56,7 @@ const checkBreakpoint = () => {
 };
 
 // Computed :
-const visible = computed(() => deferredLoading.value);
+const visible = computed(() => deferredLoading.value && !fromGarden.value);
 const panelCount = computed(() => (isDesktop.value ? 13 : isTablet.value ? 9 : 7));
 
 // Animations :

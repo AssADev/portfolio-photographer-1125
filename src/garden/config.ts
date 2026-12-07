@@ -1,0 +1,114 @@
+/** The garden's calibration. One world unit is 10 cm : a print is about one unit wide. */
+
+export type Quality = 'high' | 'low';
+
+/** `pixels` : the most it draws at first ; `minRatio`, `minDensity` : how far it may drop to keep its frame rate. */
+export const QUALITY_SETTINGS = {
+	high: { density: 2600, pixelRatio: 2, pixels: 4.2e6, minRatio: 0.6, minDensity: 0.45, dofTaps: 48, samples: 4 },
+	low: { density: 1300, pixelRatio: 1.25, pixels: 1.3e6, minRatio: 0.6, minDensity: 0.4, dofTaps: 20, samples: 4 }
+} as const;
+
+export const CAMERA = {
+	fov: 30,
+	/** Degrees from the horizon */
+	pitch: 63,
+	/** Units visible at the focus plane, at least */
+	minWidth: 4.3,
+	minHeight: 2.8,
+	portraitWidth: 1.85,
+	/** Units at the focus plane, radians ; how slowly it follows (Hz) */
+	parallax: 0.07,
+	parallaxTilt: 0.012,
+	parallaxFrequency: 0.45,
+	/** Reach (units) and pace (rad/s) */
+	idle: 0.035,
+	idlePace: 0.21
+} as const;
+
+export const PATH = {
+	spacing: 3.2,
+	meander: 0.34,
+	rest: 0.3,
+	lift: 1.7
+} as const;
+
+export const PRINT = {
+	photoPortrait: [0.92, 1.38],
+	photoLandscape: [1.38, 0.92],
+	border: 0.042,
+	chin: 0.16,
+	note: { height: 0.34, extra: 0.06 },
+	tag: 0.058,
+	/** On a small screen the tag must still be read and touched : it grows up to `tagGrowth` times */
+	tagScreen: 400,
+	tagGrowth: 1.5
+} as const;
+
+export const EXTRA = {
+	/** An instant film, a square one, a bare lab print (photo ; frame : sides and top, bottom) */
+	formats: [
+		{ photo: [0.46, 0.62], border: 0.034, chin: 0.12 },
+		{ photo: [0.52, 0.52], border: 0.034, chin: 0.11 },
+		{ photo: [0.5, 0.74], border: 0.016, chin: 0.016 }
+	],
+	scale: [0.95, 1.22],
+	turn: 0.7,
+	near: 1.1,
+	apart: 0.2,
+	/** In the print's half sizes (x away from the note, z toward the camera) ; 1 over it, 0 slid under it */
+	anchors: [
+		[-1.08, -0.42, 0],
+		[-0.98, 0.62, 0],
+		[-0.22, -1.1, 0],
+		[0.58, -1.02, 0],
+		[-0.38, 1.1, 0],
+		[0.32, 1.12, 0]
+	],
+	portraitAnchors: [
+		[-1.02, -0.42, 0],
+		[0.18, -1.08, 0],
+		[-0.6, -1.0, 0],
+		[-0.95, 0.52, 0],
+		[0.98, -0.48, 0]
+	],
+	/** Shares of their own size : lying over it, slid under it */
+	reach: [0.14, 0.34],
+	/** When their print rises they slide clear of it by this margin (units) */
+	clearance: 0.06,
+	liftGrowth: 0.35
+} as const;
+
+export const GRASS = {
+	length: 0.5,
+	lengthVariation: 0.45,
+	width: 0.028,
+	leanMin: 0.25,
+	leanMax: 0.95,
+	curl: 0.55,
+	/** All blades up to `near` (units), then (near / distance)^falloff, at least farShare */
+	near: 11,
+	falloff: 1.7,
+	farShare: 0.22,
+	lodNear: 12,
+	lodFar: 15.5
+} as const;
+
+export const WIND = {
+	/** Radians, on the ground : x right, z toward the camera */
+	direction: -0.35,
+	speed: 0.28,
+	waveScale: 9,
+	waveBend: 0.24,
+	flutter: 0.035
+} as const;
+
+export const FIELD = {
+	resolution: 448,
+	/** Radius (units), spring (Hz), damping ratio */
+	radius: 0.42,
+	frequency: 1.5,
+	damping: 0.42
+} as const;
+
+/** The 404 meadow's radius on screen (CSS px) : the same as the page's `--meadow`, `min(40vw, 27vh)` */
+export const meadowRadius = (width: number, height: number) => Math.min(width * 0.4, height * 0.27);

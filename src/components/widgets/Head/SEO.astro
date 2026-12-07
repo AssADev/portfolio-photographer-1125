@@ -1,11 +1,17 @@
 ---
-import type { StoryblokSEO } from '#types/component-types-sb.js';
+import type { StoryblokAsset, StoryblokSEO } from '#types/component-types-sb.js';
 import type { ExtendedTagsType, LanguageAlternate } from '#types/seo.ts';
 
 type Props = {
 	seo?: StoryblokSEO;
 	storyTitle?: string;
+	/** The whole title, written from the page's data (used when none is written in its SEO block) */
+	fallbackTitle?: string;
 	fallbackDescription?: string;
+	/** The picture shared, when no Open Graph image is chosen in its SEO block (cropped to 1200x630) */
+	fallbackImage?: StoryblokAsset;
+	/** The Open Graph type (`website` by default) */
+	type?: string;
 	themeColor?: string;
 	canonical?: URL | string;
 	nofollow?: boolean;
@@ -27,7 +33,10 @@ import { transform as sbTransform } from 'unpic/providers/storyblok';
 const {
 	seo,
 	storyTitle,
+	fallbackTitle,
 	fallbackDescription,
+	fallbackImage,
+	type,
 	themeColor,
 	canonical,
 	noindex,
@@ -41,12 +50,34 @@ const {
 const { titleTemplate, defaultTitle, defaultDescription, defaultImage, favicon, identity } = Astro.locals.siteConfig;
 
 const pageTitle = seo?.title || storyTitle;
-const title = pageTitle ? titleTemplate.replace(/%s/g, pageTitle) : defaultTitle;
-const description = seo?.description || fallbackDescription || defaultDescription;
+// (a title written in the SEO block wins over the one made from the data, unless it only repeats the story's name)
+const writtenTitle = !!seo?.title?.trim() && seo.title.trim() !== storyTitle?.trim();
+const title =
+	(!writtenTitle && fallbackTitle) || (pageTitle ? titleTemplate.replace(/%s/g, pageTitle) : defaultTitle);
+
+/**
+ * Past about 160 characters, the search engines cut a description : only its first sentences that fit are kept (or, if
+ * even the first one is too long, its first words)
+ */
+const DESCRIPTION_MOST = 160;
+const fit = (text?: string) => {
+	if (!text || text.length <= DESCRIPTION_MOST) return text;
+	const sentences = text.match(/[^.!?]+[.!?]+(\s|$)/g) ?? [];
+	let kept = '';
+	for (const sentence of sentences) {
+		if ((kept + sentence).trim().length > DESCRIPTION_MOST) break;
+		kept += sentence;
+	}
+	// (unless what is kept says too little : then its first words, as many as fit)
+	if (kept.trim().length >= DESCRIPTION_MOST * 0.7) return kept.trim();
+	const cut = text.slice(0, DESCRIPTION_MOST - 1);
+	return `${cut.slice(0, cut.lastIndexOf(' ')).replace(/[\s,;:–-]+$/, '')}…`;
+};
+const description = fit(seo?.description || fallbackDescription || defaultDescription);
 
 // Open Graph image (1200x630, the recommended size for the social networks) :
 const OG_IMAGE_SIZE = { width: 1200, height: 630 };
-const ogImageAsset = seo?.og_image?.filename ? seo.og_image : defaultImage;
+const ogImageAsset = seo?.og_image?.filename ? seo.og_image : fallbackImage?.filename ? fallbackImage : defaultImage;
 const ogImage = ogImageAsset?.filename ? sbTransform(ogImageAsset.filename, OG_IMAGE_SIZE) : undefined;
 // The alt texts of the assets are generated from their filename when empty, so the title is more relevant here :
 const ogImageAlt = seo?.og_title || title;
@@ -75,6 +106,7 @@ const robots = noindex
 
 <OpenGraphBasicTags
 	title={seo?.og_title || title}
+	type={type}
 	image={ogImage}
 	imageWidth={ogImage ? OG_IMAGE_SIZE.width : undefined}
 	imageHeight={ogImage ? OG_IMAGE_SIZE.height : undefined}
@@ -82,7 +114,7 @@ const robots = noindex
 	url={canonicalUrl}
 />
 <OpenGraphOptionalTags
-	description={seo?.og_description || description}
+	description={fit(seo?.og_description) || description}
 	siteName={identity}
 	locale={locale ? toOgLocale(locale) : undefined}
 	localeAlternate={localeAlternates?.map(toOgLocale)}
@@ -90,7 +122,7 @@ const robots = noindex
 <TwitterTags
 	card="summary_large_image"
 	title={seo?.og_title || title}
-	description={seo?.og_description || description}
+	description={fit(seo?.og_description) || description}
 	image={ogImage}
 	imageAlt={ogImage ? ogImageAlt : undefined}
 />

@@ -14,6 +14,16 @@ $dust: #d6cbc1;
 
 $red: #c1121f;
 
+// The garden : the notes' paper, their ink, the muted labels, the services' square :
+$paper: #f6f0e3;
+$ink: #2a2622;
+$mute: #756d64;
+$blush: #d98ea4;
+
+// (the museum labels' card, a print's white frame)
+$card: #fcfbf7;
+$sheet: #f6f3ec;
+
 /* stylelint-disable-next-line prettier/prettier */
 $colors: (
 	#{white}: $white,
@@ -25,7 +35,11 @@ $colors: (
 	#{whiteChoco}: $whiteChoco,
 	#{khaki}: $khaki,
 	#{dust}: $dust,
-	#{red}: $red
+	#{red}: $red,
+	#{paper}: $paper,
+	#{ink}: $ink,
+	#{mute}: $mute,
+	#{blush}: $blush
 );
 
 $gradients: (

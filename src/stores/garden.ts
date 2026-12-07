@@ -1,0 +1,83 @@
+import { atom, map } from 'nanostores';
+
+import type { GardenItem, ScreenQuad } from '../garden/Garden';
+import type { GardenPicture } from '../garden/layout';
+import { type Season, seasonOf } from '../garden/seasons';
+
+export type GardenStore = {
+	/** The garden runs (WebGPU), or it couldn't : the pages show their plain fallback */
+	status: 'idle' | 'loading' | 'ready' | 'unsupported';
+	/** The prints of the page showing the garden, or none : the garden sleeps */
+	items: GardenItem[] | null;
+	/** The index along the path the scroll asks for */
+	progress: number;
+	hovered: number | null;
+	season: Season;
+	dusk: boolean;
+	/** Its canvas shows (it runs, its prints are set) */
+	visible: boolean;
+	/** Its canvas covers the page : what lies under it need not be drawn */
+	covering: boolean;
+	/** Where the print in front will land when the garden opens : its sheet's corners on screen (CSS px) */
+	landing: [number, number][] | null;
+	/** The first print's photo is there (or waited for long enough) : the loader can go */
+	primed: boolean;
+	/** Asks the garden to open (the loader is gone) */
+	opened: boolean;
+	/** A print to go to (the index) : the home scrolls to it, then clears it */
+	target: number | null;
+	/**
+	 * The lawn alone, its prints held above the screen (the page that does not exist : a window on the home's garden) ;
+	 * set back to false, they fall
+	 */
+	meadow: boolean;
+	/**
+	 * The lawn kept under a page, its prints gone (a project's page, veiled over it : `voile`) ; set back to false, the
+	 * lawn goes with the page
+	 */
+	backdrop: boolean;
+	/** Its veiled lawn waits to spread (a project's first picture still falling on the loader) */
+	lawnHeld: boolean;
+	/** Its lawn has spread over the whole screen (nearly) : the site's buttons come then, not over the bare paper */
+	grown: boolean;
+	/**
+	 * The picture each project's print shows instead of its cover (by its address) : the one last looked at on its page,
+	 * if another than its cover
+	 */
+	covers: Record<string, GardenPicture>;
+	/**
+	 * The order of each project's pictures (their files, by its address), once one was looked at last on its page :
+	 * that one first, the one first before it second, and so on (none : as the project has them)
+	 */
+	orders: Record<string, string[]>;
+	/** The project whose page was left last (its address) : the home, if it comes next, opens at its print */
+	returnTo: string | null;
+};
+
+export const $garden = map<GardenStore>({
+	status: 'idle',
+	items: null,
+	progress: 0,
+	hovered: null,
+	season: seasonOf(),
+	dusk: false,
+	visible: false,
+	covering: false,
+	landing: null,
+	primed: false,
+	opened: false,
+	target: null,
+	meadow: false,
+	backdrop: false,
+	lawnHeld: false,
+	grown: false,
+	covers: {},
+	orders: {},
+	returnTo: null
+});
+
+/** The sheets on screen this frame, for the links laid over them (an atom : read every frame, never stored) */
+export const $gardenQuads = atom<ScreenQuad[]>([]);
+
+export const setGardenSeason = (season: Season) => $garden.setKey('season', season);
+

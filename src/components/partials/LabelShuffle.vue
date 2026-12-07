@@ -50,10 +50,13 @@ const animationSettings = computed(() => {
 });
 
 // Methods :
-const measureWidths = () => {
-	if (letterRefs.value.length) {
-		letterWidths.value = letterRefs.value.map((el) => el.offsetWidth);
-	}
+// (their own widths, unrounded : `offsetWidth` rounds each letter and clips the wider ones ; the widths set before are
+// cleared first, or a resize would measure them again)
+const measureWidths = async () => {
+	if (!letterRefs.value.length) return;
+	letterWidths.value = [];
+	await nextTick();
+	letterWidths.value = letterRefs.value.map((el) => el.getBoundingClientRect().width);
 };
 
 const getRandomChar = () => LETTERS_POOL[Math.floor(Math.random() * LETTERS_POOL.length)];

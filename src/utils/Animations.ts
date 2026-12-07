@@ -1,8 +1,6 @@
 import gsap from 'gsap';
 import { SplitText } from 'gsap/SplitText';
 
-export type AnimationType = 'fade-up' | 'fade-in' | 'split-text' | 'mask-up';
-
 export interface AnimationOptions {
 	delay?: number;
 	start?: string;
@@ -18,6 +16,7 @@ export interface AnimationOptions {
 	fromTopRight?: boolean;
 	fromBottomLeft?: boolean;
 	fromBottomRight?: boolean;
+	from?: 'left' | 'right';
 	toTopRight?: boolean;
 	onStart?: () => void;
 	onComplete?: () => void;
@@ -343,39 +342,76 @@ export const animations: Record<string, (el: HTMLElement, options: AnimationOpti
 		return tl;
 	},
 
+	/** A button's ground unrolled sideways (`from` : the side it comes from), its corners kept round */
+	'reveal-side': (el, options) => {
+		const radius = getComputedStyle(el).borderRadius || '0px';
+		const left = options.from === 'left';
+		const start = left
+			? `inset(0px ${el.offsetWidth}px 0px 0px round ${radius})`
+			: `inset(0px 0px 0px ${el.offsetWidth}px round ${radius})`;
+		return gsap.fromTo(
+			el,
+			{ clipPath: start },
+			{
+				clipPath: `inset(0px 0px 0px 0px round ${radius})`,
+				duration: 1.35,
+				ease: 'expo.inOut',
+				delay: options.delay || 0,
+				immediateRender: true,
+				clearProps: 'clipPath'
+			}
+		);
+	},
+
+	/** The name : its ground unrolled from the left, then its letters, as the contact's turn into « close » */
 	'reveal-header-identity': (el, options) => {
 		const tl = gsap.timeline({
-			delay: options.delay || 0
+			delay: options.delay || 0,
+			onStart: () => gsap.set(el, { pointerEvents: 'none' }),
+			onComplete: () => gsap.set(el, { clearProps: 'pointerEvents' })
 		});
-
-		tl.add(animations['reveal-square'](el, { ...options, fromBottomLeft: true }), 0);
-
+		tl.add(animations['reveal-side'](el, { from: 'left' }), 0);
 		const span = el.querySelector('span');
-		if (span) {
-			tl.add(animations['reveal-letters'](span, { ...options, delay: (options.delay || 0) + 0.45 }), 0);
-		}
-
+		if (span) tl.add(animations['reveal-letters-speed'](span, {}), 0.8);
 		return tl;
 	},
 
+	/** The menu's button grown from its centre, the contact then unrolled from behind it, its letters after */
 	'reveal-header-interactions': (el, options) => {
 		const tl = gsap.timeline({
-			delay: options.delay || 0
+			delay: options.delay || 0,
+			onStart: () => gsap.set(el, { pointerEvents: 'none' }),
+			onComplete: () => gsap.set(el, { clearProps: 'pointerEvents' })
 		});
-
-		const contactLabel = el.querySelector('.label-contact');
+		const menu = el.querySelector<HTMLElement>('.menu-cta');
+		const contact = el.querySelector<HTMLElement>('.contact-cta-wrapper');
+		const contactLabel = el.querySelector<HTMLElement>('.label-contact');
 		const menuIcon = el.querySelector('.menu-cta svg, .menu-cta .partials-icon-plus-minus');
-
-		tl.add(animations['reveal-square'](el as HTMLElement, { fromBottomRight: true }), 0);
-
-		if (menuIcon) {
-			tl.add(animations['scale-up'](menuIcon as HTMLElement, { delay: 0.45, rotate: -90 }), 0);
-		}
-
-		if (contactLabel) {
-			tl.add(animations['reveal-letters'](contactLabel as HTMLElement, { delay: 0.5 }), 0);
-		}
-
+		if (menu)
+			tl.fromTo(
+				menu,
+				{ scale: 0 },
+				{ scale: 1, duration: 0.8, ease: 'expo.out', immediateRender: true, clearProps: 'scale' },
+				0
+			);
+		if (menuIcon)
+			tl.fromTo(
+				menuIcon,
+				{ scale: 0.5, autoAlpha: 0, rotate: -90 },
+				{
+					scale: 1,
+					autoAlpha: 1,
+					rotate: 0,
+					duration: 0.8,
+					ease: 'power4.out',
+					immediateRender: true,
+					clearProps: 'scale,opacity,visibility,rotate'
+				},
+				0.2
+			);
+		// (from its right edge, under the menu's button : it seems to come out from behind it)
+		if (contact) tl.add(animations['reveal-side'](contact, {}), 0.25);
+		if (contactLabel) tl.add(animations['reveal-letters-speed'](contactLabel, {}), 1.05);
 		return tl;
 	},
 

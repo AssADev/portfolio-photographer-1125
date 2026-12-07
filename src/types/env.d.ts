@@ -1,3 +1,4 @@
+/// <reference types="@webgpu/types" />
 import type { ISbStoryData } from '@storyblok/astro';
 
 import type getSiteConfig from '#storyblok/helpers/getSiteConfig.ts';

@@ -7,7 +7,8 @@ import type { FieldProps } from '#components/partials/Forms/types.ts';
 // Props :
 const model = defineModel<string>({ default: '' });
 
-const { noCheck, ...props } = defineProps<FieldProps>();
+// (`withTime` : the day and the hour — the form's « InputDatetime » fields)
+const { noCheck, withTime, ...props } = defineProps<FieldProps & { withTime?: boolean }>();
 
 // Refs :
 const isFocused = ref(false);
@@ -37,7 +38,7 @@ defineExpose({ focus, blur, clear });
 					ref="input"
 					v-model="model"
 					:aria-label="slotProps.ariaLabel"
-					type="date"
+					:type="withTime ? 'datetime-local' : 'date'"
 					:class="{ 'is-active': model || isFocused }"
 					@focus="focus"
 					@blur="blur"
@@ -85,7 +86,7 @@ input {
 	width: 100%;
 	overflow: hidden;
 	text-overflow: ellipsis;
-	color: $khaki;
+	color: $mute;
 	white-space: nowrap;
 	pointer-events: none;
 	user-select: none;

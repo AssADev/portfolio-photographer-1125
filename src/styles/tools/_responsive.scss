@@ -40,15 +40,29 @@ $figma: (
 }
 
 @function fluidFontSize($value, $min: 12px, $max: null, $bp: large) {
-	$max: if($max, pxToRem($max), pxToRem($value));
-	$min: if($min, pxToRem($min), null);
+	@if $max {
+		$max: pxToRem($max);
+	} @else {
+		$max: pxToRem($value);
+	}
+
+	@if $min {
+		$min: pxToRem($min);
+	} @else {
+		$min: null;
+	}
 
 	@return clampVw($value, $min, $max, $bp);
 }
 
 @function fluidSize($value, $min: 12px, $max: null, $bp: large) {
-	$max: if($max, $max, $value);
-	$min: if($min, $min, null);
+	@if not $max {
+		$max: $value;
+	}
+
+	@if not $min {
+		$min: null;
+	}
 
 	@return clampVw($value, $min, $max, $bp);
 }

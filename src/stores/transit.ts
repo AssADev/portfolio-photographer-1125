@@ -1,0 +1,12 @@
+import { atom } from 'nanostores';
+
+/**
+ * A page change that plays its own transition, without the panels of the interloader :
+ * - `flight` : a print of the home grows into the first picture of its project ;
+ * - `continue` : scrolled past the end of a project, into the next one (the same pixels before and after) ;
+ * - `home` : from a project back to the home : its page fades into its paper, the garden opens on it (its first print
+ *   falls, the lawn bursts out from under it) ;
+ * - `lawn` : from the page that does not exist to the home : the same lawn, its first print already fallen, carries on.
+ * Cleared by the page that arrives.
+ */
+export const $seamless = atom<null | 'flight' | 'continue' | 'home' | 'lawn' | 'meadow'>(null);

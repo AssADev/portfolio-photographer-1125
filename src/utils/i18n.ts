@@ -2,13 +2,29 @@ import { getState } from '#utils/astro-state.ts';
 import locales from '#utils/locales.json';
 import { arrayAt } from '#utils/polyfills.ts';
 
+const byLanguage = (files: Record<string, Record<string, string>>) =>
+	Object.fromEntries(
+		Object.entries(files).map(([path, locale]) => [path.split('/').pop()!.replace('.json', ''), locale])
+	);
+
+// The keys of Storyblok's datasource (pulled at build), over the local ones (the keys the datasource doesn't have yet) :
+const remote = byLanguage(
+	import.meta.glob<true, string, Record<string, string>>('../assets/locales/*.json', {
+		eager: true,
+		import: 'default'
+	})
+);
+const local = byLanguage(
+	import.meta.glob<true, string, Record<string, string>>('../assets/locales/local/*.json', {
+		eager: true,
+		import: 'default'
+	})
+);
 const translations = Object.fromEntries(
-	Object.entries(
-		import.meta.glob<true, string, Record<string, string>>('../assets/locales/*.json', {
-			eager: true,
-			import: 'default'
-		})
-	).map(([path, locale]) => [path.split('/').pop()!.replace('.json', ''), locale])
+	[...new Set([...Object.keys(remote), ...Object.keys(local)])].map((language) => [
+		language,
+		{ ...local[language], ...remote[language] }
+	])
 );
 
 const missingLocales = new Set<string>();

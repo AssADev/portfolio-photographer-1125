@@ -150,8 +150,10 @@ defineExpose({
 
 <template>
 	<DrawerMenu
+		id="site-contact"
 		ref="drawerMenuRef"
 		v-model:toggled="toggled"
+		:label="$t('contactLabel')"
 		theme="light"
 		:has-error="formStatus === 'error'"
 		:prevent-click-outside="!!selectedForm && formStatus !== 'success'"

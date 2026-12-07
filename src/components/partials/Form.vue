@@ -26,6 +26,8 @@ const formInputs = Object.fromEntries(
 		mod.default
 	])
 );
+// (a date with its time is the same field : `InputDate`, `withTime`)
+formInputs.InputDatetime = formInputs.InputDate;
 
 // Props & Model :
 const { form, language } = defineProps<{ form: ISbStoryData<StoryblokForms>; language: string }>();
@@ -242,6 +244,7 @@ const onActionEnter = (el: Element, done: () => void) => {
 							:key="field.name"
 							v-model="fields[field.name].model.value"
 							:name="field.name"
+							:with-time="field.component === 'InputDatetime' || undefined"
 							:placeholder="field.placeholder"
 							:index="Number(index) + 1"
 							:autocomplete="getFieldConfig(field).autocomplete"
@@ -262,7 +265,6 @@ const onActionEnter = (el: Element, done: () => void) => {
 						</div>
 					</Button>
 
-					<!-- Honeypot (anti-spam), hidden from humans : -->
 					<input
 						v-model="botcheck"
 						type="checkbox"

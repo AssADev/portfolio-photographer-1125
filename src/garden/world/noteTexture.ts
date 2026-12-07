@@ -1,0 +1,176 @@
+import { CanvasTexture, SRGBColorSpace } from 'three/webgpu';
+
+import type { GardenItem } from '../layout';
+
+/** Pixels per unit of the note : sharp up close on a 2× screen */
+const SCALE = 1600;
+
+const INK = '#2a2622';
+const MUTE = '#756d64';
+/** The label's own white, a little warm */
+const CARD = '#fcfbf7';
+
+/** The fonts of the notes, loaded once */
+let fontsReady: Promise<unknown> | null = null;
+
+export const loadNoteFonts = () =>
+	(fontsReady ??= Promise.all([
+		document.fonts.load('italic 400 64px Romie'),
+		document.fonts.load('500 24px Roobert'),
+		document.fonts.load('400 24px Roobert')
+	]).catch(() => undefined));
+
+const spaced = (context: CanvasRenderingContext2D, spacing: number) => {
+	if ('letterSpacing' in context) context.letterSpacing = `${spacing}px`;
+};
+
+const fit = (
+	context: CanvasRenderingContext2D,
+	text: string,
+	font: (size: number) => string,
+	size: number,
+	max: number
+) => {
+	for (; size > 8; size -= 2) {
+		context.font = font(size);
+		if (context.measureText(text).width <= max) break;
+	}
+	return size;
+};
+
+const finish = (canvas: HTMLCanvasElement) => {
+	const texture = new CanvasTexture(canvas);
+	texture.colorSpace = SRGBColorSpace;
+	texture.anisotropy = 4;
+	return texture;
+};
+
+/** A canvas for a sheet `width` × `height` units */
+/** The label's drawings, in thousandths of 3 units : its margin, its name's size and spacing */
+const PAD = 15;
+const TITLE_SIZE = 58;
+const TITLE_SPACING = -0.6;
+const DRAWN_UNIT = 0.003;
+const TITLE_FONT = (size: number) => `italic 400 ${size}px Romie`;
+
+/** How small its name may get to stay on one line, a share of its size : smaller, it takes two */
+const TITLE_SHRINK = 0.72;
+/** Its name's line advance, when it takes two */
+const TITLE_LINE = 56;
+/** What a second line of its name adds to its height (units) */
+export const NOTE_LINE = TITLE_LINE * DRAWN_UNIT;
+const MARGINS = (PAD * 2 + 8) * DRAWN_UNIT;
+
+let measurer: CanvasRenderingContext2D | null = null;
+/** How wide a text of its name is as drawn (units) */
+const named = (text: string) => (measurer!.measureText(text).width / 100) * TITLE_SIZE * DRAWN_UNIT;
+
+/**
+ * Its name laid out for a label at most `max` wide (units) : on one line, a little smaller if it must, else on two
+ * balanced ones (a single word too long is shrunk instead), and the label's width it needs, margins either side ; null while
+ * its font is not there yet (measured in another font, it would be wrong)
+ */
+export const noteTitle = (title: string, max: number) => {
+	if (typeof document === 'undefined' || !document.fonts.check(TITLE_FONT(64))) return null;
+	measurer ??= document.createElement('canvas').getContext('2d');
+	if (!measurer) return null;
+	measurer.font = TITLE_FONT(100);
+	spaced(measurer, (TITLE_SPACING * 100) / TITLE_SIZE);
+	const room = max - MARGINS;
+	const whole = named(title);
+	const words = title.split(' ');
+	if (whole * TITLE_SHRINK <= room || words.length < 2) return { width: Math.min(whole, room) + MARGINS, lines: [title] };
+	// (cut after a comma where both lines then fit, else where they are the most even)
+	let best = { width: Infinity, lines: [title], score: Infinity };
+	for (let at = 1; at < words.length; at++) {
+		const lines = [words.slice(0, at).join(' '), words.slice(at).join(' ')];
+		const width = Math.max(...lines.map(named));
+		const score = width + (words[at - 1].endsWith(',') && width <= room ? 0 : 100);
+		if (score < best.score) best = { width, lines, score };
+	}
+	return { width: Math.min(best.width, room) + MARGINS, lines: best.lines };
+};
+
+/** The tag's drawings, in hundredths of its height : the room before its text (its dot), after it, its size, spacing */
+// (the site's dark button, in hundredths of its height : 30px high, its text 14px from 18px in, 8px left after it)
+const TAG = { before: 60, after: 26.7, size: 46.7, spacing: 0 };
+const TAG_FONT = (size: number) => `500 ${size}px Roobert`;
+
+/**
+ * How wide a tag `height` tall must be for its service (units) : its dot, its name, the room its name slides into as
+ * the other dot comes ; null while its font is not there yet
+ */
+export const tagWidth = (service: string, height: number) => {
+	if (typeof document === 'undefined' || !document.fonts.check(TAG_FONT(24))) return null;
+	measurer ??= document.createElement('canvas').getContext('2d');
+	if (!measurer) return null;
+	measurer.font = TAG_FONT(TAG.size);
+	spaced(measurer, TAG.spacing);
+	return ((TAG.before + TAG.after + measurer.measureText(service.toUpperCase()).width) / 100) * height;
+};
+
+const sheet = (width: number, height: number, scale: number) => {
+	const canvas = document.createElement('canvas');
+	canvas.width = Math.round(width * scale);
+	canvas.height = Math.round(height * scale);
+	return { canvas, context: canvas.getContext('2d')! };
+};
+
+/**
+ * The label of a project, beside its print : a museum's label. A white card in a hairline frame, its number in small
+ * capitals in the corner, its name alone in the serif italic. Drawn on a canvas, laid in the grass as a texture
+ */
+export function drawNote(item: GardenItem, lines: string[], width: number, height: number, scale = SCALE) {
+	const { canvas, context } = sheet(width, height, scale);
+	// (its drawings are measured in thousandths of 3 units : the same whatever its size)
+	const unit = scale * DRAWN_UNIT;
+
+	// (the sheet of the page that does not exist : blank, cream ; the page lays its own words over it)
+	context.fillStyle = CARD;
+	context.fillRect(0, 0, canvas.width, canvas.height);
+
+	context.strokeStyle = 'rgba(42, 38, 34, 0.34)';
+	context.lineWidth = Math.max(1, 0.5 * unit);
+	context.strokeRect(4.5 * unit, 4.5 * unit, canvas.width - 9 * unit, canvas.height - 9 * unit);
+
+	const pad = PAD * unit;
+	context.font = `500 ${6.4 * unit}px Roobert`;
+	spaced(context, unit);
+	context.fillStyle = MUTE;
+	context.fillText(`N° ${item.number}`, pad, 20 * unit);
+
+	context.fillStyle = INK;
+	spaced(context, TITLE_SPACING * unit);
+	// (its name on the lines its width was made for ; each shrunk only if it still does not fit)
+	const size = Math.min(
+		...lines.map((line) => fit(context, line, TITLE_FONT, TITLE_SIZE * unit, canvas.width - pad * 2))
+	);
+	context.font = TITLE_FONT(size);
+	// (a smaller name kept where the full one stands : its middle, not its baseline)
+	const baseline = 80 * unit - (TITLE_SIZE * unit - size) * 0.32;
+	lines.forEach((line, k) => context.fillText(line, pad - 1.5 * unit, baseline + k * TITLE_LINE * unit));
+	return finish(canvas);
+}
+
+/**
+ * The tag of a project's service, laid over its label's lower edge : one of the site's dark buttons, its name in
+ * capitals (its square dots are drawn by its material : they turn when it is hovered)
+ */
+export function drawTag(item: GardenItem, width: number, height: number, scale = SCALE) {
+	const { canvas, context } = sheet(width, height, scale);
+	const unit = canvas.height / 100;
+
+	context.fillStyle = '#1c1b19';
+	context.fillRect(0, 0, canvas.width, canvas.height);
+
+	context.textBaseline = 'alphabetic';
+	context.fillStyle = '#ffffff';
+	spaced(context, TAG.spacing * unit);
+	const label = item.service.toUpperCase();
+	const left = TAG.before * unit;
+	fit(context, label, TAG_FONT, TAG.size * unit, canvas.width - left - TAG.after * unit);
+	// (its capitals centred on its height, as its dots are : measured on a plain one, an accent would lift them)
+	const capitals = context.measureText('H').actualBoundingBoxAscent;
+	context.fillText(label, left, (canvas.height + capitals) / 2);
+	return finish(canvas);
+}

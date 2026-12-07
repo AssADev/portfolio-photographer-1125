@@ -2,16 +2,19 @@
 @use 'tools' as *;
 
 html {
+	overflow-x: clip;
 	font-family: Roobert, sans-serif;
 	font-weight: 500;
-	scrollbar-width: thin;
 
-	&.no-scrollbar {
+	// No scrollbar, on either axis (the scroll stays, Lenis drives it)
+	&,
+	* {
 		@include hide-scrollbar;
 	}
 }
 
 body {
+	overflow-x: clip;
 	color: $eerieBlack;
 	-moz-font-smoothing: antialiased;
 	-moz-osx-font-smoothing: grayscale;

@@ -27,8 +27,6 @@ export const lerp = (curr: number, dest: number, factor: number): number => curr
  */
 export const delay = (value: number, offset: number) => clamp(value * (1 + offset) - offset, 0, 1);
 
-export const vectorLength = (x: number, y: number) => Math.hypot(x, y);
-
 export const interpolate = (min: number, max: number, ratio: number) => min + ratio * (max - min);
 
 export const findClosestIndex = (target: number, steps: number[], sorted = false, reverse = false) => {
@@ -57,41 +55,3 @@ export const findClosestIndex = (target: number, steps: number[], sorted = false
 	return closestIndex;
 };
 
-const rubberband = (distance: number, dimension: number, constant: number) => {
-	if (dimension === 0 || Math.abs(dimension) === Number.POSITIVE_INFINITY) {
-		return distance ** (constant * 5);
-	}
-	return (distance * dimension * constant) / (dimension + constant * distance);
-};
-
-export const rubberbandIfOutOfBounds = (position: number, min: number, max: number, constant = 0.15) => {
-	if (constant === 0) {
-		return clamp(position, min, max);
-	}
-	if (position < min) {
-		return -rubberband(min - position, max - min, constant) + min;
-	}
-	if (position > max) {
-		return +rubberband(position - max, max - min, constant) + max;
-	}
-	return position;
-};
-
-// Function to get overlapping ratio between two intervals
-export const getOverlappingRatio = ([start, end]: [number, number], [refStart, refEnd]: [number, number]) => {
-	// Calculate the overlap with reference interval
-	const overlapStart = Math.max(start, refStart);
-	const overlapEnd = Math.min(end, refEnd);
-	const overlapLength = Math.max(0, overlapEnd - overlapStart);
-
-	// Calculate the total length of the test interval
-	const intervalLength = end - start;
-
-	return overlapLength / intervalLength;
-};
-
-export const groupItems = <T>(items: T[], groupSize: number) => {
-	return Array.from({ length: Math.ceil(items.length / groupSize) }, (_, i) =>
-		items.slice(i * groupSize, i * groupSize + groupSize)
-	);
-};

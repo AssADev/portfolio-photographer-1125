@@ -16,11 +16,6 @@ export type DatasourceEntry = {
 };
 
 export type PageContentTypes =
-	| StoryblokBiography
-	| StoryblokHome
-	| StoryblokLinks
-	| StoryblokProject
-	| StoryblokService
-	| StoryblokServices;
+	StoryblokBiography | StoryblokHome | StoryblokLinks | StoryblokProject | StoryblokService | StoryblokServices;
 
 export type RefOrComponentRef = Ref<HTMLElement | undefined> | Readonly<ShallowRef<HTMLElement | Component | null>>;

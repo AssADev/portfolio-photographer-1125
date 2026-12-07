@@ -1,0 +1,465 @@
+import {
+	Fn,
+	If,
+	Return,
+	abs,
+	atan,
+	atomicAdd,
+	atomicStore,
+	attribute,
+	cameraPosition,
+	cos,
+	cross,
+	dot,
+	float,
+	instanceIndex,
+	length,
+	max,
+	mix,
+	normalize,
+	pow,
+	saturate,
+	select,
+	sin,
+	smoothstep,
+	sqrt,
+	step,
+	storage,
+	texture,
+	uint,
+	uniform,
+	varying,
+	vec2,
+	vec3,
+	vec4
+} from 'three/tsl';
+import {
+	BufferAttribute,
+	BufferGeometry,
+	type ComputeNode,
+	DoubleSide,
+	Group,
+	IndirectStorageBufferAttribute,
+	Mesh,
+	type Node,
+	NodeMaterial,
+	type RenderTarget,
+	type Renderer,
+	StorageBufferAttribute,
+	type Texture,
+	Vector2
+} from 'three/webgpu';
+
+import { GRASS, WIND } from '../config';
+import {
+	type Float,
+	type Vec2,
+	type Vec3,
+	type Vec4,
+	cellRandom,
+	dapple,
+	fieldInside,
+	fieldUV,
+	foliageLight,
+	lawnAt,
+	output,
+	sampleNoise,
+	seasonShare,
+	seasonValue,
+	snowAt,
+	u
+} from '../shared';
+import { PRESS_REACH } from './Field';
+
+const LODS = [6, 4, 2];
+/** Cells the culling can keep, per level of detail */
+const CAPACITY = 420_000;
+const triangles = (segments: number) => 2 * segments - 1;
+
+export function createBlade(segments: number) {
+	const t: number[] = [];
+	const side: number[] = [];
+	const index: number[] = [];
+
+	for (let i = 0; i < segments; i++) {
+		t.push(i / segments, i / segments);
+		side.push(-0.5, 0.5);
+		const a = 2 * i;
+		if (i < segments - 1) index.push(a, a + 1, a + 2, a + 2, a + 1, a + 3);
+		else index.push(a, a + 1, a + 2);
+	}
+	t.push(1);
+	side.push(0);
+
+	const geometry = new BufferGeometry();
+	geometry.setAttribute('position', new BufferAttribute(new Float32Array(t.length * 3), 3));
+	geometry.setAttribute('t', new BufferAttribute(new Float32Array(t), 1));
+	geometry.setAttribute('side', new BufferAttribute(new Float32Array(side), 1));
+	geometry.setIndex(index);
+	return geometry;
+}
+
+const SNOW_BLADES = 0.045;
+
+export type GroundInputs = {
+	press: RenderTarget;
+	trail: () => Texture;
+	track: () => Texture;
+};
+
+/** The lawn : a blade per cell of a grid fixed on the ground (the blades stay where they grow). A compute pass keeps those worth drawing, per level of detail, drawn indirectly. */
+export class Grass {
+	public readonly mesh = new Group();
+	private readonly cellSize = uniform(0.025);
+	private baseCell = 0.025;
+	private readonly columns = uniform(1, 'uint');
+	private readonly originCell = uniform(new Vector2());
+	private readonly trailNode: ReturnType<typeof texture>;
+	private readonly trackNode: ReturnType<typeof texture>;
+	public readonly snowing = uniform(0);
+	private readonly visible = new StorageBufferAttribute(new Uint32Array(CAPACITY * LODS.length), 1);
+	private readonly drawArgs = new IndirectStorageBufferAttribute(
+		new Uint32Array(LODS.flatMap((segments) => [triangles(segments) * 3, 0, 0, 0, 0])),
+		1
+	);
+	private readonly cull: ComputeNode;
+	private readonly reset: ComputeNode;
+	private readonly geometries: BufferGeometry[] = [];
+	/** Each reads its own list : a per-object uniform on a shared material read the first list */
+	private readonly materials: NodeMaterial[] = [];
+
+	constructor(
+		private readonly inputs: GroundInputs,
+		density: number
+	) {
+		this.baseCell = 1 / Math.sqrt(density);
+		this.trailNode = texture(inputs.trail());
+		this.trackNode = texture(inputs.track());
+		[this.reset, this.cull] = this.culling();
+		this.mesh.name = 'Grass';
+		LODS.forEach((segments, lod) => {
+			const geometry = createBlade(segments);
+			geometry.setIndirect(this.drawArgs, lod * 5 * 4);
+			this.geometries.push(geometry);
+			const material = new NodeMaterial();
+			material.side = DoubleSide;
+			this.build(material, lod * CAPACITY);
+			this.materials.push(material);
+			const mesh = new Mesh(geometry, material);
+			mesh.name = `Grass${lod}`;
+			mesh.frustumCulled = false;
+			mesh.renderOrder = 1;
+			this.mesh.add(mesh);
+		});
+	}
+
+	public setDensity(density: number) {
+		this.baseCell = 1 / Math.sqrt(density);
+	}
+
+	public update() {
+		const origin = u.fieldOrigin.value;
+		const extent = u.fieldSize.value;
+		// (never more cells than the lists hold : coarser on a huge window)
+		const size = Math.max(this.baseCell, Math.sqrt((extent.x * extent.y) / CAPACITY) * 1.01);
+		this.cellSize.value = size;
+		const columns = Math.ceil(extent.x / size);
+		const rows = Math.ceil(extent.y / size);
+		this.columns.value = columns;
+		this.originCell.value.set(Math.floor(origin.x / size), Math.floor(origin.y / size));
+		this.cull.count = Math.max(1, Math.min(columns * rows, CAPACITY));
+	}
+
+	/** After `Field.update`, which turns the fields' buffers over */
+	public read() {
+		this.trailNode.value = this.inputs.trail();
+		this.trackNode.value = this.inputs.track();
+	}
+
+	public compute(renderer: Renderer) {
+		renderer.compute([this.reset, this.cull]);
+	}
+
+	public dispose() {
+		this.geometries.forEach((geometry) => geometry.dispose());
+		this.materials.forEach((material) => material.dispose());
+	}
+
+	private cellOf(index: Node<'uint'>) {
+		const row = index.div(this.columns);
+		const column = index.sub(row.mul(this.columns));
+		const cell = this.originCell.add(vec2(column.toFloat(), row.toFloat()));
+		const root = cell.add(vec2(cellRandom(cell, 1), cellRandom(cell, 2))).mul(this.cellSize) as Vec2;
+		return { cell, root };
+	}
+
+	private keep(distance: Float) {
+		const ratio = float(GRASS.near).div(distance.max(1e-3)).min(1);
+		return pow(ratio, GRASS.falloff).max(GRASS.farShare);
+	}
+
+	private culling() {
+		const visible = storage(this.visible, 'uint', CAPACITY * LODS.length);
+		const args = storage(this.drawArgs, 'uint', 5 * LODS.length).toAtomic();
+
+		const reset = Fn(() => {
+			LODS.forEach((_, lod) => atomicStore(args.element(lod * 5 + 1), uint(0)));
+		})().compute(1);
+
+		const cull = Fn(() => {
+			const index = instanceIndex;
+			const { cell, root } = this.cellOf(index);
+			const coord = fieldUV(root);
+			If(fieldInside(coord).lessThan(0.02), () => {
+				Return();
+			});
+			// Deep under a sheet : no blade. By its near edge they stay, so what shows under it is grass, never bare
+			// ground
+			const press = texture(this.inputs.press.texture, coord);
+			If(press.r.greaterThan(cellRandom(cell, 21).mul(0.06).add(1.92)), () => {
+				Return();
+			});
+			// Under the snow only a few blades stand clear of it : many tips breaking its surface would speckle it
+			If(this.snowing.greaterThan(0.5), () => {
+				// (before the blanket rises, the grass still hides the earth)
+				const deep = smoothstep(0.24, 0.6, snowAt(root, seasonShare(root)));
+				const packed = (this.trackNode.sample(coord) as unknown as Vec4).r;
+				const keep = mix(float(1), float(SNOW_BLADES), deep).mul(float(1).sub(smoothstep(0.1, 0.4, packed).mul(deep)));
+				If(cellRandom(cell, 19).greaterThanEqual(keep), () => {
+					Return();
+				});
+			});
+			const grown = lawnAt(root).mul(1.35).sub(cellRandom(cell, 15).mul(0.35));
+			If(grown.lessThanEqual(0), () => {
+				Return();
+			});
+			const middle = vec3(root.x, GRASS.length * 0.4, root.y);
+			const clip = u.viewProjection.mul(vec4(middle, 1));
+			const slack = float(GRASS.length * 1.6);
+			const outside = abs(clip.x)
+				.greaterThan(clip.w.add(slack.mul(3)))
+				.or(abs(clip.y).greaterThan(clip.w.add(slack.mul(3))))
+				.or(clip.w.lessThan(slack.negate()));
+			If(outside, () => {
+				Return();
+			});
+			const distance = length(middle.sub(u.eye)).toVar();
+			const random = cellRandom(cell, 16).toVar();
+			If(random.greaterThanEqual(this.keep(distance)), () => {
+				Return();
+			});
+			// (the bounds dithered so that no line pops)
+			const lodDistance = distance.mul(cellRandom(cell, 17).mul(0.3).add(0.85));
+			const into = (lod: number) => {
+				const slot = atomicAdd(args.element(lod * 5 + 1), uint(1));
+				visible.element(slot.add(lod * CAPACITY)).assign(index);
+			};
+			If(lodDistance.lessThan(GRASS.lodNear), () => into(0))
+				.ElseIf(lodDistance.lessThan(GRASS.lodFar), () => into(1))
+				.Else(() => into(2));
+		})().compute(CAPACITY, [64]);
+
+		return [reset, cull.setName('GrassCulling')] as const;
+	}
+
+	private build(material: NodeMaterial, offset: number) {
+		const t = attribute('t', 'float') as Float;
+		const side = attribute('side', 'float') as Float;
+
+		const visible = storage(this.visible, 'uint', CAPACITY * LODS.length).toReadOnly();
+		const { cell, root } = this.cellOf(visible.element(instanceIndex.add(uint(offset))));
+		const random = (salt: number) => cellRandom(cell, salt);
+
+		const coord = fieldUV(root);
+		const press = texture(this.inputs.press.texture, coord);
+		const trail = this.trailNode.sample(coord) as unknown as Vec4;
+		const inside = fieldInside(coord);
+		const share = seasonShare(root);
+
+		const clump = sampleNoise(root.mul(0.06));
+		const tuft = sampleNoise(root.mul(0.21));
+		const flat = press.r.sub(1).max(0);
+		const lengthScale = float(1)
+			.add(random(3).sub(0.5).mul(GRASS.lengthVariation))
+			.mul(mix(float(0.72), float(1.3), clump.r))
+			.mul(mix(float(0.85), float(1.15), tuft.b))
+			.mul(seasonValue('length', share));
+		const grown = saturate(lawnAt(root).mul(1.35).sub(random(15).mul(0.35)));
+		const growing = grown.mul(grown).mul(float(3).sub(grown.mul(2)));
+		const edge = press.r.min(1);
+		const toEdge = float(1).sub(edge).mul(PRESS_REACH);
+		const fullLength = lengthScale.mul(GRASS.length);
+		// (seen from above, a blade in front of an edge crosses it once taller than its distance)
+		const pressed = fullLength
+			.mul(float(1).sub(flat.mul(0.7)))
+			.min(mix(fullLength, toEdge.mul(0.95).add(0.14), step(1e-3, edge)));
+		// (crushed short, well above the ground : no flicker against it)
+		const allowed = pressed.min(mix(float(9), float(0.13), smoothstep(0, 0.35, flat)));
+		// By a sheet's edge the blades keep their length and lie over away from it ; only where the way out is unsure
+		// are they kept short
+		const pushStrength = length(press.ba);
+		const awayFromPrint = press.ba.div(pushStrength.max(1e-4));
+		const alone = pushStrength.div(edge.max(1e-3)).min(1);
+		const lying = alone.mul(smoothstep(0.2, 0, flat));
+		const low = allowed.div(fullLength.max(1e-3)).min(1);
+		const keptLength = mix(low, pow(low, 0.68), lying);
+		const under = smoothstep(0, 0.3, flat);
+		const opened = smoothstep(0.05, 0.8, edge);
+		const upright = low.div(keptLength.max(1e-3)).min(1);
+		const layDown = sqrt(float(1).sub(upright.mul(upright)).max(0))
+			.div(upright.max(0.22))
+			.mul(lying);
+		const snow = snowAt(root, share);
+		const track = (this.trackNode.sample(coord) as unknown as Vec4).r;
+		// (the few kept in deep snow stand well above it : no tip level with its surface)
+		const deepSnow = smoothstep(0.24, 0.6, snow);
+		const buried = mix(float(1), random(18).mul(0.35).add(0.6), deepSnow).mul(
+			float(1).sub(track.mul(0.3))
+		);
+		const bladeLength = fullLength.mul(keptLength).mul(inside).mul(growing).mul(buried);
+
+		const combAngle = clump.g.mul(Math.PI * 3.2).add(random(4).sub(0.5).mul(2.2));
+		const leanAmount = mix(float(GRASS.leanMin), float(GRASS.leanMax), random(5)).add(flat.mul(2.2));
+		const lean = vec2(cos(combAngle), sin(combAngle)).mul(leanAmount);
+
+		const along = dot(root, u.windDirection);
+		const across = root.x.mul(u.windDirection.y).sub(root.y.mul(u.windDirection.x));
+		const waveCoord = vec2(along.sub(u.windTravel), across.mul(0.45)).div(WIND.waveScale * 3);
+		const wave = smoothstep(0.25, 0.85, sampleNoise(waveCoord).r);
+		const phase = random(6).mul(Math.PI * 2);
+		const flutter = sin(u.time.mul(mix(float(2.2), float(3.6), random(7))).add(phase)).mul(WIND.flutter);
+		const windBend = wave
+			.mul(WIND.waveBend)
+			.add(0.1)
+			.mul(u.windStrength)
+			.add(flutter.mul(u.windStrength.add(0.3)));
+		const bend2 = lean
+			.add(u.windDirection.mul(windBend))
+			.add(trail.xy.mul(1.7))
+			.add(press.ba.mul(0.9));
+		// Never leaning over a print's edge : what bends toward it turns away ; between two (their pushes cancel), it
+		// stands up
+		const between = float(1)
+			.sub(pushStrength.div(edge.max(1e-3)).min(1))
+			.mul(smoothstep(0.45, 0.85, edge));
+		const inward = dot(bend2, awayFromPrint).min(0);
+		const turning = smoothstep(fullLength.add(0.08), fullLength.mul(0.55), toEdge).mul(step(1e-3, pushStrength));
+		const bend = bend2
+			.sub(awayFromPrint.mul(inward.mul(turning).mul(1.2)))
+			.mul(float(1).sub(between.mul(0.9)))
+			// (each a little its own way : a hollow of grass, not a star of combed blades)
+			.add(awayFromPrint.add(vec2(random(22).sub(0.5), random(23).sub(0.5)).mul(0.9)).mul(layDown));
+		const amount = max(length(bend), 1e-3);
+		const toward = vec3(bend.x, 0, bend.y).div(amount);
+
+		const theta0 = atan(amount);
+		const curl = float(GRASS.curl)
+			.mul(random(8).mul(0.9).add(0.55))
+			.mul(saturate(amount.div(0.35)))
+			.add(windBend.mul(0.25))
+			// (lying over, its tip never curls back down into the ground)
+			.min(mix(float(9), float(1.6).sub(theta0), saturate(layDown)))
+			.max(0.02);
+		const theta = theta0.add(curl.mul(t));
+		const rise = bladeLength.mul(sin(theta).sub(sin(theta0))).div(curl);
+		const reach = bladeLength.mul(cos(theta0).sub(cos(theta))).div(curl);
+		const tangent = toward.mul(sin(theta)).add(vec3(0, cos(theta), 0));
+
+		const twist = random(9).sub(0.5).mul(0.9);
+		const flatSide = vec3(toward.z.negate(), 0, toward.x);
+		const right = normalize(flatSide.add(toward.mul(twist)));
+		const base = vec3(root.x, 0, root.y);
+		const toEyeFlat = normalize(
+			cameraPosition
+				.sub(base)
+				.mul(vec3(1, 0, 1))
+				.add(vec3(0, 0, 1e-4))
+		);
+		const edgeOn = pow(abs(dot(right, toEyeFlat)), 2).mul(0.55);
+		const spread = right.add(vec3(toEyeFlat.z.negate(), 0, toEyeFlat.x).mul(edgeOn));
+		const kept = this.keep(length(vec3(root.x, GRASS.length * 0.4, root.y).sub(u.eye)));
+		const width = mix(float(0.75), float(1.3), random(10))
+			.mul(GRASS.width)
+			.mul(float(1).sub(pow(t, 1.6)).mul(0.92).add(0.08))
+			.mul(sqrt(lengthScale.max(0.2)))
+			.mul(mix(sqrt(keptLength).max(0.45), float(1.15), under))
+			.mul(mix(float(1), float(0.62), deepSnow))
+			.mul(saturate(growing.mul(4)))
+			// (the culling keeps fewer away : the survivors widen to cover as much)
+			.mul(float(1).div(sqrt(kept)).min(2.2))
+			// (the ones about to go thin out first : none pops in or out as the camera moves)
+			.mul(saturate(kept.sub(random(16)).div(0.1)));
+
+		const world = base
+			.add(vec3(0, rise.mul(float(1).sub(flat.mul(0.55))).add(0.004), 0))
+			.add(toward.mul(reach))
+			.add(spread.mul(side.mul(width)));
+		material.positionNode = world;
+
+		const normal = normalize(cross(right, tangent));
+		const facing = select(dot(normal, cameraPosition.sub(world)).greaterThan(0), normal, normal.negate());
+		const rounded = normalize(facing.add(right.mul(side).mul(1.1)));
+		const shading = normalize(mix(rounded, vec3(0, 1, 0), 0.28));
+
+		const root3 = seasonValue('root', share) as Vec3;
+		const mid3 = seasonValue('mid', share) as Vec3;
+		const tip3 = seasonValue('tip', share) as Vec3;
+		const dry3 = seasonValue('dry', share) as Vec3;
+		// (opened up by a sheet, the blades show the lawn's top colours, not the dark of their feet)
+		const shown = mix(mix(t, t.mul(0.5).add(0.5), opened), t.mul(0.55), under);
+		const along3 = mix(mix(root3, mid3, smoothstep(0, 0.5, shown)), tip3, smoothstep(0.45, 1.05, shown));
+		const tint = mix(float(0.78), float(1.18), tuft.r).mul(mix(float(0.9), float(1.08), clump.b));
+		const isDry = smoothstep(0.02, 0, random(11).sub(seasonValue('dryShare', share) as Float));
+		const dried = mix(
+			along3.mul(tint),
+			dry3.mul(mix(float(0.75), float(1.1), random(12))),
+			isDry.mul(t.add(0.35).min(1))
+		);
+		const frost = (seasonValue('frost', share) as Float)
+			.mul(smoothstep(0.35, 1, t))
+			.mul(random(13).mul(0.6).add(0.4));
+		// (no frost or snow under a sheet : white tips bristling in its shadow read as a flicker)
+		const albedo = mix(dried, vec3(0.78, 0.84, 0.9), frost.max(snow.mul(0.75)).mul(float(1).sub(under))).mul(
+			float(1).sub(under.mul(0.3))
+		);
+
+		const occlusion = mix(mix(float(0.14), float(0.62), opened), float(1), smoothstep(0, 0.85, t)).mul(
+			press.g.mul(0.5).add(0.5)
+		);
+		const canopy = mix(
+			mix(float(0.3), float(1), smoothstep(0.15, 0.9, t.add(random(14).sub(0.5).mul(0.7)))),
+			float(1),
+			opened.mul(0.75)
+		);
+		const sunlit = press.g.mul(dapple(world)).mul(canopy);
+
+		const vAlbedo = varying(albedo);
+		const vNormal = varying(shading);
+		const vWorld = varying(world);
+		const vOcclusion = varying(occlusion);
+		const vSunlit = varying(sunlit);
+		const vTangent = varying(tangent);
+		const vT = varying(t);
+		const vSide = varying(side);
+		const vShade = varying(press.g);
+
+		material.fragmentNode = Fn(() => {
+			const toEye = normalize(cameraPosition.sub(vWorld));
+			const acrossBlade = abs(vSide).mul(2).mul(float(1).sub(vT.mul(0.6)).max(0.2));
+			const crease = smoothstep(0.16, 0, acrossBlade).mul(0.2).mul(float(1).sub(vT.mul(0.7)));
+			const rim = smoothstep(0.45, 1, acrossBlade).mul(0.14);
+			const streaks = sin(vSide.mul(46)).mul(0.035);
+			const drawn = vAlbedo.mul(float(1).sub(crease).add(rim).add(streaks)) as Vec3;
+			const lit = foliageLight(drawn, normalize(vNormal), toEye, vWorld, vOcclusion, vSunlit, vT.mul(0.55).add(rim));
+
+			// Kajiya-Kay highlight : combed grass catches the light in bands
+			const half = normalize(u.sunDirection.add(toEye));
+			const strand = pow(sqrt(saturate(float(1).sub(pow(dot(normalize(vTangent), half), 2)))), 48);
+			const sheen = u.sunColor.mul(strand.mul(0.3).mul(vSunlit).mul(vT));
+			const grazing = pow(float(1).sub(saturate(abs(dot(normalize(vNormal), toEye)))), 4);
+			// (not in a print's shadow : the pressed blades there would shine pale under it)
+			const silver = u.skyColor.mul(grazing.mul(0.5).mul(vT.mul(0.7).add(0.3)).mul(smoothstep(0.55, 1, vShade)));
+			return output(lit.add(sheen).add(silver));
+		})();
+	}
+}

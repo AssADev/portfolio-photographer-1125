@@ -8,4 +8,6 @@ type Props = {
 const { languageAlternates } = Astro.props;
 ---
 
-{languageAlternates.map((alternate) => <link rel="alternate" hreflang={alternate.hrefLang} href={alternate.href} />)}
+{languageAlternates.map((alternate) => (
+	<link rel="alternate" hreflang={alternate.hrefLang} href={alternate.href} />
+))}

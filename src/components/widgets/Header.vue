@@ -5,6 +5,7 @@ import gsap from 'gsap';
 import { computed, onMounted, onUnmounted, provide, ref, useTemplateRef, watch, watchEffect } from 'vue';
 
 import { animations } from '#utils/Animations.ts';
+import { homePath } from '#utils/homePath.ts';
 import locales from '#utils/locales.json';
 import { trackNavigationClick } from '#utils/tracking.ts';
 
@@ -12,6 +13,7 @@ import IconPlusMinus from '#components/partials/IconPlusMinus.vue';
 import Button from '#components/utils/Button.vue';
 import Icon from '#components/utils/Icon.vue';
 import ContactForms from '#components/widgets/ContactForms.vue';
+import GardenControls from '#components/widgets/GardenControls.vue';
 import Menu from '#components/widgets/Menu.vue';
 
 import type { StoryblokSiteConfig } from '#types/component-types-sb.js';
@@ -19,8 +21,8 @@ import type { LanguageAlternate } from '#types/seo.ts';
 
 import { useRouter } from '#composables/useRouter.ts';
 import { useTrap } from '#composables/useTrap.ts';
+import { $garden } from '#stores/garden.ts';
 import { $global } from '#stores/global.ts';
-import { $projectMinimap, closeMinimap } from '#stores/project.ts';
 
 // Props :
 const { siteConfig, language, languageAlternates } = defineProps<{
@@ -45,7 +47,7 @@ provide('siteConfig', siteConfig);
 const { location } = useRouter();
 
 const globalStore = useStore($global);
-const projectMinimapStore = useStore($projectMinimap);
+const garden = useStore($garden);
 
 const contactFormId = useVModel($global, 'contactFormId');
 const isContactToggled = useVModel($global, 'isContactToggled');
@@ -60,6 +62,44 @@ const menuIconRef = useTemplateRef('menuIconRef');
 
 const scrollHide = ref(false);
 const hidden = ref(false);
+
+// Over the garden, the site's buttons only come once its lawn has spread over the screen : never over the bare paper
+// ; once they have come, they stay, from page to page (the header is carried over : `transition:persist`)
+const hydrated = ref(false);
+const came = ref(false);
+const away = computed(() => {
+	if (!hydrated.value || came.value) return false;
+	const { status, visible, grown, meadow, items, backdrop } = garden.value;
+	if (status !== 'ready' || isContactToggled.value || isMenuToggled.value) return false;
+	return meadow || (((visible && !!items?.length) || backdrop) && !grown);
+});
+watch(
+	() => {
+		const { grown, items, backdrop, meadow } = garden.value;
+		const bare = !items?.length && !backdrop && !meadow;
+		return hydrated.value && globalStore.value.isSiteLoaded && !away.value && (grown || bare);
+	},
+	(shown) => {
+		if (shown) came.value = true;
+	}
+);
+const containerRef = useTemplateRef<HTMLElement>('container');
+type Animated = HTMLElement & { _gsapAnim?: gsap.core.Animation };
+// Back from away, its buttons come anew : played again from scratch, not restarted (their letters, split then put
+// back together the first time, would be gone from under the animation)
+const REVEALS = [
+	{ selector: '.identity-cta', type: 'reveal-header-identity', delay: 0 },
+	{ selector: '.interactions-container', type: 'reveal-header-interactions', delay: 0.1 }
+] as const;
+watch(away, (isAway, wasAway) => {
+	if (isAway || !wasAway) return;
+	for (const { selector, type, delay } of REVEALS) {
+		const element = containerRef.value?.querySelector<Animated>(selector);
+		if (!element) continue;
+		element._gsapAnim?.progress(1).kill();
+		element._gsapAnim = animations[type](element, { delay });
+	}
+});
 
 const contactFormsRef = ref<InstanceType<typeof ContactForms> | null>(null);
 const menuRef = ref<InstanceType<typeof Menu> | null>(null);
@@ -84,14 +124,11 @@ const activeDrawer = computed(() => {
 	return null;
 });
 
-const identityTo = computed(() => {
-	if (projectMinimapStore.value.isOpen) return undefined;
-	return language === locales[0] ? '/' : `/${language}`;
-});
+const identityTo = homePath(language);
 
 const isHome = computed(() => {
 	const currentPath = location.value.pathname.replace(/\/$/, '') || '/';
-	const targetPath = identityTo.value?.replace(/\/$/, '') || '/';
+	const targetPath = identityTo.replace(/\/$/, '') || '/';
 	return currentPath === targetPath;
 });
 
@@ -170,31 +207,16 @@ const handleContactAction = () => {
 };
 
 const handleIdentityAction = (e: MouseEvent) => {
-	if (isAnimating.value || projectMinimapStore.value.isFlipping) {
+	if (isAnimating.value) {
 		e.preventDefault();
-		return;
-	}
-
-	if (projectMinimapStore.value.isOpen) {
-		e.preventDefault();
-		closeMinimap();
 		return;
 	}
 
 	trackNavigationClick(e);
 };
 
-type IdentityCta = HTMLElement & { _lastWidth?: number };
-
 const onActionLeave = (el: Element, done: () => void) => {
 	isAnimating.value = true;
-
-	if (el.classList.contains('label-identity')) {
-		const btn = el.closest<IdentityCta>('.identity-cta');
-		if (btn) {
-			btn._lastWidth = btn.offsetWidth;
-		}
-	}
 
 	const label = el.querySelector('span');
 	if (label) {
@@ -207,26 +229,6 @@ const onActionLeave = (el: Element, done: () => void) => {
 
 const onActionEnter = (el: Element, done: () => void) => {
 	const label = el.querySelector('span');
-
-	if (el.classList.contains('label-identity')) {
-		const btn = el.closest<IdentityCta>('.identity-cta');
-		if (btn && btn._lastWidth) {
-			const lastWidth = btn._lastWidth;
-			gsap.set(btn, { width: 'auto' });
-			const targetWidth = btn.offsetWidth;
-
-			gsap.fromTo(
-				btn,
-				{ width: lastWidth },
-				{
-					width: targetWidth,
-					duration: 0.6,
-					ease: 'power2.inOut',
-					clearProps: 'width'
-				}
-			);
-		}
-	}
 
 	if (label) {
 		const anim = animations['reveal-letters-speed'](label, {
@@ -465,6 +467,7 @@ useResizeObserver(interactionsRef, () => {
 
 // Attach & Detach :
 onMounted(() => {
+	hydrated.value = true;
 	if (!isInteractionToggled.value && globalStore.value.isSiteLoaded) startMenuIconSpin();
 });
 
@@ -477,27 +480,27 @@ onUnmounted(() => {
 <template>
 	<header
 		id="header"
-		:class="{ hidden, 'header-dark': globalStore.headerTheme === 'dark' }"
+		:class="{ hidden, 'is-away': away, 'header-dark': globalStore.headerTheme === 'dark' }"
+		:inert="away"
 		data-allow-mismatch="class"
 	>
-		<div class="header-container">
+		<GardenControls />
+		<div ref="container" class="header-container">
 			<Button
-				v-animate="{ type: 'reveal-header-identity', options: { delay: 0.05 } }"
+				v-animate="{ type: 'reveal-header-identity', options: { delay: 0 } }"
 				:to="isHome ? undefined : identityTo"
 				class="identity-cta"
-				:disabled="isAnimating || projectMinimapStore.isFlipping || isHome"
+				:disabled="isAnimating || isHome"
 				@click="handleIdentityAction"
 			>
-				<transition mode="out-in" :css="false" @leave="onActionLeave" @enter="onActionEnter">
-					<div :key="projectMinimapStore.isOpen ? 'back' : 'identity'" class="label-identity">
-						<span>{{ projectMinimapStore.isOpen ? $t('back') : siteConfig.identity }}</span>
-					</div>
-				</transition>
+				<div class="label-identity">
+					<span>{{ siteConfig.identity }}</span>
+				</div>
 			</Button>
 
 			<div
 				ref="interactionsRef"
-				v-animate="{ type: 'reveal-header-interactions', options: { delay: 0.6 } }"
+				v-animate="{ type: 'reveal-header-interactions', options: { delay: 0.1 } }"
 				class="interactions-container"
 				:class="{ 'is-contact-open': isContactToggled, 'is-menu-open': isMenuToggled }"
 			>
@@ -505,6 +508,8 @@ onUnmounted(() => {
 					<Button
 						class="contact-trigger"
 						:disabled="isMenuToggled"
+						aria-controls="site-contact"
+						:aria-expanded="isContactToggled"
 						:aria-label="
 							!isContactToggled
 								? $t('contactLabel')
@@ -525,7 +530,7 @@ onUnmounted(() => {
 										:to="
 											languageAlternates
 												?.find((alt) => alt.hrefLang.split('-')[0] === locale)
-												?.href.toString() || (locale === locales[0] ? '/' : `/${locale}`)
+												?.href.toString() || homePath(locale)
 										"
 									>
 										<span ref="languageItemsRef">{{ locale }}</span>
@@ -549,7 +554,13 @@ onUnmounted(() => {
 					</div>
 				</div>
 
-				<Button class="menu-cta" :aria-label="$t(isMenuToggled ? 'closeMenu' : 'openMenu')" @click="toggleMenu">
+				<Button
+					class="menu-cta"
+					:aria-label="$t(isMenuToggled ? 'closeMenu' : 'openMenu')"
+					aria-controls="site-menu"
+					:aria-expanded="isMenuToggled"
+					@click="toggleMenu"
+				>
 					<span ref="menuIconRef" class="menu-icon">
 						<IconPlusMinus ref="iconPlusMinusRef" />
 					</span>
@@ -588,6 +599,20 @@ onUnmounted(() => {
 	position: relative;
 	height: var(--header-height);
 	margin: var(--gutter);
+
+	// (back from away at once : its buttons unroll anew, `reveal-ui`, nothing fading or sliding under them)
+	.is-away & {
+		pointer-events: none;
+		opacity: 0;
+		translate: 0 18px;
+		transition:
+			opacity 0.5s $power2In,
+			translate 0.6s $power3In;
+
+		& > * {
+			pointer-events: none;
+		}
+	}
 
 	& > * {
 		pointer-events: auto;
@@ -655,7 +680,7 @@ button {
 			transition: background 0.3s $power2InOut 0.275s;
 
 			&::before {
-				transform: translate3d(0, 0, 0);
+				transform: translate(0, 0);
 				transition: transform 0.55s $power2InOut;
 			}
 
@@ -686,7 +711,7 @@ button {
 				border-radius 0.3s $power2InOut 0.5125s;
 
 			&::before {
-				transform: translate3d(0, 0, 0);
+				transform: translate(0, 0);
 				transition: transform 0.625s $power2InOut;
 			}
 
@@ -719,7 +744,7 @@ button {
 			pointer-events: none;
 			background: $eerieBlack;
 			border-radius: inherit;
-			transform: translate3d(100%, 0, 0);
+			transform: translate(100%, 0);
 			transition: transform 0.85s $power2InOut;
 		}
 
@@ -745,7 +770,7 @@ button {
 			top: 50%;
 			left: var(--header-padding-inline);
 			visibility: hidden;
-			transform: translate3d(0, -50%, 0);
+			transform: translate(0, -50%);
 		}
 
 		.label-action {
@@ -803,7 +828,7 @@ button {
 			pointer-events: none;
 			background: $whiteChoco;
 			border-radius: inherit;
-			transform: translate3d(-100%, 0, 0);
+			transform: translate(-100%, 0);
 			transition: transform 0.425s $power2InOut 0.7s;
 		}
 

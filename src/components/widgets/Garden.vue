@@ -1,0 +1,532 @@
+<script setup lang="ts">
+import { useStore } from '@nanostores/vue';
+import { type TransitionBeforePreparationEvent, navigate } from 'astro:transitions/client';
+import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+
+import { cancelFlight, flying, landFlightOn, rectPoints, reshape, startFlight } from '#utils/flight.ts';
+import { frameFractions, stageLanding } from '#utils/projectStage.ts';
+import { projectWidth, resized } from '#utils/storyblokImage.ts';
+import locales from '#utils/locales.json';
+
+import { $garden, $gardenQuads } from '#stores/garden.ts';
+import { $seamless } from '#stores/transit.ts';
+
+import type { Garden, GardenItem } from '../../garden/Garden';
+import { PRINT } from '../../garden/config';
+import { probeGPU } from '../../garden/gpu';
+import { unitToQuad } from '../../garden/quad';
+
+/**
+ * The garden's canvas : one for the whole visit, under the pages (it lives outside `#app`, so it survives the
+ * navigations). It wakes up when a page gives it prints (the home : its lawn) or lies on its paper (a project : the
+ * lawn is gone, the pointer draws a little of it as it moves), and sleeps, faded out, on the others. three.js is only
+ * loaded the first time, and only where WebGPU runs.
+ */
+const garden = useStore($garden);
+const canvas = ref<HTMLCanvasElement | null>(null);
+const instance = shallowRef<Garden | null>(null);
+const visible = ref(false);
+let creating: Promise<Garden | null> | null = null;
+let sleepTimeout: ReturnType<typeof setTimeout> | undefined;
+let sleeping = false;
+/** The prints the garden shows now */
+let shownItems: GardenItem[] | null = null;
+/** Its lawn was kept under a page, its prints sent off (`backdrop`) : coming back, they only fall on it again */
+let backdropped = false;
+/** The lawn of the home stays under the next page (its print flew to a project veiled over it : `voile`) */
+let lawnKept = false;
+/** The project whose picture flies back to its print, back on the home (its address) */
+let returning: string | null = null;
+/** Where each project's print lay when its photo flew to its page : the way back heads there at once */
+/** The prints whose photo flew to their project : which, and of which shape (to fly back onto it) */
+const takenFrom = new Map<string, { index: number; landscape: boolean }>();
+
+/** The prints, each with the picture last looked at on its project's page instead of its cover, if another */
+const covered = (items: GardenItem[]) => {
+	const { covers } = $garden.get();
+	return items.map((item) => (covers[item.href] ? { ...item, ...covers[item.href] } : item));
+};
+
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const create = () =>
+	(creating ??= (async () => {
+		if (!canvas.value) {
+			creating = null;
+			return null;
+		}
+		$garden.setKey('status', 'loading');
+		// WebGPU first, without three : without it, three is never downloaded
+		const gpu = await probeGPU();
+		if (!gpu.ok) {
+			console.info('[Garden] No WebGPU here :', gpu.reason);
+			$garden.setKey('status', 'unsupported');
+			return null;
+		}
+		try {
+			const { Garden } = await import('../../garden/Garden');
+			if (!canvas.value) {
+				creating = null;
+				return null;
+			}
+			const created = await Garden.create(canvas.value, gpu.device, {
+				season: $garden.get().season,
+				gpu: { vendor: gpu.vendor, architecture: gpu.architecture },
+				reducedMotion: reducedMotion(),
+				onFrame: (quads) => $gardenQuads.set(quads),
+				onHover: (index) => $garden.setKey('hovered', index),
+				onGrown: (grown) => $garden.setKey('grown', grown),
+				onLost: () => {
+					visible.value = false;
+					$gardenQuads.set([]);
+					$garden.setKey('grown', false);
+					$garden.setKey('status', 'unsupported');
+				}
+			});
+			created.setDusk($garden.get().dusk, false);
+			instance.value = created;
+			if (import.meta.env.DEV) (window as Window & { garden?: Garden }).garden = created;
+			$garden.setKey('status', 'ready');
+			return created;
+		} catch (error) {
+			console.error('[Garden] It could not start', error);
+			$garden.setKey('status', 'unsupported');
+			return null;
+		}
+	})());
+
+// A page gives its prints, or veils its lawn : the garden wakes up ; neither : it fades out, then sleeps
+const onScene = async () => {
+	clearTimeout(sleepTimeout);
+	const wanted = () => {
+		const { items, backdrop } = $garden.get();
+		if (items?.length) return 'lawn' as const;
+		return backdrop ? ('backdrop' as const) : null;
+	};
+	if (!wanted()) {
+		if ($seamless.get() && !sleeping) {
+			sleeping = true;
+			sleepTimeout = setTimeout(onScene, 400);
+			return;
+		}
+		sleeping = false;
+		visible.value = false;
+		shownItems = null;
+		backdropped = false;
+		$garden.setKey('visible', false);
+		$gardenQuads.set([]);
+		sleepTimeout = setTimeout(() => instance.value?.stop(), 900);
+		return;
+	}
+	sleeping = false;
+	const created = await create();
+	const scene = wanted();
+	if (!created || !scene) return;
+	const { items } = $garden.get();
+
+	// The page of a project, veiled over the lawn : the lawn stays as it is, its prints gone
+	if (scene === 'backdrop') {
+		$gardenQuads.set([]);
+		$garden.setKey('visible', false);
+		shownItems = null;
+		const already = backdropped;
+		const kept = lawnKept;
+		backdropped = true;
+		lawnKept = false;
+		if (visible.value && (kept || already)) return;
+		created.setItems([]);
+		created.resize();
+		created.bare(false);
+		created.start();
+		visible.value = true;
+		if (garden.value.opened && !garden.value.lawnHeld) created.bare(true);
+		return;
+	}
+
+	if (items === shownItems) return;
+	if ($seamless.get() === 'lawn') {
+		$seamless.set(null);
+		if (visible.value && sameItems(items!, shownItems)) {
+			shownItems = items;
+			$garden.setKey('visible', true);
+			return;
+		}
+	}
+	if ($seamless.get() === 'meadow') {
+		$seamless.set(null);
+		if (visible.value && garden.value.meadow) {
+			if (!sameItems(items!, shownItems)) created.setItems(covered(items!));
+			shownItems = items;
+			created.setProgress(garden.value.progress);
+			created.meadow();
+			$garden.setKey('visible', true);
+			return;
+		}
+	}
+	shownItems = items;
+	if ($seamless.get() === 'home') {
+		$seamless.set(null);
+		document.body.classList.remove('is-returning');
+	}
+	if (backdropped) {
+		backdropped = false;
+		if (visible.value) {
+			const shown = covered(items!);
+			created.setItems(shown);
+			created.setProgress(garden.value.progress, true);
+			created.resize();
+			const index = returning ? items!.findIndex((item) => item.href === returning) : -1;
+			returning = null;
+			if (index >= 0 && flying()) {
+				// Its print lies in its place already, unseen, its note and pictures sliding out from behind it, the prints
+				// around coming in : the picture of the page is drawn onto it, in its frame, and gives way to it at once
+				created.settle(index);
+				const frame = photoOf(shown[index], index)?.frame;
+				const target = () => photoOf(shown[index], index)?.points ?? null;
+				void landFlightOn(target, frame, created.ready(index), true).then(() => {
+					created.reveal(index);
+					document.body.classList.remove('is-flight-returning');
+				});
+			} else {
+				cancelFlight();
+				document.body.classList.remove('is-flight-returning');
+				created.gather(0.25);
+			}
+			$garden.setKey('visible', true);
+			return;
+		}
+	}
+	created.setItems(covered(items!));
+	created.setProgress(garden.value.progress, true);
+	created.resize();
+	if (garden.value.meadow) {
+		created.meadow();
+		created.start();
+		visible.value = true;
+		$garden.setKey('visible', true);
+		if (!garden.value.primed) {
+			await created.preload();
+			$garden.setKey('primed', true);
+		}
+		return;
+	}
+	if (!garden.value.opened) $garden.setKey('landing', created.landing());
+	created.start();
+	visible.value = true;
+	$garden.setKey('visible', true);
+	if (!garden.value.primed) {
+		await created.preload();
+		$garden.setKey('primed', true);
+	}
+	// (opened meanwhile, or left for another page : its prints are not called in again)
+	if (garden.value.opened && !created.isOpen && shownItems === items && !$seamless.get()) created.open(0.5);
+};
+
+watch(
+	() => garden.value.progress,
+	(progress) => instance.value?.setProgress(progress)
+);
+watch(visible, (shown) => $garden.setKey('covering', shown));
+// (a page coming with its prints shows them plain until it wakes up : with the garden there, not for a moment)
+watch(
+	() => garden.value.status === 'ready',
+	(ready) => document.body.classList.toggle('has-garden', ready)
+);
+watch(
+	() => garden.value.season,
+	(season) => instance.value?.setSeason(season)
+);
+watch(
+	() => garden.value.dusk,
+	(dusk) => instance.value?.setDusk(dusk)
+);
+watch(
+	() => [garden.value.opened, garden.value.lawnHeld] as const,
+	([opened, held], [wasOpened, wasHeld]) => {
+		// (a new array each time the store changes : only a change of either counts)
+		if (opened === wasOpened && held === wasHeld) return;
+		if (opened && !wasOpened && garden.value.items?.length && !garden.value.meadow) instance.value?.open(0.1);
+		else if (opened && !held && garden.value.backdrop && backdropped) instance.value?.bare(true);
+	}
+);
+watch(
+	() => garden.value.meadow,
+	(meadow, was) => {
+		if (was && !meadow && garden.value.items?.length) instance.value?.fall();
+	}
+);
+
+/** The same prints (the same projects, in the same order) */
+const sameItems = (items: GardenItem[], others: GardenItem[] | null) =>
+	!!others && items.length === others.length && items.every((item, index) => item.id === others[index].id);
+
+const onPointerMove = (event: PointerEvent) => {
+	if (event.pointerType === 'touch') return;
+	if (pressed && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 6) dragged = true;
+	instance.value?.setPointer(event.clientX, event.clientY);
+};
+const INTERACTIVE = 'a, button, input, textarea, select, [role="dialog"]';
+/** The pointer held down on the lawn (it sows flowers as it moves) : where it was pressed, whether it has moved since */
+let pressed: { x: number; y: number } | null = null;
+let dragged = false;
+const onPointerDown = (event: PointerEvent) => {
+	onPointerMove(event);
+	dragged = false;
+	if (
+		event.pointerType === 'touch' ||
+		event.button !== 0 ||
+		!visible.value ||
+		!garden.value.items?.length ||
+		(event.target as HTMLElement).closest(INTERACTIVE)
+	)
+		return;
+	pressed = { x: event.clientX, y: event.clientY };
+	instance.value?.setSowing(true);
+};
+const onPointerUp = () => {
+	if (pressed) instance.value?.setSowing(false);
+	pressed = null;
+};
+const onSelectStart = (event: Event) => pressed && event.preventDefault();
+const onPointerLeave = () => instance.value?.setPointer(0, 0, false);
+const onClick = (event: MouseEvent) => {
+	if (dragged) {
+		dragged = false;
+		return;
+	}
+	if (!visible.value || !garden.value.items?.length || (event.target as HTMLElement).closest(INTERACTIVE)) return;
+	const index = instance.value?.click(event.clientX, event.clientY) ?? null;
+	const item = index === null ? null : garden.value.items?.[index];
+	if (item) void navigate(item.href);
+};
+const onResize = () => {
+	instance.value?.resize();
+	if (instance.value && visible.value && garden.value.items?.length && !garden.value.opened)
+		$garden.setKey('landing', instance.value.landing());
+};
+
+/** The photo of a print on screen : its four corners, and its white frame around it (fractions of its size) */
+/** A print's photo within its sheet (`sheet` : its corners on screen), and its white frame (fractions of the photo) */
+const photoIn = (sheet: [number, number][], landscape: boolean) => {
+	const [width, height] = landscape ? PRINT.photoLandscape : PRINT.photoPortrait;
+	const whole = [width + PRINT.border * 2, height + PRINT.border + PRINT.chin];
+	const left = PRINT.border / whole[0];
+	const top = PRINT.border / whole[1];
+	const bottom = 1 - PRINT.chin / whole[1];
+	return {
+		points: [
+			unitToQuad(sheet, left, top),
+			unitToQuad(sheet, 1 - left, top),
+			unitToQuad(sheet, 1 - left, bottom),
+			unitToQuad(sheet, left, bottom)
+		],
+		frame: [PRINT.border / width, PRINT.border / height, PRINT.border / width, PRINT.chin / height] as [
+			number,
+			number,
+			number,
+			number
+		],
+		aspect: width / height
+	};
+};
+const landscapeOf = (width: number, height: number) => width > height * 1.05;
+const photoOf = (item: GardenItem, index: number) => {
+	const quad = $gardenQuads.get().find((candidate) => candidate.kind === 'print' && candidate.index === index);
+	if (!quad) return null;
+	// (its corners as the curled sheet holds them, rather than guessed within its flat outline)
+	const photo = photoIn(quad.points, landscapeOf(item.width, item.height));
+	return quad.photo ? { ...photo, points: quad.photo } : photo;
+};
+
+// Leaving the lawn : it withdraws to the edges before the next page comes in. For the page of one of its projects,
+// the print's photo flies to it, and becomes its first picture
+/** How long a film playing on the picture flown back takes to fade onto its poster (ms : `ProjectStage`'s) */
+const FILM_FADE = 380;
+const onBeforePreparation = (event: TransitionBeforePreparationEvent) => {
+	if ($seamless.get() === 'lawn') return;
+	const path = event.to.pathname.replace(/\/$/, '');
+	const toHome = path === '' || locales.slice(1).some((locale) => path === `/${locale}`);
+	// From a project veiled over the lawn back to the home : its page fades away, and the picture looked at flies back,
+	// in its white frame, onto its print (which takes it from then on), as the others fall on the lawn again
+	if (instance.value && visible.value && $garden.get().backdrop && toHome && !reducedMotion()) {
+		$seamless.set('home');
+		document.body.classList.add('is-returning');
+		// (on the next project's cover, the last of its own pictures : the one its print shows from then on, not another
+		// project's flying onto it)
+		const current = document.querySelector<HTMLElement>('.project-stage-item.is-current');
+		const item = current?.classList.contains('is-next') ? (current.previousElementSibling as HTMLElement | null) : current;
+		item?.setAttribute('data-flown', '');
+		const frame = item?.querySelector<HTMLElement>('.project-stage-frame');
+		const image = frame?.querySelector('img');
+		// (a film playing on it fades away first onto its poster, the picture that flies)
+		const film = frame?.querySelector<HTMLVideoElement>('video.is-playing');
+		const garden = instance.value;
+		const from = event.from.pathname.replace(/\/$/, '');
+		const fly = () => {
+			if (!frame || !image) return;
+			const rect = frame.getBoundingClientRect();
+			// (toward where its print will lie, the path resting on it ; another picture than the one taken, of another
+			// shape : in its own shape)
+			const taken = takenFrom.get(from);
+			const sheet = taken ? garden.restingSheet(taken.index) : null;
+			const landscape = landscapeOf(rect.width, rect.height);
+			let print: { points: [number, number][]; frame: [number, number, number, number]; aspect: number } | null =
+				null;
+			if (taken && sheet) {
+				const was = { ...photoIn(sheet.points, taken.landscape), points: sheet.photo };
+				const shaped = photoIn(sheet.points, landscape);
+				const points = taken.landscape === landscape ? was.points : (reshape(was.points, shaped.aspect) ?? was.points);
+				print = { points, frame: shaped.frame, aspect: shaped.aspect };
+			}
+			// (it takes on the look of the print as it goes : where it gives way, they are the same)
+			startFlight({
+				src: image.currentSrc || image.src,
+				points: rectPoints(rect),
+				frame: frameFractions(rect.width, rect.height),
+				toward: print?.points ?? rect,
+				frameGoal: print?.frame,
+				keepFrame: true,
+				look: { from: null, to: garden.printLook() },
+				aspect: rect.width / rect.height,
+				aspectGoal: print?.aspect
+			});
+			document.body.classList.add('is-flight-returning');
+		};
+		if (frame && image) {
+			returning = from;
+			if (film) {
+				film.classList.remove('is-playing');
+				setTimeout(fly, FILM_FADE);
+			} else fly();
+		}
+		const load = event.loader;
+		event.loader = async () => {
+			// (as long as the project's page takes to go : `ProjectStage`'s `leave`)
+			await Promise.all([new Promise((resolve) => setTimeout(resolve, 600)), load()]);
+		};
+		return;
+	}
+	if ($seamless.get() === 'meadow') $seamless.set(null);
+	if ($seamless.get() === 'home') {
+		document.body.classList.remove('is-returning');
+		$seamless.set(null);
+	}
+	if ($seamless.get() === 'flight') {
+		cancelFlight();
+		document.body.classList.remove('is-flight-landing');
+		$seamless.set(null);
+	}
+	const created = instance.value;
+	const items = $garden.get().items;
+	if (!created || !visible.value || !items?.length) return;
+	const index = items.findIndex((item) => item.href === event.to.pathname.replace(/\/$/, ''));
+	const shown = index < 0 ? null : covered(items)[index];
+	const photo = !shown || reducedMotion() ? null : photoOf(shown, index);
+	let flown: Promise<void> | null = null;
+	if (shown && photo) {
+		$seamless.set('flight');
+		document.body.classList.add('is-flight-landing');
+		const toward = stageLanding(shown.width / shown.height);
+		const sharp = resized(shown.image, projectWidth(toward.width));
+		// (it leaves the look of the print as it goes, for the picture's own)
+		flown = startFlight({
+			src: created.photoUrl(index) ?? sharp,
+			sharp,
+			points: photo.points,
+			frame: photo.frame,
+			aspect: photo.aspect,
+			aspectGoal: shown.width / shown.height,
+			toward,
+			keepFrame: true,
+			look: { from: created.printLook(), to: null }
+		});
+		takenFrom.set(shown.href, { index, landscape: landscapeOf(shown.width, shown.height) });
+		// (back from it, the home opens on that print, in the middle : not wherever the path was when it was clicked)
+		$garden.setKey('progress', index);
+	}
+	const load = event.loader;
+	// To a project's page : the lawn stays, veiled under it, only the prints go
+	if (photo) {
+		$garden.setKey('backdrop', true);
+		lawnKept = true;
+		// (its print goes once its picture shows over it, the frame after : never a frame without either)
+		created.scatter(null, index);
+		void flown?.then(() => requestAnimationFrame(() => created.take(index)));
+		event.loader = async () => {
+			await Promise.all([new Promise((resolve) => setTimeout(resolve, 280)), load()]);
+		};
+		return;
+	}
+	// From the home to the page that does not exist : the lawn does not withdraw, it draws in to the round in the
+	// middle of the screen, where the 4 — 4 comes back (it is known once the page is there)
+	if (!photo && !reducedMotion()) {
+		event.loader = async () => {
+			await load();
+			if (event.newDocument?.querySelector('.error-page')) {
+				$seamless.set('meadow');
+				$garden.setKey('progress', Math.round($garden.get().progress));
+				await created.shrink();
+			} else await created.leave(null);
+		};
+		return;
+	}
+	event.loader = async () => {
+		await Promise.all([created.leave(photo ? index : null), load()]);
+	};
+};
+
+onMounted(() => {
+	watch(
+		() => [garden.value.items, garden.value.backdrop] as const,
+		(now, was) => {
+			if (was && now[0] === was[0] && now[1] === was[1]) return;
+			void onScene();
+		},
+		{ immediate: true }
+	);
+	addEventListener('pointermove', onPointerMove, { passive: true });
+	addEventListener('pointerdown', onPointerDown, { passive: true });
+	document.addEventListener('selectstart', onSelectStart);
+	addEventListener('pointerup', onPointerUp, { passive: true });
+	addEventListener('pointercancel', onPointerUp, { passive: true });
+	document.documentElement.addEventListener('pointerleave', onPointerLeave);
+	addEventListener('click', onClick);
+	addEventListener('resize', onResize);
+	document.addEventListener('astro:before-preparation', onBeforePreparation);
+});
+
+onBeforeUnmount(() => {
+	removeEventListener('pointermove', onPointerMove);
+	removeEventListener('pointerdown', onPointerDown);
+	document.removeEventListener('selectstart', onSelectStart);
+	removeEventListener('pointerup', onPointerUp);
+	removeEventListener('pointercancel', onPointerUp);
+	document.documentElement.removeEventListener('pointerleave', onPointerLeave);
+	removeEventListener('click', onClick);
+	removeEventListener('resize', onResize);
+	document.removeEventListener('astro:before-preparation', onBeforePreparation);
+	instance.value?.dispose();
+});
+</script>
+
+<template>
+	<canvas ref="canvas" class="garden" :class="{ 'is-visible': visible }" aria-hidden="true" />
+</template>
+
+<style lang="scss" scoped>
+.garden {
+	position: fixed;
+	inset: 0;
+	z-index: 0;
+	display: block;
+	width: 100%;
+	height: 100%;
+	pointer-events: none;
+	opacity: 0;
+	transition: opacity 0.8s $power2InOut;
+
+	&.is-visible {
+		opacity: 1;
+	}
+}
+</style>

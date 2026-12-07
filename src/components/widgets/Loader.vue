@@ -1,26 +1,55 @@
 <script setup lang="ts">
 import gsap from 'gsap';
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, useTemplateRef } from 'vue';
 
-import { breakPointsNoUnits } from '#utils/breakpoints.ts';
+import { cornersOf, hideUnder, printCorners } from '#utils/hideUnderPrint.ts';
 
+import { $garden } from '#stores/garden.ts';
 import { $global } from '#stores/global.ts';
 
-defineProps<{
+import { insideQuad } from '../../garden/quad';
+
+const { identity } = defineProps<{
 	identity: string;
 }>();
 
-// Refs :
-const isTablet = ref(false);
-const isDesktop = ref(false);
+/**
+ * The first arrival : on the loader's paper, the two initials, side by side. They part, the first to the left, the
+ * second to the right, and the loading bar shows between them, empty ; then it fills as the page loads. Always in the
+ * middle of the screen. On the home, where the garden runs, its first print falls there once everything is loaded,
+ * from the top of the screen, and hides them (they are cut out where it passes : they go under it), the lawn bursting
+ * out from under it at its impact. Elsewhere the bar closes, the initials come back together and the paper fades.
+ */
 const isVisible = ref(true);
+/** The paper is the garden's own from now on (the canvas shows under the loader) */
+const cleared = ref(false);
+const containerRef = useTemplateRef<HTMLElement>('container');
+const contentRef = useTemplateRef<HTMLElement>('content');
+// The initials of the name : « Téo Gravel » → T, G
+const initials = computed(() => {
+	const letters = identity
+		.split(/[\s-]+/)
+		.filter(Boolean)
+		.map((word) => word[0].toLocaleUpperCase('fr'));
+	return [letters[0] ?? '', letters.at(-1) ?? ''];
+});
 
-const containerRef = ref<HTMLElement | null>(null);
+// Never more than this (a slow picture, a third party script, a garden that can't start) :
+const MAX_LOADING_DURATION = 7000;
+/** The bar is seen filling for at least this long once it has set off (ms) */
+const MINIMUM = 1700;
+/** How far past the print's edge its initials are cut out (px) : they go under it a frame early, never show over it */
+const MARGIN = 10;
 
-// Computed :
-const panelCount = computed(() => (isDesktop.value ? 13 : isTablet.value ? 9 : 7));
+const progress = { value: 0 };
+let progressTween: gsap.core.Tween | null = null;
+let parting: gsap.core.Timeline | null = null;
+const unsubscribers: (() => void)[] = [];
+let timeout: ReturnType<typeof setTimeout> | undefined;
+let giveUp: ReturnType<typeof setTimeout> | undefined;
 
-// Methods :
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
 const showApp = () => {
 	(window as Window & { isSiteLoaded?: boolean }).isSiteLoaded = true;
 	document.documentElement.classList.remove('is-site-loading');
@@ -30,138 +59,332 @@ const clearAppVisibility = () => {
 	if ($global.get().isSiteLoaded) showApp();
 };
 
-const checkBreakpoint = () => {
-	isTablet.value = window.innerWidth >= breakPointsNoUnits.tablet;
-	isDesktop.value = window.innerWidth >= breakPointsNoUnits.desktop;
+const setProgress = (value: number) => {
+	progress.value = value;
+	containerRef.value?.style.setProperty('--progress', String(value));
 };
 
-// Animations :
-const ANIMATION_OPTS = {
-	duration: 1.1,
-	stagger: 0.05,
-	ease: 'power2.inOut'
+const parts = () => {
+	const content = contentRef.value;
+	if (!content) return null;
+	return {
+		content,
+		left: content.querySelector<HTMLElement>('.loader-letter.is-left')!,
+		right: content.querySelector<HTMLElement>('.loader-letter.is-right')!,
+		bar: content.querySelector<HTMLElement>('.loader-bar')!
+	};
 };
 
-// The loader waits for the page to be loaded, but never more than this (e.g. a slow picture or third party script) :
-const MAX_LOADING_DURATION = 3500;
+/** How far each initial stands from its place while they are together, in the middle (px) */
+const together = (bar: HTMLElement, content: HTMLElement) =>
+	bar.offsetWidth / 2 + parseFloat(getComputedStyle(content).columnGap || '0');
+
+/** The initials part, the first to the left, the second to the right : the bar shows between them */
+const part = () => {
+	const elements = parts();
+	if (!elements) return;
+	const { content, left, right, bar } = elements;
+	const offset = together(bar, content);
+	gsap.set(left, { x: offset });
+	gsap.set(right, { x: -offset });
+	gsap.set(bar, { scaleX: 0, transformOrigin: '50% 50%' });
+	gsap.set(content, { autoAlpha: 1 });
+	if (reducedMotion()) {
+		gsap.set([left, right], { x: 0 });
+		gsap.set(bar, { scaleX: 1 });
+		fill();
+		return;
+	}
+	parting = gsap
+		.timeline({ delay: 0.15 })
+		.from([left, right], { autoAlpha: 0, yPercent: 30, duration: 0.7, ease: 'power3.out', stagger: 0.08 }, 0)
+		.to([left, right], { x: 0, duration: 1.1, ease: 'power3.inOut' }, 0.45)
+		.to(bar, { scaleX: 1, duration: 1.1, ease: 'power3.inOut' }, 0.45)
+		.add(fill, 0.75);
+};
+
+/** Resolves once the bar has been seen filling for a while (it starts empty, as the initials part) */
+let filled: () => void = () => {};
+const whenFilled = new Promise<void>((resolve) => (filled = resolve));
+
+/** The bar fills on its own, from nothing, slowing down, until everything is there */
+const fill = () => {
+	progressTween = gsap.to(progress, {
+		value: 0.86,
+		duration: 3.6,
+		ease: 'power2.out',
+		onUpdate: () => setProgress(progress.value)
+	});
+	setTimeout(filled, MINIMUM);
+};
+
+/**
+ * The loader stays in the middle of the screen ; the garden's first print lands about there (`landing` : its sheet's
+ * corners on screen). Its bar is only made as short as it must be to lie wholly under the print : the widest that
+ * fits, the initials at its ends
+ */
+const fit = (landing: readonly (readonly [number, number])[] | null) => {
+	const elements = parts();
+	if (!elements || !landing?.length) return;
+	const { content, left, right } = elements;
+	const gap = parseFloat(getComputedStyle(content).columnGap || '0');
+	const letters = left.offsetWidth + right.offsetWidth + gap * 2;
+	const [cx, cy] = [innerWidth / 2, innerHeight / 2];
+	const half = content.offsetHeight / 2 + MARGIN;
+	for (let bar = 170; bar >= 50; bar -= 10) {
+		const reach = (bar + letters) / 2 + MARGIN * 2;
+		const under = [
+			[cx - reach, cy - half],
+			[cx + reach, cy - half],
+			[cx + reach, cy + half],
+			[cx - reach, cy + half]
+		].every(([x, y]) => insideQuad(landing, x, y));
+		if (!under && bar > 50) continue;
+		content.style.setProperty('--bar', `${bar}px`);
+		return;
+	}
+};
+
+const end = () => {
+	clearTimeout(giveUp);
+	isVisible.value = false;
+	$global.setKey('lockScroll', false);
+};
+
+const open = () => {
+	showApp();
+	$garden.setKey('opened', true);
+	setTimeout(() => $global.setKey('isSiteLoaded', true), 200);
+};
+
+/**
+ * A print falls on the loader (`quad` : its corners on screen) : the garden's first, or the first picture of a
+ * project's page, in its frame. The paper is the canvas' from then on ; the initials and the bar go under the print
+ * as it comes over them. Should it not hide them all (it lands aside, on a narrow screen), what is left fades after
+ * `timeout` (ms)
+ */
+const fallOn = (quad: () => [number, number][] | null, timeout: number) => {
+	const content = contentRef.value;
+	const container = containerRef.value;
+	if (!content || !container) return end();
+	open();
+	requestAnimationFrame(() => requestAnimationFrame(() => (cleared.value = true)));
+	const unlisten = hideUnder(content, quad, end, MARGIN);
+	unsubscribers.push(unlisten);
+	giveUp = setTimeout(() => {
+		gsap.to(container, {
+			autoAlpha: 0,
+			duration: 0.35,
+			ease: 'sine.inOut',
+			onComplete: () => {
+				unlisten();
+				end();
+			}
+		});
+	}, timeout);
+};
+
+/** The garden's print in front */
+const fallOnGarden = () => {
+	const front = Math.round($garden.get().progress);
+	fallOn(() => printCorners(front), 1250);
+};
+
+/** The first picture of a project's page, in its frame (`ProjectStage` drops it once `opened`) */
+const fallOnStage = () => {
+	const sheet = document.querySelector<HTMLElement>('.project-stage-item:first-child .project-stage-sheet');
+	const tilt = sheet?.parentElement;
+	fallOn(() => (sheet && tilt ? cornersOf(sheet, tilt) : null), 2200);
+};
+
+/** No garden here : the bar closes on its middle, the initials come back together, the paper fades */
+const close = () => {
+	const elements = parts();
+	const container = containerRef.value;
+	if (!elements || !container) return end();
+	const { content, left, right, bar } = elements;
+	const offset = together(bar, content);
+	gsap.timeline({ onComplete: end })
+		.to(bar, { scaleX: 0, duration: 0.75, ease: 'power3.inOut' }, 0)
+		.to(left, { x: offset, duration: 0.75, ease: 'power3.inOut' }, 0)
+		.to(right, { x: -offset, duration: 0.75, ease: 'power3.inOut' }, 0)
+		.add(open, 0.55)
+		.to([left, right], { autoAlpha: 0, yPercent: -30, duration: 0.5, ease: 'power2.in', stagger: 0.05 }, 0.7)
+		.to(container, { autoAlpha: 0, duration: 0.6, ease: 'sine.inOut' }, 0.85);
+};
 
 const animateOut = () => {
-	if (!containerRef.value) return;
-
-	showApp();
-
-	setTimeout(() => {
-		$global.setKey('isSiteLoaded', true);
-	}, 200);
-
-	const topPanels = containerRef.value.querySelectorAll('.panel-top');
-	const bottomPanels = containerRef.value.querySelectorAll('.panel-bottom');
-
-	const tl = gsap.timeline({
-		defaults: ANIMATION_OPTS,
+	progressTween?.kill();
+	// The first arrival is always at the top of the page (whatever the browser restored meanwhile)
+	scrollTo(0, 0);
+	const { items, status, visible, landing, meadow, backdrop } = $garden.get();
+	const live = !!items?.length && status === 'ready' && visible && !!landing && !meadow && !reducedMotion();
+	const stage = !live && backdrop && !!document.querySelector('.project-stage') && !reducedMotion();
+	gsap.to(progress, {
+		value: 1,
+		duration: 0.5,
+		ease: 'power2.out',
+		onUpdate: () => setProgress(progress.value),
 		onComplete: () => {
-			isVisible.value = false;
-			$global.setKey('lockScroll', false);
+			parting?.progress(1);
+			gsap.delayedCall(0.2, live ? fallOnGarden : stage ? fallOnStage : close);
 		}
 	});
-
-	// Bars :
-	tl.to(topPanels, { scaleY: 0, transformOrigin: 'top' }, 0);
-	tl.to(bottomPanels, { scaleY: 0, transformOrigin: 'bottom' }, 0);
 };
 
-// Attach & Detach :
+/** Waits for the garden's store to say yes (true) or no (false) ; after `timeout` ms, `fallback` */
+const whenGarden = (decide: () => boolean | null, wait: number, fallback: boolean) =>
+	new Promise<boolean>((resolve) => {
+		const now = decide();
+		if (now !== null) return resolve(now);
+		const timer = setTimeout(() => finish(fallback), wait);
+		const unlisten = $garden.listen(() => {
+			const answer = decide();
+			if (answer !== null) finish(answer);
+		});
+		const finish = (answer: boolean) => {
+			clearTimeout(timer);
+			unlisten();
+			resolve(answer);
+		};
+		unsubscribers.push(unlisten);
+	});
+
+// The home waits for its garden (ready, its first photo there, or the plain fallback) ; the other pages only for
+// themselves
+const whenGardenSettled = () =>
+	whenGarden(
+		() => {
+			const { items, status, primed } = $garden.get();
+			return !items?.length || (status === 'ready' && primed) || status === 'unsupported' ? true : null;
+		},
+		MAX_LOADING_DURATION,
+		true
+	);
+
+const whenLoaded = () =>
+	new Promise<void>((resolve) => {
+		if (document.readyState === 'complete') resolve();
+		else addEventListener('load', () => resolve(), { once: true });
+	});
+
 onMounted(() => {
-	checkBreakpoint();
-	window.addEventListener('resize', checkBreakpoint);
 	document.addEventListener('astro:page-load', clearAppVisibility);
 
 	if ($global.get().isSiteLoaded) {
 		isVisible.value = false;
 		showApp();
-		setTimeout(() => {
-			$global.setKey('isSiteLoaded', true);
-		}, 200);
+		$garden.setKey('opened', true);
+		setTimeout(() => $global.setKey('isSiteLoaded', true), 200);
 		return;
 	}
 
-	window.scrollTo(0, 0);
-
+	scrollTo(0, 0);
 	$global.setKey('lockScroll', true);
 	$global.setKey('isSiteLoaded', false);
+	part();
+	// Its bar as wide as the garden's first print leaves it, as soon as that is known (and should the screen change)
+	unsubscribers.push($garden.subscribe(({ landing }) => fit(landing)));
 
-	let hasStarted = false;
-
-	const startOutAnimation = () => {
-		if (hasStarted) return;
-		hasStarted = true;
-
-		// add a small delay to make sure we show the identity nicely
-		// also, wait a bit so the browser can settle before animating heavily out
-		setTimeout(() => {
-			animateOut();
-		}, 100);
+	let started = false;
+	const start = () => {
+		if (started) return;
+		started = true;
+		requestAnimationFrame(() => requestAnimationFrame(animateOut));
 	};
+	timeout = setTimeout(start, MAX_LOADING_DURATION + 9000);
 
-	if (document.readyState === 'complete') {
-		startOutAnimation();
-	} else {
-		window.addEventListener('load', startOutAnimation, { once: true });
-		setTimeout(startOutAnimation, MAX_LOADING_DURATION);
-	}
+	void Promise.all([whenLoaded(), whenFilled]).then(whenGardenSettled).then(start);
 });
 
 onUnmounted(() => {
-	window.removeEventListener('resize', checkBreakpoint);
 	document.removeEventListener('astro:page-load', clearAppVisibility);
+	unsubscribers.forEach((unlisten) => unlisten());
+	clearTimeout(timeout);
+	clearTimeout(giveUp);
+	progressTween?.kill();
+	parting?.kill();
 });
 </script>
 
 <template>
-	<div v-if="isVisible" ref="containerRef" aria-hidden="true" class="loader-container">
-		<div class="interloader">
-			<div v-for="i in panelCount" :key="i" class="panel-wrapper">
-				<div class="panel-top"></div>
-				<div class="panel-bottom"></div>
-			</div>
+	<div
+		v-if="isVisible"
+		ref="container"
+		aria-hidden="true"
+		class="loader-container"
+		:class="{ 'is-clear': cleared }"
+	>
+		<div ref="content" class="loader-content">
+			<span class="loader-letter is-left">{{ initials[0] }}</span>
+			<span class="loader-bar"><span class="loader-bar-fill" /></span>
+			<span class="loader-letter is-right">{{ initials[1] }}</span>
 		</div>
 	</div>
 </template>
 
 <style lang="scss" scoped>
 .loader-container {
+	--progress: 0;
+
 	position: fixed;
 	inset: 0;
 	z-index: 50;
-	display: flex;
-	align-items: center;
-	justify-content: center;
 	overflow: hidden;
+	color: $ink;
 	touch-action: none;
+	background: $whiteChoco;
+	transition: background-color 0.25s linear;
+
+	// The garden opens : its canvas shows under the loader, on the same paper ; the print falls on what is left of it
+	&.is-clear {
+		pointer-events: none;
+		background-color: rgba($whiteChoco, 0);
+	}
 }
 
-.interloader {
+// The initials and the bar between them : in the middle of the screen, always
+.loader-content {
+	--bar: min(150px, 34vw);
+
+	position: absolute;
+	top: 50%;
+	left: 50%;
+	display: flex;
+	visibility: hidden;
+	column-gap: clamp(12px, 1.2vw, 18px);
+	align-items: center;
+	translate: -50% -50%;
+}
+
+.loader-letter {
+	@include romie(400);
+
+	display: block;
+	font-size: clamp(30px, 3.2vw, 44px);
+	font-style: italic;
+	line-height: 1;
+	will-change: transform;
+}
+
+// The bar : its track, its whole length always there, filling from the left
+.loader-bar {
+	position: relative;
+	display: block;
+	width: var(--bar);
+	height: 2px;
+	overflow: hidden;
+	background: rgba($ink, 0.16);
+	border-radius: 2px;
+	transition: width 1.1s $power3InOut;
+}
+
+.loader-bar-fill {
 	position: absolute;
 	inset: 0;
-	display: flex;
-	width: 100%;
-	height: 100%;
-
-	@include lvh(100);
-}
-
-.panel-wrapper {
-	display: flex;
-	flex: 1;
-	flex-direction: column;
-	height: 100%;
-	overflow: hidden;
-}
-
-.panel-top,
-.panel-bottom {
-	width: 105%;
-	height: 100%;
-	background: $whiteChoco;
+	background: $ink;
+	border-radius: inherit;
+	transform: scaleX(var(--progress));
+	transform-origin: left;
 }
 </style>

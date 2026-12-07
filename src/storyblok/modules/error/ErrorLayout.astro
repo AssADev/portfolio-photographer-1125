@@ -1,23 +1,31 @@
 ---
-import ErrorLayoutVue from '#storyblok/modules/error/ErrorLayout.vue';
-import { getProjects } from '#storyblok/helpers/getProjects.ts';
-import { slimRelations, slimStory } from '#storyblok/helpers/slimStory.ts';
+import type { ISbStoryData } from '@storyblok/astro';
 
+import ErrorLayoutVue from '#storyblok/modules/error/ErrorLayout.vue';
+import fetchStory from '#storyblok/helpers/fetchStory.ts';
+import { toGardenItems } from '#storyblok/helpers/gardenItems.ts';
+import { getProjects } from '#storyblok/helpers/getProjects.ts';
+import { getServices } from '#storyblok/helpers/getServices.ts';
+import { homeProjects, projectNumbers, projectsOrder } from '#storyblok/helpers/projectPage.ts';
+import { HOME_SLUG } from '#storyblok/helpers/specialSlugs.ts';
+
+import { homePath } from '#utils/homePath.ts';
 import locales from '#utils/locales.json';
 import parseUrl from '#utils/parseUrl.ts';
 
-const { errorTitle, errorLink, errorDescription } = Astro.locals.siteConfig;
-const { language = locales[0] } = parseUrl(Astro.url.pathname);
+import type { StoryblokHome } from '#types/component-types-sb.js';
 
-// Fetch the projects :
-const { projects } = await getProjects(language, Astro.locals.isPreviewMode);
+const { language = locales[0] } = parseUrl(Astro.url.pathname);
+const preview = Astro.locals.isPreviewMode;
+
+// The home's garden, exactly : its prints, in its order (the way home carries it on, its first print fallen)
+const [{ projects }, services, home] = await Promise.all([
+	getProjects(language, preview),
+	getServices(undefined, language, preview),
+	fetchStory(HOME_SLUG, language, preview).catch(() => null) as Promise<ISbStoryData<StoryblokHome> | null>
+]);
+const numbers = projectNumbers(projectsOrder(projects, home));
+const items = toGardenItems(homeProjects(projects, home), language, services, numbers);
 ---
 
-<ErrorLayoutVue
-	{...Astro.props}
-	errorTitle={errorTitle}
-	errorLink={slimRelations(errorLink)}
-	errorDescription={errorDescription}
-	projects={projects.map(slimStory)}
-	client:visible
-/>
+<ErrorLayoutVue items={items} home={homePath(language)} client:load />

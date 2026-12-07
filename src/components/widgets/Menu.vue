@@ -90,7 +90,7 @@ defineExpose({
 </script>
 
 <template>
-	<DrawerMenu ref="drawerMenuRef" v-model:toggled="toggled" theme="dark">
+	<DrawerMenu id="site-menu" ref="drawerMenuRef" v-model:toggled="toggled" theme="dark" label="Menu">
 		<template v-if="identity || menuDescription" #title>
 			<p v-if="identity" ref="titleRef" class="title">{{ identity }}</p>
 			<p v-if="menuDescription" ref="descriptionRef" class="description" v-html="nl2br(menuDescription)"></p>

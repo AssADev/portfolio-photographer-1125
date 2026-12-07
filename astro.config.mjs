@@ -58,6 +58,10 @@ export default defineConfig({
 		vue({ appEntrypoint: '/src/scripts/_vueApp.ts', devtools: false })
 	],
 
+	// Pages are fetched ahead of a click (the `ClientRouter` already does it on hover, written here so the home can ask
+	// for the print in the middle too : `astro:prefetch`) :
+	prefetch: { prefetchAll: true, defaultStrategy: 'hover' },
+
 	// Configure server-side rendering :
 	output: 'server',
 	adapter: vercel(),
@@ -111,7 +115,8 @@ export default defineConfig({
 					return code.replace(/(v-animate(\.[\w]+)*\s*=\s*['"]([^'"]*)['"])/g, 'data-v-animate="$3" $1');
 				}
 			},
-			basicSsl(),
+			// HTTPS in development (the camera, the clipboard...), but for the automated previews (DEV_HTTP=1) :
+			...(env.DEV_HTTP ? [] : [basicSsl()]),
 			svgLoader({
 				svgoConfig: {
 					plugins: [

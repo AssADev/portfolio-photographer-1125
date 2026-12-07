@@ -11,9 +11,17 @@ import { useAnimateHeight } from '#composables/useAnimateHeight.ts';
 import { $global } from '#stores/global.ts';
 
 // Props & Model :
-const { theme = 'dark', hasError = false } = defineProps<{
+const {
+	theme = 'dark',
+	hasError = false,
+	id,
+	label
+} = defineProps<{
 	theme?: 'dark' | 'light';
 	hasError?: boolean;
+	/** Its id, named by the button that opens it (`aria-controls`) ; its name, said as it opens */
+	id?: string;
+	label?: string;
 }>();
 
 const toggled = defineModel<boolean>('toggled', { default: false });
@@ -118,7 +126,7 @@ defineExpose({
 <template>
 	<div ref="drawerRef" class="drawer-menu">
 		<div class="overlay" aria-hidden="true" @click="toggled = false" />
-		<div ref="containerRef" class="drawer-container" :class="theme">
+		<div :id ref="containerRef" class="drawer-container" :class="theme" role="dialog" :aria-label="label">
 			<div ref="outerEl" class="drawer-body" :class="{ 'form-error': hasError }">
 				<div ref="innerEl" class="drawer-inner-body">
 					<div v-if="$slots.title" ref="titleContainerRef" class="drawer-title-container">

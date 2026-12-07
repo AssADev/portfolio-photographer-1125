@@ -1,0 +1,19 @@
+{
+	"gardenLabel": "The projects, laid in the garden",
+	"gardenSeason": "Change the season (now : {season})",
+	"season-spring": "Spring",
+	"season-summer": "Summer",
+	"season-autumn": "Autumn",
+	"season-winter": "Winter",
+	"gardenDusk": "Go to dusk",
+	"gardenDay": "Back to daylight",
+	"gardenIndex": "Projects index",
+	"gardenIndexTitle": "Projects",
+	"projectBack": "Garden",
+	"projectBackKicker": "Back to the",
+	"projectNext": "Next project",
+	"projectWatchOn": "Watch on",
+	"errorTitle": "Page not found",
+	"errorHome": "Back to the home",
+	"errorSoon": "The way back to the garden is near"
+}

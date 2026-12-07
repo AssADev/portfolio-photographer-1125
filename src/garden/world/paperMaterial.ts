@@ -1,0 +1,273 @@
+import {
+	exp,
+	Discard,
+	Fn,
+	If,
+	abs,
+	cameraPosition,
+	cos,
+	dot,
+	float,
+	frontFacing,
+	fwidth,
+	length,
+	luminance,
+	max,
+	min,
+	mix,
+	modelWorldMatrix,
+	normalize,
+	positionGeometry,
+	positionWorld,
+	pow,
+	reflect,
+	saturate,
+	select,
+	sin,
+	smoothstep,
+	step,
+	texture,
+	uniform,
+	uv,
+	varying,
+	vec2,
+	vec3,
+	vec4
+} from 'three/tsl';
+import { DoubleSide, NodeMaterial, type Texture, Vector2, Vector3, Vector4 } from 'three/webgpu';
+
+import { type Float, type Vec2, type Vec3, dapple, glowsAt, sampleNoise, u, viewDistance } from '../shared';
+
+const createPaperUniforms = () => ({
+	/** Size of the sheet (units) */
+	size: uniform(new Vector2(1, 1.5)),
+	/** The photo on it, in the sheet's uv : x0, y0, x1, y1 ; its crop (scale, offset) */
+	photoRect: uniform(new Vector4(0, 0, 1, 1)),
+	photoCrop: uniform(new Vector4(1, 1, 0, 0)),
+	/** How far the photo has come out of the chemistry (0..1) */
+	develop: uniform(0),
+	/** Bend along its height and its width, the flutter of a lifted sheet */
+	curl: uniform(0.4),
+	bow: uniform(0),
+	flex: uniform(0),
+	seed: uniform(0),
+	/** 1 lying in the grass (in the dappled light), 0 held up to the camera */
+	lying: uniform(1),
+	/** A local brightness (the hovered print a little brighter) */
+	lift: uniform(0),
+	/** Winter's rime on its edges (0..1 : how far in it has crept) : it thaws where the sheet is warmed */
+	frost: uniform(0),
+	/** A tag's dots (the site's buttons) : the left one's size, the right one's (0..1), how far its text has slid */
+	dots: uniform(new Vector3(1, 0, 0))
+});
+
+/**
+ * A sheet of photo paper : a print (the photo inside its white frame, which comes out of the chemistry when it is
+ * first seen) or a note (its canvas over the whole sheet). Slightly curled, glossy where the photo is ; its colours
+ * are never graded, only lit.
+ */
+export function createPaperMaterial(map: Texture, kind: 'print' | 'note' | 'tag') {
+	const p = createPaperUniforms();
+	const material = new NodeMaterial();
+	material.side = DoubleSide;
+	const mapNode = texture(map);
+
+	// The curled sheet : height along its local z, and its slopes for the normal
+	const local = positionGeometry.xy.mul(p.size);
+	const nx = local.x.div(p.size.x.mul(0.5));
+	const ny = local.y.div(p.size.y.mul(0.5));
+	const wave = ny.mul(2.4).add(u.time.mul(2.6)).add(p.seed);
+	const z = p.curl
+		.mul(0.045)
+		.mul(ny.mul(ny).sub(0.33))
+		.add(p.bow.mul(0.03).mul(nx.mul(nx)))
+		.add(p.flex.mul(0.035).mul(sin(wave)).mul(ny.add(1).mul(0.5)));
+	const dzdx = p.bow.mul(0.06).mul(nx).div(p.size.x.mul(0.5));
+	const dzdy = p.curl
+		.mul(0.09)
+		.mul(ny)
+		.div(p.size.y.mul(0.5))
+		.add(
+			p.flex
+				.mul(0.035)
+				.mul(cos(wave).mul(2.4).mul(ny.add(1).mul(0.5)).add(sin(wave).mul(0.5)))
+				.div(p.size.y.mul(0.5))
+		);
+	material.positionNode = vec3(local, z);
+	const normalLocal = normalize(vec3(dzdx.negate(), dzdy.negate(), 1));
+	const vNormal = varying(normalize(modelWorldMatrix.mul(vec4(normalLocal, 0)).xyz));
+
+	material.fragmentNode = Fn(() => {
+		const coord = uv();
+		const world = positionWorld;
+
+		// Its corners, barely rounded (0.8 mm) :
+		const fromCenter = abs(coord.sub(0.5)).mul(p.size);
+		const corner = max(fromCenter.sub(p.size.mul(0.5).sub(0.008)), vec2(0));
+		If(length(corner).greaterThan(0.008), () => {
+			Discard();
+		});
+		const facing = select(frontFacing, vNormal, vNormal.negate()) as Vec3;
+		const toEye = normalize(cameraPosition.sub(world));
+
+		// Fibres of the paper, very faint :
+		const fibre = sampleNoise(coord.mul(p.size).mul(1.7).add(p.seed)).b;
+		const tooth = sampleNoise(coord.mul(p.size).mul(9).add(p.seed.mul(0.21))).r;
+		const paper = vec3(0.962, 0.95, 0.918)
+			.mul(mix(float(0.982), float(1.012), fibre))
+			.mul(mix(float(0.99), float(1.008), tooth));
+
+		let color: Vec3;
+		let gloss: Float;
+
+		if (kind === 'print') {
+			const rect = p.photoRect;
+			const inPhoto = coord.sub(rect.xy).div(rect.zw.sub(rect.xy));
+			const aa = fwidth(coord.x).mul(1.5);
+			const maskX = smoothstep(rect.x.sub(aa), rect.x.add(aa), coord.x).mul(
+				smoothstep(rect.z.add(aa), rect.z.sub(aa), coord.x)
+			);
+			const maskY = smoothstep(rect.y.sub(aa), rect.y.add(aa), coord.y).mul(
+				smoothstep(rect.w.add(aa), rect.w.sub(aa), coord.y)
+			);
+			const mask = maskX.mul(maskY);
+			const photo = mapNode.sample(inPhoto.mul(p.photoCrop.xy).add(p.photoCrop.zw)).rgb;
+
+			// Not there yet : the paper's own pale grey, barely darker than its frame. It develops as an instant film
+			// does : the whole picture comes up at once, faint and without colour at first, then its densities and its
+			// colours build, its middle a moment before its edges
+			const fine = sampleNoise(inPhoto.mul(vec2(7.1, 8.3)).add(p.seed.mul(0.61))).g;
+			// (each point a little later the farther from the middle, and by a wide soft cloud : never a flat fade,
+			// never an edge either ; the baked noise is read coarse, its wide shapes are soft)
+			const cloud = sampleNoise(inPhoto.mul(vec2(0.42, 0.56)).add(p.seed.mul(0.37))).r;
+			const wait = cloud.mul(0.07).add(length(inPhoto.sub(0.5)).mul(0.28));
+			const coming = saturate(p.develop.sub(wait).div(0.7));
+			const shown = smoothstep(0, 0.75, coming);
+			const rich = smoothstep(0.2, 1, coming);
+			const blank = vec3(0.86, 0.852, 0.832).mul(fine.mul(0.03).add(0.985));
+			// Instant film : a hint of lifted blacks (linear : 0.004 is already ~5/255), a warm cast, its corners a little
+			// darker ; the photo stays readable, its blacks deep
+			const toned = mix(vec3(luminance(photo)).mul(vec3(1.03, 1, 0.94)), photo, rich);
+			const instant = toned.mul(vec3(1.0, 0.985, 0.95)).add(vec3(0.004, 0.0035, 0.004));
+			const vignette = float(1).sub(smoothstep(0.5, 0.95, length(inPhoto.sub(0.5).mul(1.35))).mul(0.12));
+			const developed = mix(blank, instant.mul(vignette), shown);
+
+			// Set a little into the frame : its shadow along the top and the left, a lit lip under it
+			const photoSize = rect.zw.sub(rect.xy).mul(p.size);
+			const fromTop = float(1).sub(inPhoto.y).mul(photoSize.y);
+			const fromLeft = inPhoto.x.mul(photoSize.x);
+			const inner = min(min(inPhoto.x, float(1).sub(inPhoto.x)), min(inPhoto.y, float(1).sub(inPhoto.y)));
+			const recess = smoothstep(0, 0.022, fromTop)
+				.mul(0.22)
+				.add(0.78)
+				.mul(smoothstep(0, 0.012, fromLeft).mul(0.1).add(0.9));
+			const edge = smoothstep(0, 0.008, inner).mul(0.1).add(0.9);
+			const below = rect.y.sub(coord.y).mul(p.size.y);
+			const lip = smoothstep(0.008, 0, below).mul(step(0, below)).mul(0.035);
+			color = mix(paper.mul(lip.add(1)), developed.mul(edge).mul(recess), mask);
+			// (a thin gloss : a veil over the photo would hide it, the more so held up to the camera)
+			gloss = mix(float(0.02), float(0.07).sub(float(1).sub(p.lying).mul(0.04)), mask);
+		} else if (kind === 'tag') {
+			// A button of the site, laid in the grass : its text (sliding left when hovered), a square dot before it that
+			// goes, turning, as another comes after it. In units of its height
+			const height = p.size.y;
+			const at = coord.mul(p.size).div(height);
+			const wide = p.size.x.div(height);
+			const text = mapNode.sample(coord.add(vec2(p.dots.z.mul(0.34).mul(height).div(p.size.x), 0))).rgb;
+			const dot = (center: Vec2, size: Float) => {
+				const turn = float(1).sub(size).mul(Math.PI / 2);
+				const offset = at.sub(center);
+				const local = vec2(
+					offset.x.mul(cos(turn)).sub(offset.y.mul(sin(turn))),
+					offset.x.mul(sin(turn)).add(offset.y.mul(cos(turn)))
+				);
+				const half = size.mul(0.068);
+				const soft = fwidth(at.x).mul(1.2);
+				return smoothstep(soft, soft.negate(), max(abs(local.x), abs(local.y)).sub(half)).mul(step(0.02, size));
+			};
+			// (as the site's : 4px squares, 10px from its ends, white as its text)
+			const dots = max(dot(vec2(0.34, 0.497) as Vec2, p.dots.x), dot(vec2(wide.sub(0.34), 0.497) as Vec2, p.dots.y));
+			color = mix(text, vec3(1), dots);
+			gloss = float(0.05);
+		} else {
+			color = mapNode.sample(coord).rgb.mul(mix(float(0.99), float(1.01), fibre));
+			gloss = float(0.03);
+		}
+
+		// The sheet's edge, a little darker ; its back, plain paper
+		const border = min(
+			min(coord.x, float(1).sub(coord.x)).mul(p.size.x),
+			min(coord.y, float(1).sub(coord.y)).mul(p.size.y)
+		);
+		color = color.mul(smoothstep(0, 0.012, border).mul(0.08).add(0.92));
+		// Winter : rime along its edges, creeping in over the frame and the rim of the photo, ragged (deeper here,
+		// barely there), a fine crystalline white, matt ; it draws back to the edges as it thaws
+		if (kind !== 'tag') {
+			// (a narrow, even veil hugging the edge — by the sheet's own size, a small print is not buried under it —
+			// thinning out inward with no edge to it, barely uneven ; its grain a fine dusting, no patches)
+			const uneven = sampleNoise(coord.mul(p.size).mul(1.9).add(p.seed.mul(1.3))).g;
+			const dusting = sampleNoise(coord.mul(p.size).mul(38).add(p.seed.mul(0.7))).r;
+			const reach = p.frost
+				.mul(min(p.size.x, p.size.y))
+				.mul(mix(float(0.085), float(0.14), uneven))
+				.max(1e-4);
+			const rime = pow(saturate(float(1).sub(border.div(reach))), 1.8).mul(step(1e-3, p.frost));
+			const iced = rime.mul(mix(float(0.78), float(1), dusting));
+			color = mix(color, vec3(0.88, 0.92, 0.965), iced.mul(0.62)) as Vec3;
+			gloss = gloss.mul(float(1).sub(rime.mul(0.8))) as Float;
+		}
+		color = select(frontFacing, color, vec3(0.86, 0.85, 0.82)) as Vec3;
+
+		// Light : soft, mostly from the sky ; the sun's dappled patches while it lies in the grass
+		const L = u.sunDirection;
+		const ndl = saturate(dot(facing, L).mul(0.5).add(0.5));
+		const dappled = mix(float(1), dapple(world).mul(0.35).add(0.65), p.lying);
+		// (by night, the moon's cool light, and the lamp's warm pool over the print in front)
+		// (the lamp shows the photos as by day, whatever way they face : a pool around the print in front, the moon
+		// beyond it)
+		const fromLamp = world.xz.sub(u.lamp.xz);
+		const pool = exp(dot(fromLamp, fromLamp).div(-5.5));
+		const night = mix(vec3(0.5, 0.56, 0.72), vec3(1.03, 0.96, 0.86), pool);
+		const daylight = mix(vec3(1.02, 1.0, 0.97), night, u.dusk);
+		const brightness = mix(float(0.86), float(1.03), ndl).mul(mix(dappled, float(1), u.dusk.mul(pool))).add(p.lift.mul(0.03));
+		const lit = color.mul(daylight.mul(brightness)).add(glowsAt(world).mul(0.25));
+
+		// A soft window reflected in the gloss, and the sheen of the paper :
+		const reflected = reflect(toEye.negate(), facing);
+		const softbox = smoothstep(0.86, 0.98, dot(reflected, normalize(vec3(-0.45, 0.75, 0.45))));
+		const streak = smoothstep(0.9, 0.995, dot(reflected, normalize(vec3(0.5, 0.62, 0.6)))).mul(0.6);
+		const fresnel = pow(float(1).sub(saturate(dot(facing, toEye))), 4).mul(0.25);
+		// The gloss of the print : a thin film, its colours shifting as the sheet turns
+		const film = vec3(0.5).add(
+			vec3(0.5).mul(
+				cos(
+					dot(reflected, vec3(3.1, 2.3, 1.7))
+						.mul(5)
+						.add(vec3(0, 2.1, 4.2))
+				)
+			)
+		);
+		const tint = mix(daylight, film, gloss.mul(0.9).min(0.14));
+		const shine = softbox
+			.add(streak)
+			.mul(gloss)
+			.add(fresnel.mul(gloss.mul(2)));
+		return vec4(lit.add(tint.mul(shine)), viewDistance());
+	})();
+
+	return { material, uniforms: p, map: mapNode };
+}
+
+export type PaperMaterial = ReturnType<typeof createPaperMaterial>;
+
+export const photoCrop = (photo: Vector2, imageAspect: number) => {
+	const rectAspect = photo.x / photo.y;
+	if (imageAspect > rectAspect) {
+		const scale = rectAspect / imageAspect;
+		return new Vector4(scale, 1, (1 - scale) / 2, 0);
+	}
+	const scale = imageAspect / rectAspect;
+	return new Vector4(1, scale, 0, (1 - scale) / 2);
+};
+
+export type { Vec2 };
