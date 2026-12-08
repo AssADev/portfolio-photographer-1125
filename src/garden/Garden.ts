@@ -246,6 +246,9 @@ export class Garden {
 	private readonly meter: HTMLElement | null = null;
 	private readonly airWeights: Record<string, number> = {};
 	private calm = 0;
+	private lampPlaced = false;
+	/** Winter's rime on the prints, as it comes and goes (0..1) */
+	private rime = 0;
 	private readonly fauna: Fauna;
 	private readonly duskState = { value: 0 };
 	private readonly day: DayLight;
@@ -1275,6 +1278,9 @@ export class Garden {
 		} else this.pointerGroundValid = false;
 
 		this.quads = [];
+		// (winter's rime comes over the prints slowly, as the garden opens or the snow sets in : never all at once)
+		const rimeGoal = MathUtils.clamp((this.airWeights.snow ?? 0) / 1.4, 0, 1) * (this.opened ? 1 : 0);
+		this.rime = this.reducedMotion ? rimeGoal : MathUtils.damp(this.rime, rimeGoal, 0.9, delta);
 		this.prints.update(
 			{
 				camera: this.camera,
@@ -1288,7 +1294,7 @@ export class Garden {
 				hoveredNote: this.hoveredNote,
 				noteCursor: this.noteCursor,
 				speed,
-				winter: MathUtils.clamp((this.airWeights.snow ?? 0) / 1.4, 0, 1) * (this.opened ? 1 : 0)
+				winter: this.rime
 			},
 			this.quads
 		);
@@ -1396,7 +1402,15 @@ export class Garden {
 		this.calm = MathUtils.damp(this.calm, this.hovered !== null ? 1 : 0, 2, delta);
 		this.air.update(this.time, delta, this.calm, _target, this.camera);
 		const lamped = this.prints.placement(MathUtils.clamp(Math.round(this.position), 0, this.count - 1));
-		if (lamped) u.lamp.value.set(lamped.print.x + 0.3, 1.7, lamped.print.y + 0.55, u.dusk.value * 2.4);
+		// (the lamp glides over to the print come in front, its pool following it across the grass : moved at once, it
+		// would light the new one all of a sudden)
+		if (lamped) {
+			const lamp = u.lamp.value;
+			const [x, z] = [lamped.print.x + 0.3, lamped.print.y + 0.55];
+			const glide = this.lampPlaced ? (k: number, to: number) => MathUtils.damp(k, to, 1.8, delta) : (_: number, to: number) => to;
+			lamp.set(glide(lamp.x, x), 1.7, glide(lamp.z, z), u.dusk.value * 2.4);
+			this.lampPlaced = true;
+		}
 		// (the flowers sown open at once, on the lawn as soon as it is there : not with the insects, which wait for it all)
 		const bedsMesh = this.fauna.bedsMesh;
 		bedsMesh.visible = (this.opened && !this.meadowing && spread > 0.05) || this.lifeHeld;

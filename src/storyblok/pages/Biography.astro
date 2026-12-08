@@ -2,12 +2,24 @@
 import type { StoryblokBiography } from '#types/component-types-sb.js';
 import type { SbBlokData } from '@storyblok/astro';
 import StoryblokComponent from '@storyblok/astro/StoryblokComponent.astro';
+import Pond from '#components/widgets/Pond.vue';
 
 type Props = { blok: StoryblokBiography };
 
 const { blok } = Astro.props;
 ---
 
-{blok.body?.map((blok) => {
-	return <StoryblokComponent blok={blok as SbBlokData} id={blok._uid} data-component-name={blok.component} />;
-})}
+<Pond site client:only="vue" />
+<div class="biography-modules">
+	{blok.body?.map((blok) => {
+		return <StoryblokComponent blok={blok as SbBlokData} id={blok._uid} data-component-name={blok.component} />;
+	})}
+</div>
+
+<style>
+	/* (for now, while the pond is being debugged : the modules are there, scrolled through, but unseen and untouchable) */
+	.biography-modules {
+		opacity: 0;
+		pointer-events: none;
+	}
+</style>

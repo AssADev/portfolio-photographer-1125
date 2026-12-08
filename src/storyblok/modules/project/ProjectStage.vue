@@ -502,6 +502,31 @@ const dealCards = () => deal((card) => card.play(), CARDS_APART.in);
 const falling = (t: number) => 1 - (1 - t) ** 3 * (1 + 3 * t);
 const FALL = 1.93;
 const IMPACT = 1.51;
+/** The longest the line waits for its pictures before closing in all the same (ms) */
+const PICTURES_WAIT = 1500;
+
+/**
+ * The pictures that close in first, `from` on (the ones loaded at once : the others, lazy, load as they come in),
+ * decoded, or `PICTURES_WAIT` passed : the line closes in with its photos, not with empty frames filling in after
+ */
+const picturesReady = (from: number) =>
+	Promise.race([
+		Promise.all(
+			items.slice(from, from + 3).map((item) => item.querySelector('img')?.decode().catch(() => undefined))
+		),
+		new Promise((resolve) => setTimeout(resolve, PICTURES_WAIT))
+	]);
+/** The others closing in, once their pictures are there (`picturesReady`) */
+let closingIn: gsap.core.Tween[] = [];
+const closeIn = (targets: { x: number }[], from: number) => {
+	const tween = gsap.to(targets, { x: 0, duration: 1.6, ease: 'power3.out', stagger: 0.1, paused: true });
+	closingIn.push(tween);
+	if (reducedMotion()) tween.progress(1);
+	else
+		void picturesReady(from).then(() => {
+			if (closingIn.includes(tween)) tween.play();
+		});
+};
 
 /**
  * Coming in : the first picture is where the home's print lands (`flight`), or falls from above the screen onto the
@@ -529,7 +554,9 @@ const enter = (mode: 'flight' | 'drop' | 'plain') => {
 			.to(framing[0], { amount: 1, duration: 1, ease: 'power3.out' }, 0.45);
 	entrance.fromTo(veilRef.value, { opacity: 0 }, { opacity: 1, duration: 1.4, ease: 'sine.inOut' }, 0);
 	const others = { flight: 0.15, drop: IMPACT - 0.2, plain: 0.35 }[mode];
-	entrance.to(entering.slice(1), { x: 0, duration: 1.6, ease: 'power3.out', stagger: 0.1 }, others);
+	closingIn.forEach((tween) => tween.kill());
+	closingIn = [];
+	if (entering.length > 1) entrance.call(() => closeIn(entering.slice(1), 1), [], others);
 	cards = [backRef, labelRef, countRef].map((card) => {
 		const timeline = gsap.timeline({ paused: true });
 		card.value?.enter(timeline, 0);
@@ -729,8 +756,10 @@ const land = (at: number) => {
 		gsap.to(entering[at], { x: 0, duration: 0.5, ease: 'power3.out' });
 	}
 	layout();
-	const closing = { x: 0, duration: 1.6, ease: 'power3.out', stagger: 0.1 };
-	[entering.slice(at + 1), entering.slice(0, at).reverse()].forEach((side) => side.length && gsap.to(side, closing));
+	closingIn.forEach((tween) => tween.kill());
+	closingIn = [];
+	if (at + 1 < entering.length) closeIn(entering.slice(at + 1), at + 1);
+	if (at > 0) closeIn(entering.slice(0, at).reverse(), Math.max(0, at - 3));
 	const label = items[at]?.querySelector<HTMLElement>('.project-stage-next-label');
 	if (label)
 		gsap.fromTo(
@@ -828,6 +857,7 @@ onBeforeUnmount(() => {
 	entrance?.kill();
 	cards.forEach((card) => card.kill());
 	dealing.forEach((call) => call.kill());
+	closingIn.forEach((tween) => tween.kill());
 	stopWaiting?.();
 	gsap.killTweensOf(framing);
 	clearTimeout(settle);

@@ -2,10 +2,11 @@
  * Bakes the garden's insects (`public/assets/garden/insects.webp`, 2K) : a grid of 4 × 4 cells, seen from above.
  * - row 0, wings (the right pair, the body's side at the left of the cell, the head up) : brimstone, blue morpho,
  *   peacock, comma ;
- * - row 1, wings : a pale moth ; and the glass ones, painted as the tint they lay over what is under them : a
- *   dragonfly's, a bumblebee's ;
- * - row 2, bodies (the head up) : a butterfly's, a dragonfly's, a bumblebee's, a moth's ;
- * - row 3, ladybirds : the seven-spot, the harlequin (orange, nineteen spots), the harlequin (black, red spots).
+ * - row 1, wings : a pale moth ; a dragonfly's, of glass (painted as the tint it lays over what is under it) ; a
+ *   camberwell beauty's ; a damselfly's, of glass ;
+ * - row 2, bodies (the head up) : a butterfly's, a dragonfly's, a darter's (pale : tinted), a moth's ;
+ * - row 3, ladybirds : the seven-spot, the harlequin (orange, nineteen spots), the harlequin (black, red spots) ; and a
+ *   damselfly's body (pale : tinted).
  * The cells are INSECTS in src/garden/world/Fauna.ts.
  *
  * Usage : node scripts/garden/insects.mjs [--preview out.png]
@@ -168,6 +169,33 @@ const WINGS = {
 			return mix3(c, hex('#8a4a14'), w.vein * 0.35);
 		}
 	},
+	// Camberwell beauty : a deep velvet maroon, a cream border flecked with dark, a row of blue spots inside it
+	morio: {
+		scallop: 0.035,
+		fore: outline([[-5, 0], [0, 0.74], [12, 0.86], [26, 0.98], [38, 1.16], [44, 1.08], [50, 0.86], [55, 0]]),
+		hind: outline([[-86, 0], [-76, 0.52], [-60, 0.82], [-42, 0.92], [-24, 0.92], [-8, 0.86], [6, 0.7], [13, 0.48], [17, 0]]),
+		look: (w) => {
+			let c = mix3(hex('#4a1d1e'), hex('#3a1517'), w.dust);
+			c = mix3(c, hex('#2a1214'), smoothstep(0.35, 0.05, w.rel) * 0.6);
+			c = mix3(c, hex('#5e2a24'), smoothstep(0.4, 0.75, w.rel) * 0.3 * (1 - w.dust));
+			const wobble = (w.dust - 0.5) * 0.025;
+			// (along its outer edge only, not by the body where the wing narrows)
+			const outer = smoothstep(0.3, 0.5, w.rel);
+			// A black band, its blue spots, then the cream border
+			const band = smoothstep(0.26, 0.22, w.inside + wobble) * outer;
+			c = mix3(c, hex('#140d0e'), band);
+			const along = w.degrees * (w.fore ? 0.2 : 0.15);
+			const blue = smoothstep(0.4, 0.22, Math.hypot(along - Math.round(along), (w.inside - 0.19) / 0.05));
+			c = mix3(c, hex('#5a7ee0'), blue * band * (w.fore ? smoothstep(4, 16, w.degrees) * smoothstep(48, 40, w.degrees) : 1));
+			const border = smoothstep(0.14, 0.12, w.inside + wobble) * outer;
+			const flecks = smoothstep(0.74, 0.84, noise(w.x * 120, w.y * 120, 13)) * 0.55;
+			c = mix3(c, mix3(hex('#efe2b0'), hex('#6a5038'), flecks), border);
+			c = mix3(c, hex('#d8c48e'), smoothstep(0.02, 0, w.inside) * 0.5);
+			// (two pale marks on the fore wing's leading edge)
+			if (w.fore) c = mix3(c, hex('#e6d6a4'), (spot(w, 41.5, 0.62, 0.035) + spot(w, 41, 0.8, 0.03)) * (1 - border));
+			return mix3(c, hex('#24100f'), w.vein * 0.3 * (1 - border));
+		}
+	},
 	// A pale moth : fawn and grey, waved bands across its fore wing, a paler hind one
 	moth: {
 		fore: outline([[-32, 0], [-26, 0.7], [-8, 0.9], [10, 1.0], [27, 1.14], [35, 1.0], [41, 0.7], [45, 0]]),
@@ -228,16 +256,18 @@ const GLASS = {
 		net: 0.75,
 		stigma: true
 	},
-	bumblebee: {
+	// A damselfly's : narrow, stalked at the root, both pairs alike
+	damselfly: {
 		wings: [
-			{ angle: -22, length: 0.96, width: 0.17, bulge: 0.75 },
-			{ angle: -46, length: 0.66, width: 0.13, bulge: 0.7 }
+			{ angle: 14, length: 1.12, width: 0.068, bulge: 1.15 },
+			{ angle: -6, length: 1.06, width: 0.07, bulge: 1.15 }
 		],
-		membrane: [0.76, 0.72, 0.64],
-		vein: [0.3, 0.24, 0.18],
+		membrane: [0.9, 0.92, 0.95],
+		vein: [0.24, 0.24, 0.26],
 		longVeins: 2.5,
-		cells: 5,
-		net: 0.7
+		cells: 18,
+		net: 0.6,
+		stigma: true
 	}
 };
 
@@ -325,9 +355,10 @@ const BODIES = {
 			return [...c, alpha];
 		}
 	},
-	// A buff-tailed bumblebee's : black fur, a golden collar, a golden band, a buff tail
-	bumblebee: {
-		size: [0.46, 0.7],
+	// A darter's (pale, tinted by its kind) : great eyes, a stout thorax, a broad flat abdomen, its segments and its
+	// dark keel
+	darter: {
+		size: [0.26, 0.9],
 		paint: (x, y) => {
 			let c = [0, 0, 0];
 			let alpha = 0;
@@ -335,25 +366,52 @@ const BODIES = {
 				c = mix3(c, color, clamp(cover));
 				alpha = Math.max(alpha, clamp(cover));
 			};
-			// (its fur : the outline ruffled, hairs along its body)
-			const ruffle = (noise(Math.atan2(y, x) * 14, 0, 9) - 0.5) * 0.1 + (noise(x * 120, y * 120, 4) - 0.5) * 0.12;
-			const fur = (color, inside) => rounded(color, inside, 1.4, x, y, 11);
+			const t = clamp((0.2 - y) / 0.62);
+			const width = 0.024 + 0.02 * Math.sin(Math.PI * Math.min(1, t * 1.1)) ** 0.7 - 0.016 * smoothstep(0.75, 1, t);
+			const abdomen = y < 0.21 && y > -0.42 ? 1 - Math.abs(x) / width : -1;
+			const segment = (0.2 - y) / 0.075;
+			const ring = smoothstep(0.1, 0.03, Math.abs(segment - Math.round(segment)));
+			let pale = mix3([0.86, 0.86, 0.86], [0.7, 0.7, 0.7], ring);
+			pale = mix3(pale, [0.08, 0.07, 0.06], smoothstep(0.18, 0.06, Math.abs(x) / width) * 0.85);
+			pale = mix3(pale, [0.1, 0.08, 0.06], smoothstep(0.8, 0.95, t));
+			over(rounded(pale, abdomen, 0, x, y, 3), smoothstep(0, 0.2, abdomen) * smoothstep(-0.43, -0.41, y));
+			const thorax = ellipse(x, y, 0, 0.27, 0.05, 0.08);
+			over(rounded(mix3([0.42, 0.36, 0.26], [0.75, 0.75, 0.75], smoothstep(0.24, 0.32, y)), thorax, 0.5, x, y, 5), smoothstep(0, 0.14, thorax));
 			for (const side of [-1, 1]) {
-				over(hex('#1a1612'), thread(x, y, [side * 0.02, 0.285], [side * 0.075, 0.325], side * 0.5, 0.0045));
-				// (its legs, a hint of them)
-				over(hex('#16120e'), thread(x, y, [side * 0.07, 0.1], [side * 0.165, 0.02], side * -0.3, 0.006));
-				over(hex('#16120e'), thread(x, y, [side * 0.09, -0.02], [side * 0.18, -0.14], side * -0.25, 0.006));
+				const eye = ellipse(x, y, side * 0.026, 0.375, 0.031, 0.03);
+				over(rounded([0.36, 0.28, 0.2], eye, 0, x, y, 7), smoothstep(0, 0.16, eye));
+				over([0.85, 0.82, 0.74], smoothstep(0.006, 0.003, Math.hypot(x - side * 0.032, y - 0.388)) * 0.8);
 			}
-			const abdomen = ellipse(x, y, 0, -0.1, 0.122, 0.178) + ruffle;
-			let coat = hex('#17130f');
-			coat = mix3(coat, hex('#e9b620'), smoothstep(-0.075, -0.05, y) * smoothstep(0.02, 0, y - 0.01 + Math.abs(x) * 0.1));
-			coat = mix3(coat, hex('#efe4c8'), smoothstep(-0.17, -0.2, y + (noise(x * 60, 3, 2) - 0.5) * 0.02));
-			over(fur(coat, abdomen), smoothstep(0, 0.14, abdomen));
-			const thorax = ellipse(x, y, 0, 0.135, 0.105, 0.1) + ruffle;
-			const collar = mix3(hex('#17130f'), hex('#ecba22'), smoothstep(0.15, 0.18, y + (noise(x * 60, 5, 6) - 0.5) * 0.02));
-			over(fur(collar, thorax), smoothstep(0, 0.14, thorax));
-			const head = ellipse(x, y, 0, 0.255, 0.058, 0.046) + ruffle * 0.5;
-			over(fur(hex('#15110d'), head), smoothstep(0, 0.16, head));
+			return [...c, alpha];
+		}
+	},
+	// A damselfly's (pale, tinted by its kind) : eyes set apart, a slender thorax, a thread of an abdomen ringed black
+	damsel: {
+		size: [0.14, 1],
+		paint: (x, y) => {
+			let c = [0, 0, 0];
+			let alpha = 0;
+			const over = (color, cover) => {
+				c = mix3(c, color, clamp(cover));
+				alpha = Math.max(alpha, clamp(cover));
+			};
+			const width = 0.0085 + 0.002 * smoothstep(-0.38, -0.46, y);
+			const abdomen = y < 0.3 && y > -0.48 ? 1 - Math.abs(x) / width : -1;
+			const segment = (0.3 - y) / 0.078;
+			const local = segment - Math.floor(segment);
+			let pale = mix3([0.88, 0.88, 0.88], [0.06, 0.06, 0.07], smoothstep(0.55, 0.62, local) * smoothstep(0.98, 0.9, local));
+			pale = mix3(pale, [0.06, 0.06, 0.07], smoothstep(0.35, 0.1, Math.abs(x) / width) * smoothstep(0.2, 0.3, local) * 0.6);
+			over(rounded(pale, abdomen, 0, x, y, 3), smoothstep(0, 0.25, abdomen));
+			const thorax = ellipse(x, y, 0, 0.35, 0.022, 0.055);
+			let chest = [0.82, 0.82, 0.82];
+			chest = mix3(chest, [0.06, 0.06, 0.07], smoothstep(0.3, 0.05, Math.abs(x) / 0.022));
+			over(rounded(chest, thorax, 0.3, x, y, 5), smoothstep(0, 0.14, thorax));
+			const head = ellipse(x, y, 0, 0.415, 0.03, 0.014);
+			over(rounded([0.1, 0.1, 0.1], head, 0, x, y, 7), smoothstep(0, 0.2, head));
+			for (const side of [-1, 1]) {
+				const eye = ellipse(x, y, side * 0.03, 0.418, 0.014, 0.015);
+				over(rounded([0.8, 0.8, 0.8], eye, 0, x, y, 9), smoothstep(0, 0.2, eye));
+			}
 			return [...c, alpha];
 		}
 	},
@@ -458,16 +516,16 @@ const CELLS = [
 	pair(WINGS.comma, 4),
 	pair(WINGS.moth, 5),
 	glass(GLASS.dragonfly, 6),
-	glass(GLASS.bumblebee, 7),
-	null,
+	pair(WINGS.morio, 7),
+	glass(GLASS.damselfly, 8),
 	body(BODIES.butterfly),
 	body(BODIES.dragonfly),
-	body(BODIES.bumblebee),
+	body(BODIES.darter),
 	body(BODIES.moth),
 	(u, v) => ladybird(LADYBIRDS.seven, u, v),
 	(u, v) => ladybird(LADYBIRDS.harlequin, u, v),
 	(u, v) => ladybird(LADYBIRDS.dark, u, v),
-	null
+	body(BODIES.damsel)
 ];
 
 const pixels = new Uint8Array(SIZE * SIZE * 4);

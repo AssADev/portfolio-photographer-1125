@@ -230,7 +230,7 @@ type InsectLook = {
 	span: number;
 	beat: [number, number, number];
 	rest: [number, number];
-	flight: 'flutter' | 'dart' | 'buzz';
+	flight: 'flutter' | 'dart';
 };
 
 const BUTTERFLY: Omit<InsectLook, 'wings' | 'span'> = {
@@ -268,17 +268,7 @@ const INSECTS = {
 		rest: [0.03, 0.03],
 		flight: 'dart'
 	},
-	bumblebee: {
-		wings: 6,
-		glass: true,
-		body: 10,
-		bodySize: [0.33, 0.5],
-		joint: 0.096,
-		span: 0.21,
-		beat: [0.05, 0.85, 74],
-		rest: [0.04, 0.02],
-		flight: 'buzz'
-	}
+	morio: { ...BUTTERFLY, wings: 6, span: 0.33, beat: [-0.3, 1.7, 11] }
 } satisfies Record<string, InsectLook>;
 
 type InsectName = keyof typeof INSECTS;
@@ -287,7 +277,7 @@ const SEASON_INSECTS: Record<Season, { fliers: InsectName[]; ladybirds: number[]
 	spring: { fliers: ['brimstone'], ladybirds: [12] },
 	summer: { fliers: ['morpho', 'dragonfly'], ladybirds: [] },
 	autumn: { fliers: ['peacock', 'comma'], ladybirds: [] },
-	winter: { fliers: ['bumblebee'], ladybirds: [13, 14] }
+	winter: { fliers: ['morio'], ladybirds: [13, 14] }
 };
 
 type InsectState = 'away' | 'arriving' | 'landed' | 'leaving' | 'orbit';
@@ -538,9 +528,6 @@ class Insect {
 			const hover = t > 0.4 && t < 0.62 ? 1 : 0.25;
 			aside = (0.22 * Math.sin(Math.PI * Math.min(1, t / 0.42)) + Math.sin(time * 9 + seed) * 0.012 * hover) * loose;
 			up = 0.12 * loose + Math.sin(time * 11 + seed * 2) * 0.01 * hover;
-		} else if (flight === 'buzz') {
-			aside = (Math.sin(time * 2.4 + seed) * 0.2 + Math.sin(time * 6.3 + seed * 3) * 0.035) * loose;
-			up = (0.2 + Math.sin(time * 3.1 + seed * 2) * 0.07 + Math.sin(time * 13) * 0.008) * loose;
 		} else {
 			aside = (Math.sin(time * 1.9 + seed) * 0.34 + Math.sin(time * 4.3 + seed * 2.3) * 0.12) * loose;
 			up = (0.3 + Math.sin(time * 2.7 + seed * 1.7) * 0.13 + Math.sin(time * 6.1 + seed) * 0.04) * loose;
@@ -558,7 +545,7 @@ class Insect {
 			this.bank = MathUtils.damp(this.bank, MathUtils.clamp(turn * 9, -0.7, 0.7), 5, delta);
 			this.way.lerp(moved, 1 - Math.exp(-delta * (flight === 'dart' ? 14 : 6))).normalize();
 		} else this.bank = MathUtils.damp(this.bank, 0, 4, delta);
-		const pitch = flight === 'flutter' ? 0.55 : flight === 'buzz' ? -0.22 : 0.08;
+		const pitch = flight === 'flutter' ? 0.55 : 0.08;
 		const forward = _a.copy(this.way).setY(this.way.y * 0.5).normalize().multiplyScalar(Math.cos(pitch)).addScaledVector(_up, Math.sin(pitch));
 		const right = _b.copy(forward).cross(_up).normalize();
 		const back = _c.copy(right).cross(forward).normalize();

@@ -612,6 +612,8 @@ export class Prints {
 		if (!print) return;
 		print.pace = RETURN_PACE.taken;
 		print.taken = true;
+		// (warm from the hands, as its picture flying back : winter's rime creeps back over it slowly, never there at once)
+		print.thaw = 1;
 		// (held up as it will be, still : the picture lands on it, not after it)
 		print.lift.value = MathUtils.smoothstep(1 - Math.abs(print.index - position) * 1.25, 0, 1);
 		print.lift.velocity = 0;
@@ -682,7 +684,8 @@ export class Prints {
 			print.paper.develop.value = print.develop;
 			print.paper.lying.value = 1 - MathUtils.clamp(lift, 0, 1);
 			print.paper.lift.value = print.hover;
-			print.thaw = MathUtils.clamp(print.thaw + (hovered ? delta / 2.4 : -delta / 9), 0, 1);
+			// (still warm while its picture flies back onto it : it cools only once it shows)
+			print.thaw = print.taken ? print.thaw : MathUtils.clamp(print.thaw + (hovered ? delta / 2.4 : -delta / 9), 0, 1);
 			const rime = frame.winter * (1 - print.thaw * print.thaw * (3 - 2 * print.thaw));
 			print.paper.frost.value = rime;
 			print.paper.flex.value =

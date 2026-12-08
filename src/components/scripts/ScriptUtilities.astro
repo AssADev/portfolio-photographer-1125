@@ -142,6 +142,40 @@
 
 	document.addEventListener('astro:before-swap', beforeSwap);
 
+	// In development, the server sometimes hands the scoped styles of components over without their scope (after the
+	// 404 page, notably) : a `.number` or a `.title` of one component then falls on every other one of the site (the
+	// projects index, among others). Each is asked once of Vite, which brings it scoped, and that text is put back in
+	// place of the stray one, at every page (the build is not concerned : its styles are always scoped)
+	const scopedStyles = new Map<string, Promise<string | null>>();
+	const isScoped = (style: Element) => !!style.textContent?.includes('[data-v-');
+	const rescopeStyles = () => {
+		document.head.querySelectorAll<HTMLStyleElement>('style[data-vite-dev-id*="scoped="]').forEach((style) => {
+			if (isScoped(style)) return;
+			const id = style.dataset.viteDevId!;
+			if (!scopedStyles.has(id))
+				scopedStyles.set(
+					id,
+					import(/* @vite-ignore */ `/@fs${id.startsWith('/') ? '' : '/'}${id}`)
+						.then(() => {
+							const fresh = [...document.querySelectorAll(`style[data-vite-dev-id="${CSS.escape(id)}"]`)].find(isScoped);
+							return fresh?.textContent ?? null;
+						})
+						.catch(() => null)
+				);
+			void scopedStyles.get(id)!.then((css) => {
+				if (css === null) return;
+				const same = [...document.head.querySelectorAll(`style[data-vite-dev-id="${CSS.escape(id)}"]`)];
+				if (same.some((other) => other !== style && isScoped(other))) style.remove();
+				else style.textContent = css;
+			});
+		});
+	};
+
+	if (import.meta.env.DEV) {
+		rescopeStyles();
+		document.addEventListener('astro:after-swap', rescopeStyles);
+	}
+
 	/* ----- Legacy viewport height ----- */
 	const WEB_VIEW_OFFSET = 115;
 
