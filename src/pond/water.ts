@@ -3,10 +3,8 @@ import {
 	If,
 	Loop,
 	abs,
-	agxToneMapping,
 	atan,
 	cameraPosition,
-	clamp,
 	cos,
 	dot,
 	exp,
@@ -14,7 +12,6 @@ import {
 	floor,
 	fract,
 	length,
-	luminance,
 	max,
 	min,
 	mix,
@@ -35,6 +32,7 @@ import {
 } from 'three/tsl';
 import { NodeMaterial, type Texture } from 'three/webgpu';
 
+import { glowsOf, graded } from '../garden/dusk';
 import type { Float, Vec2, Vec3, Vec4 } from '../garden/shared';
 
 import { SNOW_INSET, depthNode, iceFieldNode, iceNode } from './field';
@@ -85,22 +83,8 @@ export const glint = (p: Vec2, toEye: Vec3, salt: number) => {
 	return present.mul(round).mul(twinkle) as Float;
 };
 
-/** The fireflies' light at a world point : a small warm pool under each, as in the garden */
-export const glowsAt = (world: Vec3) => {
-	const total = vec3(0).toVar();
-	for (let i = 0; i < MAX_GLOWS; i++) {
-		const glow = pu.glows.element(i) as unknown as Vec4;
-		// (only those alight : by day, none, and nothing is paid for them)
-		If(glow.w.greaterThan(0), () => {
-			const offset = world.sub(glow.xyz);
-			const squared = dot(offset, offset);
-			// (some 25 cm about it, fading softly : on the water, the plants, the bottom under the shallows)
-			const falloff = exp(squared.mul(-70)).mul(0.8).add(float(0.03).div(squared.mul(160).add(1))).sub(0.003).max(0);
-			total.addAssign(vec3(1, 0.78, 0.32).mul(glow.w.mul(falloff).mul(1.6)));
-		});
-	}
-	return total as unknown as Vec3;
-};
+/** The fireflies' light at a world point : the garden's, a fifth of its size, as the pond is seen nearer */
+export const glowsAt = (world: Vec3) => glowsOf(pu.glows, MAX_GLOWS, world, 0.2, 1.3, true);
 
 /** The sky above the pond in direction `dir` (up), seen from `from` : its gradient, its clouds, the trees around */
 export const skyAt = (maps: PondMaps, dir: Vec3, from: Vec2) => {
@@ -272,15 +256,8 @@ const iceCells = (p: Vec2) => {
 	return second.sub(first) as Float;
 };
 
-export const grade = (color: Vec3) => {
-	const mapped = agxToneMapping(color, pu.exposure) as unknown as Vec3;
-	const grey = luminance(mapped);
-	const saturated = mix(vec3(grey), mapped, float(1.16).sub(pu.night.mul(0.1)));
-	const curved = mix(saturated, saturated.mul(saturated).mul(float(3).sub(saturated.mul(2))), 0.25);
-	// (by night, as the garden's dusk : a little greyer, cooler)
-	const night = mix(vec3(luminance(curved)), curved, 0.82).mul(vec3(0.94, 0.98, 1.06));
-	return clamp(mix(curved, night, pu.night), 0, 1) as unknown as Vec3;
-};
+export const grade = (color: Vec3) =>
+	graded(color, { exposure: pu.exposure as unknown as Float, night: pu.night as unknown as Float, saturation: 1.16, curve: 0.25, split: false });
 
 export function createWaterMaterial(ripples: Ripples, maps: PondMaps, under: Texture) {
 	const material = new NodeMaterial();

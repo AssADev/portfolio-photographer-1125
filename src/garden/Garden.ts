@@ -18,6 +18,7 @@ import {
 	Vector4
 } from 'three/webgpu';
 
+import { DUSK_TIME } from './dusk';
 import { Renderer } from './Renderer';
 import { CAMERA, FIELD, PATH, QUALITY_SETTINGS, type Quality, WIND, meadowRadius } from './config';
 import { type GardenItem, dwell } from './layout';
@@ -825,7 +826,7 @@ export class Garden {
 		gsap.killTweensOf(this.duskState);
 		gsap.to(this.duskState, {
 			value: dusk ? 1 : 0,
-			duration: animate && !this.reducedMotion ? 2.6 : 0,
+			duration: animate && !this.reducedMotion ? DUSK_TIME : 0,
 			ease: 'sine.inOut',
 			onUpdate: () => this.applyLight(this.duskState.value)
 		});

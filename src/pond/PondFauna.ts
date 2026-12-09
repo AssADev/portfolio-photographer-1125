@@ -54,6 +54,7 @@ import {
 	Vector4
 } from 'three/webgpu';
 
+import { fireflyGlow, restingGlow } from '../garden/dusk';
 import type { Season } from '../garden/seasons';
 import { multiplied, type Float, type Vec2, type Vec3 } from '../garden/shared';
 import { cellUV, insideCell } from '../garden/world/atlases';
@@ -753,9 +754,8 @@ class Fireflies {
 			const z = fly.home.z + Math.cos(time * 0.27 + s * 1.3) * 0.25;
 			const y = fly.home.y + Math.sin(time * 0.6 + s * 3) * 0.05;
 			// (as in the garden : always aglow, now and then brighter ; never out)
-			const pulse = Math.max(0, Math.sin(time * (0.9 + (i % 4) * 0.23) + s * 3)) ** 3;
 			const eased = fly.lit * fly.lit * (3 - 2 * fly.lit);
-			const bright = (0.35 + pulse * 0.85) * this.shown * eased;
+			const bright = fireflyGlow(time, i, s) * this.shown * eased;
 			this.data.set([x, y, z, bright], i * 4);
 			if (i < MAX_GLOWS) (pu.glows.array[i] as Vector4).set(x, y, z, bright);
 			this.data.set([x, -y, z, bright * 0.35], (FIREFLIES + i) * 4);
@@ -773,10 +773,9 @@ class Fireflies {
 			fly.lit = gone ? Math.max(0, fly.lit - delta / 0.8) : Math.min(1, fly.lit + delta / 2);
 			const s = fly.seed;
 			// (as in the garden : a slow breath, and a longer while out now and then)
-			const stay = MathUtils.smoothstep(Math.sin(time * (0.16 + (s % 1) * 0.22) + s * 40), -0.15, 0.55);
-			const breath = Math.sin(time * (1.3 + (s % 0.7) * 1.2) + s * 20) * 0.22 + 0.78;
 			const eased = fly.lit * fly.lit * (3 - 2 * fly.lit);
-			this.data.set([fly.at.x, fly.at.y, fly.at.z, stay * breath * 0.6 * this.shown * eased], (FIREFLIES * 2 + i) * 4);
+			const glow = restingGlow(time, s % 1, s / 100, (s * 7.31) % 1);
+			this.data.set([fly.at.x, fly.at.y, fly.at.z, glow * 0.6 * this.shown * eased], (FIREFLIES * 2 + i) * 4);
 		});
 		this.attribute.needsUpdate = true;
 		this.mesh.visible = this.shown > 0.01;

@@ -45,6 +45,7 @@ import {
 
 import type { Season } from '../seasons';
 import { SEASON_LIFE } from '../seasons';
+import { SOWN } from '../sowing';
 import {
 	type Float,
 	type Vec2,
@@ -701,14 +702,14 @@ class Beds {
 		const reach = few ? 0.24 : 0.34;
 		const free = (px: number, pz: number, size: number) =>
 			this.blooms.every(
-				(bloom) => bloom.age > bloom.life - 2.2 || Math.hypot(bloom.x - px, bloom.z - pz) > (bloom.size + size) * 0.92
+				(bloom) => bloom.age > bloom.life - SOWN.closing || Math.hypot(bloom.x - px, bloom.z - pz) > (bloom.size + size) * 0.92
 			) && offSheets(px, pz, size + 0.2);
 		let planted = 0;
 		for (let i = 0; i < count; i++) {
 			// (the lawn full : the oldest closes sooner, none vanishes)
 			if (this.blooms.length >= MAX_BLOOMS - 8) {
 				const oldest = this.blooms.reduce((x, y) => (y.life - y.age < x.life - x.age ? x : y.age > x.age ? y : x));
-				oldest.life = Math.min(oldest.life, oldest.age + 2.2);
+				oldest.life = Math.min(oldest.life, oldest.age + SOWN.closing);
 			}
 			if (this.blooms.length >= MAX_BLOOMS) break;
 			const sheet = chosen[Math.floor(Math.random() ** 1.6 * chosen.length)];
@@ -731,7 +732,7 @@ class Beds {
 				spin: Math.random() * Math.PI * 2,
 				tilt: Math.round(Math.random() * 100) * 1000 + Math.round(Math.random() * 100),
 				age: -(planted * 0.11 + Math.random() * 0.08),
-				life: between(26, 38)
+				life: between(...SOWN.life)
 			});
 			planted++;
 		}
@@ -769,7 +770,7 @@ class Beds {
 		for (let i = this.blooms.length - 1; i >= 0; i--) {
 			const bloom = this.blooms[i];
 			if (bloom.age < 0) this.blooms.splice(i, 1);
-			else bloom.life = Math.min(bloom.life, bloom.age + Math.max(0, reached(bloom.x, bloom.z)) + 2.2);
+			else bloom.life = Math.min(bloom.life, bloom.age + Math.max(0, reached(bloom.x, bloom.z)) + SOWN.closing);
 		}
 	}
 
@@ -789,7 +790,7 @@ class Beds {
 			}
 			const opening = MathUtils.clamp(bloom.age / 0.9, 0, 1);
 			const open = 1 - (1 - opening) ** 3 + Math.sin(opening * Math.PI) * 0.1;
-			const closing = MathUtils.smoothstep(bloom.age, bloom.life - 2.2, bloom.life);
+			const closing = MathUtils.smoothstep(bloom.age, bloom.life - SOWN.closing, bloom.life);
 			const size = bloom.size * open * (1 - closing);
 			const rise = bloom.y * (0.35 + 0.65 * (1 - (1 - opening) ** 2)) * (1 - closing * 0.5);
 			this.data.set([bloom.x, rise, bloom.z, size], count * 4);

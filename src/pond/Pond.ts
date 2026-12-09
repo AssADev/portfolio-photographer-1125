@@ -27,6 +27,7 @@ import { Renderer } from '../garden/Renderer';
 import type { Season } from '../garden/seasons';
 
 import { depthNode, driftAt, iceAt, iceNode, iceThreshold } from './field';
+import { DUSK_TIME } from '../garden/dusk';
 import { MAX_HOLES, POND_LOOKS, TRAIL, TRAIL_LIFE, WATERS, applyLook, mixLook, nightOf, pu, styled, type PondLook, type WaterName } from './looks';
 import { Ripples } from './Ripples';
 import { Shadows } from './Shadows';
@@ -120,6 +121,8 @@ export class Pond {
 	/** The pointer's way : the last mark, the next slot */
 	private readonly lastMark = new Vector3();
 	private waterName: WaterName = 'clear';
+	/** The visitor asks for less motion : see `create` */
+	private reducedMotion = false;
 	private restyled = false;
 	/** Where the pointer rests, for how long, and whether it has bloomed there already */
 	private readonly restAt = new Vector3();
@@ -181,7 +184,11 @@ export class Pond {
 		this.fauna.setSeason(this.season);
 	}
 
-	public static async create(canvas: HTMLCanvasElement, device: GPUDevice, season: Season = 'spring') {
+	/**
+	 * `reducedMotion` (the visitor asks for less motion), as in the garden : the season and the night change at once, the
+	 * pointer makes nothing sprout nor ripple
+	 */
+	public static async create(canvas: HTMLCanvasElement, device: GPUDevice, season: Season = 'spring', options: { reducedMotion?: boolean } = {}) {
 		const renderer = new Renderer({ canvas, device });
 		await renderer.init();
 		const load = async (url: string, anisotropy: number) => {
@@ -195,6 +202,7 @@ export class Pond {
 		};
 		const [noise, canopy] = await Promise.all([load('/assets/garden/noise.webp', 4), load('/assets/garden/canopy.webp', 8)]);
 		const pond = new Pond(renderer, { noise, canopy });
+		pond.reducedMotion = options.reducedMotion ?? false;
 		pond.setSeason(season, false);
 		return pond;
 	}
@@ -205,6 +213,7 @@ export class Pond {
 
 	public setSeason(season: Season, animate = true) {
 		if (season === this.season && animate) return;
+		animate &&= !this.reducedMotion;
 		this.from = this.look;
 		this.season = season;
 		const winter = season === 'winter';
@@ -238,7 +247,7 @@ export class Pond {
 
 	public setNight(night: boolean, animate = true) {
 		gsap.killTweensOf(this.dusk);
-		if (animate) gsap.to(this.dusk, { value: night ? 1 : 0, duration: 3.2, ease: 'sine.inOut' });
+		if (animate && !this.reducedMotion) gsap.to(this.dusk, { value: night ? 1 : 0, duration: DUSK_TIME, ease: 'sine.inOut' });
 		else this.dusk.value = night ? 1 : 0;
 		this.fauna.setNight(night);
 	}
@@ -337,6 +346,7 @@ export class Pond {
 	 * never digs on).
 	 */
 	public press(x: number, y: number) {
+		if (this.reducedMotion) return;
 		const hit = this.groundAt(x, y);
 		this.held = { x, y, next: this.time + HOLD.delay, sownX: hit?.x ?? 0, sownZ: hit?.z ?? 0 };
 		if (!hit) return;
@@ -435,6 +445,7 @@ export class Pond {
 
 	/** The pointer held still a moment : plants sprout there, once */
 	private resting(hit: Vector3, delta: number) {
+		if (this.reducedMotion) return;
 		if (hit.distanceTo(this.restAt) > BLOOM.still) {
 			this.restAt.copy(hit);
 			this.restTime = 0;

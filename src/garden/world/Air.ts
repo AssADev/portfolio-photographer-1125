@@ -33,6 +33,7 @@ import {
 	vec3,
 	vec4
 } from 'three/tsl';
+import { fireflyGlow } from '../dusk';
 import {
 	AddEquation,
 	type Camera,
@@ -269,8 +270,7 @@ export class Air {
 			const x = center.x + Math.sin(t * 1.3 + seed) * 3.2 + Math.sin(t * 2.9) * 0.6;
 			const z = center.z + Math.cos(t * 0.9 + seed * 1.7) * 2.6 + Math.sin(t * 2.3 + 1) * 0.5;
 			const y = 0.5 + Math.sin(t * 1.7 + seed) * 0.14 + Math.sin(t * 4.1) * 0.05;
-			const blink = Math.max(0, Math.sin(time * (0.9 + (i % 4) * 0.23) + seed * 3)) ** 3;
-			glow.set(x, y, z, dusk * (0.35 + blink * 0.85));
+			glow.set(x, y, z, dusk * fireflyGlow(time, i, seed));
 			this.glowPositions[i].set(x, y, z);
 		}
 	}

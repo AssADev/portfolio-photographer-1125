@@ -1,15 +1,12 @@
 import {
 	Fn,
 	If,
-	agxToneMapping,
-	clamp,
 	dot,
 	float,
 	floor,
 	hash,
 	int,
 	length,
-	luminance,
 	max,
 	mix,
 	normalize,
@@ -30,6 +27,8 @@ import {
 	vec3,
 	vec4
 } from 'three/tsl';
+
+import { RESTING_RHYTHM, glowsOf, graded } from './dusk';
 import {
 	AddEquation,
 	Color,
@@ -229,11 +228,12 @@ export const RESTING = { cell: 1.9, height: 0.36 } as const;
 export const restingSpot = (cell: Vec2) => {
 	const random = (salt: number) => cellRandom(cell, 700 + salt);
 	const ground = cell.add(vec2(random(1), random(2)).mul(0.8).add(0.1)).mul(RESTING.cell) as Vec2;
-	const stay = sin(u.time.mul(random(4).mul(0.22).add(0.16)).add(random(5).mul(40)));
-	const breath = sin(u.time.mul(random(4).mul(0.9).add(1.3)).add(random(3).mul(20)))
-		.mul(0.22)
-		.add(0.78);
-	const glow = smoothstep(-0.15, 0.55, stay).mul(breath).mul(step(0.5, random(3))).mul(u.resting) as Float;
+	const { pace, from, to, breath: breathing, depth } = RESTING_RHYTHM;
+	const stay = sin(u.time.mul(random(4).mul(pace[1]).add(pace[0])).add(random(5).mul(40)));
+	const breath = sin(u.time.mul(random(4).mul(breathing[1]).add(breathing[0])).add(random(3).mul(20)))
+		.mul(depth)
+		.add(1 - depth);
+	const glow = smoothstep(from, to, stay).mul(breath).mul(step(0.5, random(3))).mul(u.resting) as Float;
 	return { ground, glow };
 };
 
@@ -318,31 +318,10 @@ export const lampAt = (world: Vec3, n: Vec3) => {
 	return vec3(1, 0.78, 0.52).mul(u.lamp.w.mul(pool).mul(facing));
 };
 
-export const glowsAt = (world: Vec3) => {
-	let total: Vec3 = vec3(0);
-	for (let i = 0; i < MAX_GLOWS; i++) {
-		const glow = u.glows.element(i);
-		const offset = world.sub(glow.xyz);
-		const squared = dot(offset, offset);
-		const falloff = float(1).div(squared.mul(4).add(1)).mul(smoothstep(2.2, 0.4, squared));
-		total = total.add(vec3(1, 0.78, 0.32).mul(glow.w.mul(falloff).mul(2.6)));
-	}
-	return total;
-};
+export const glowsAt = (world: Vec3) => glowsOf(u.glows, MAX_GLOWS, world, 1, 2.6);
 
-export const grade = (color: Vec3) => {
-	const mapped = agxToneMapping(color, u.exposure) as unknown as Vec3;
-	const grey = luminance(mapped);
-	const saturated = mix(vec3(grey), mapped, float(1.24).sub(u.dusk.mul(0.1)));
-	const split = mix(
-		saturated.mul(vec3(0.93, 0.99, 1.05)),
-		saturated.mul(vec3(1.07, 1.0, 0.88)),
-		smoothstep(0.1, 0.7, grey)
-	);
-	const curved = mix(split, split.mul(split).mul(float(3).sub(split.mul(2))), 0.35);
-	const night = mix(vec3(luminance(curved)), curved, 0.82).mul(vec3(0.94, 0.98, 1.06));
-	return clamp(mix(curved, night, u.dusk), 0, 1) as unknown as Vec3;
-};
+export const grade = (color: Vec3) =>
+	graded(color, { exposure: u.exposure as unknown as Float, night: u.dusk as unknown as Float, saturation: 1.24, curve: 0.35, split: true });
 
 export const output = (color: Vec3) => {
 	const distance = viewDistance();

@@ -49,6 +49,7 @@ import {
 
 import type { Season } from '../garden/seasons';
 import type { Float, Vec2, Vec3, Vec4 } from '../garden/shared';
+import { SOWN } from '../garden/sowing';
 import { createFan } from '../garden/world/fan';
 
 import { depthAt } from './field';
@@ -71,7 +72,9 @@ const random = () => {
 	return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 };
 /** Floats per instance : a0, a1, a2, a3, anchor (4 each), born */
-const STRIDE = 21;
+const STRIDE = 22;
+/** When a part withers that never does (by itself : the season takes it) */
+const NEVER = 1e9;
 /** A part on no stalk */
 const NO_ANCHOR: V4 = [0, 0, 0, 0];
 /** The layer of the stems under the water */
@@ -84,6 +87,12 @@ const FALLEN = 5;
 const FALLEN_MOST = 1200;
 /** The pointer's plants : at most so many in a season, so far apart (m) ; one in `lilies` not a lily */
 const SPROUT = { most: 90, apart: 0.2, lilies: 4 };
+/**
+ * A plant the pointer made sprout : its parts in each layer (from, to), from when it withers (its flowers first, its
+ * stems last) and when it is gone ; what of it the others keep clear of (its pads, its raised leaves and flowers, its
+ * perches), given back as it starts withering
+ */
+type Sprout = { x: number; z: number; from: number[]; to: number[]; dies: number; gone: number; pads: unknown[]; crowns: unknown[]; perches: unknown[] };
 /** How long a sprouted plant's stems take to rise from the bottom to the face, before the rest of it comes out (s) */
 const SPROUT_STEMS = 0.55;
 /** How far a pad lying over another clears its cupped rim (m) */
@@ -105,7 +114,8 @@ const rgb = (hex: string, jitter = 0): [number, number, number] => {
 
 /**
  * A kind of part, drawn by one instanced mesh : each instance four vec4 (`a0`…`a3`), what they mean the part's own ;
- * and `born`, 0 for those grown with the season, else the time it sprouted (a held click).
+ * `born`, 0 for those grown with the season, else the time it sprouted (a held click) ; `dies`, when it starts
+ * withering (a sprouted plant's life over)
  */
 class Layer {
 	public readonly mesh: Mesh;
@@ -125,6 +135,7 @@ class Layer {
 		this.buffer = new InstancedInterleavedBuffer(this.array, STRIDE);
 		(['a0', 'a1', 'a2', 'a3', 'anchor'] as const).forEach((name, i) => geometry.setAttribute(name, new InterleavedBufferAttribute(this.buffer, 4, i * 4)));
 		geometry.setAttribute('born', new InterleavedBufferAttribute(this.buffer, 1, 20));
+		geometry.setAttribute('dies', new InterleavedBufferAttribute(this.buffer, 1, 21));
 		geometry.instanceCount = 0;
 		this.mesh = new Mesh(geometry, material);
 		this.mesh.frustumCulled = false;
@@ -155,7 +166,29 @@ class Layer {
 		const o = this.count * STRIDE;
 		[a0, a1, a2, a3, anchor].forEach((values, i) => this.array.set(values, o + i * 4));
 		this.array[o + 20] = born;
+		this.array[o + 21] = NEVER;
 		this.count++;
+	}
+
+	/** Its parts from `from` to `to` wither from `time` on */
+	public dies(from: number, to: number, time: number) {
+		if (to <= from) return;
+		for (let i = from; i < to; i++) this.array[i * STRIDE + 21] = time;
+		this.buffer.addUpdateRange(from * STRIDE, (to - from) * STRIDE);
+		this.buffer.needsUpdate = true;
+	}
+
+	/** Its parts from `from` to `to` taken out (withered away) : those after them move down into their room */
+	public cut(from: number, to: number) {
+		const n = to - from;
+		if (n <= 0) return;
+		this.array.copyWithin(from * STRIDE, to * STRIDE, this.count * STRIDE);
+		this.count -= n;
+		this.committed = Math.min(this.committed, this.count);
+		this.geometry.instanceCount = this.committed;
+		if (this.count > from) this.buffer.addUpdateRange(from * STRIDE, (this.committed - from) * STRIDE);
+		this.buffer.needsUpdate = true;
+		this.full = false;
 	}
 
 	/** Where a part lies now (x, z) : sent with the next `flush` */
@@ -251,8 +284,8 @@ class Generation {
 	public perches: [number, number, number][] = [];
 	/** The floating pads : where, how wide, how high (those that overlap stacked one above the other) */
 	public pads: [number, number, number, number, number][] = [];
-	/** Where the pointer made plants sprout : one clump to a place */
-	public sprouts: [number, number][] = [];
+	/** The plants the pointer made sprout, the oldest first : one clump to a place */
+	public sprouts: Sprout[] = [];
 	/** The raised leaves (the lotus') and the flowers afloat : where, how wide (no pad laid over them) */
 	public crowns: [number, number, number][] = [];
 	/** The leaves fallen on the water, the pointer sweeps them */
@@ -334,6 +367,7 @@ export class Flora {
 	public setSeason(season: Season, animate = true) {
 		const old = this.generations[this.current];
 		if (old.season === season) return;
+		this.sown = 0;
 		const next = this.generations[1 - this.current];
 		gsap.killTweensOf(old.growth);
 		gsap.killTweensOf(next.growth);
@@ -367,13 +401,15 @@ export class Flora {
 	/** A held click : a plant of the season grows there (none where one already floats) */
 	public sprout(season: Season, x: number, z: number, time: number) {
 		const generation = this.generations[this.current];
-		if (generation.sprouts.length >= SPROUT.most) return false;
-		if (generation.sprouts.some(([sx, sz]) => Math.hypot(sx - x, sz - z) < SPROUT.apart)) return false;
+		// (as in the garden : the withering hold their place no more ; so many, the oldest withers sooner)
+		const living = generation.sprouts.filter((plant) => plant.dies > time);
+		if (living.length >= SPROUT.most) this.wither(generation, living[0], time);
+		if (living.some((plant) => Math.hypot(plant.x - x, plant.z - z) < SPROUT.apart)) return false;
 		if (generation.pads.some(([px, pz, size]) => Math.hypot(px - x, pz - z) < size * 1.2)) return false;
 		// (mostly lilies, the pond kept readable ; every fourth, the next of the season's other plants, in turn : all of them
 		// come up, as the lawn's flowers do)
 		const [lily, ...others] = sproutsOf(season);
-		const n = generation.sprouts.length;
+		const n = this.sown++;
 		const recipe = n % SPROUT.lilies === SPROUT.lilies - 1 && others.length ? others[Math.floor(n / SPROUT.lilies) % others.length] : lily;
 		this.target = generation;
 		this.born = Math.max(time, 0.001);
@@ -384,16 +420,73 @@ export class Flora {
 		const laid = [generation.perches.length, generation.pads.length, generation.crowns.length];
 		recipe(this, x, z);
 		this.born = 0;
-		if (generation.layers.some((layer) => layer.full)) {
+		// (whole or not at all ; and something of it seen, never a stem alone where no leaf found room)
+		const bare = generation.layers[0].count === counts[0] && generation.layers[1].count === counts[1];
+		if (bare || generation.layers.some((layer) => layer.full)) {
 			generation.layers.forEach((layer, i) => layer.rollback(counts[i]));
 			generation.perches.length = laid[0];
 			generation.pads.length = laid[1];
 			generation.crowns.length = laid[2];
+			if (bare) this.sown--;
 			return false;
 		}
-		generation.sprouts.push([x, z]);
-		generation.layers.forEach((layer) => layer.commit());
+		const born = Math.max(time, 0.001);
+		const life = SOWN.life[0] + (SOWN.life[1] - SOWN.life[0]) * Math.random();
+		const dies = born + life - SOWN.closing;
+		generation.sprouts.push({
+			x,
+			z,
+			from: counts,
+			to: generation.layers.map((layer) => layer.count),
+			dies,
+			gone: dies + SOWN.closing,
+			pads: generation.pads.slice(laid[1]),
+			crowns: generation.crowns.slice(laid[2]),
+			perches: generation.perches.slice(laid[0])
+		});
+		generation.layers.forEach((layer, i) => {
+			layer.commit();
+			layer.dies(counts[i], layer.count, dies);
+		});
 		return true;
+	}
+
+	/** How many plants the pointer made sprout this season : every fourth one not a lily */
+	private sown = 0;
+
+	/** A sprouted plant starts withering at `time` (if not sooner) : its place is free at once */
+	private wither(generation: Generation, plant: Sprout, time: number) {
+		if (plant.dies > time) {
+			plant.dies = time;
+			plant.gone = time + SOWN.closing;
+			generation.layers.forEach((layer, i) => layer.dies(plant.from[i], plant.to[i], time));
+		}
+		generation.pads = generation.pads.filter((pad) => !plant.pads.includes(pad));
+		generation.crowns = generation.crowns.filter((crown) => !plant.crowns.includes(crown));
+		generation.perches = generation.perches.filter((perch) => !plant.perches.includes(perch));
+	}
+
+	/** The sprouted plants : those whose life is over wither, those withered away are taken out of the layers */
+	private age(time: number) {
+		for (const generation of this.generations) {
+			for (const plant of [...generation.sprouts]) {
+				if (plant.dies <= time && (plant.pads.length || plant.crowns.length || plant.perches.length)) {
+					this.wither(generation, plant, time);
+					plant.pads = plant.crowns = plant.perches = [];
+				}
+				if (plant.gone > time) continue;
+				const index = generation.sprouts.indexOf(plant);
+				generation.layers.forEach((layer, i) => {
+					const n = plant.to[i] - plant.from[i];
+					layer.cut(plant.from[i], plant.to[i]);
+					for (const later of generation.sprouts.slice(index + 1)) {
+						later.from[i] -= n;
+						later.to[i] -= n;
+					}
+				});
+				generation.sprouts.splice(index, 1);
+			}
+		}
 	}
 
 	/** Lets the sun's pass draw them */
@@ -670,7 +763,12 @@ export class Flora {
 		const delay = stage < 0 ? 0 : SPROUT_STEMS * 0.9 + stage * 0.4;
 		const t = saturate(pu.time.sub(born).sub(delay).div(stage < 0 ? SPROUT_STEMS : 0.9));
 		const sprouted = stage < 0 ? t.mul(t) : float(1).sub(float(1).sub(t).mul(float(1).sub(t)));
-		return season.mul(select(born.greaterThan(0), sprouted, float(1))) as Float;
+		// (its life over, it withers the other way round, in one motion : its flowers, its leaves, its stems sinking last,
+		// all gone within the closing)
+		const dies = attribute('dies', 'float') as Float;
+		const after = saturate(pu.time.sub(dies).sub(stage < 0 ? 1.2 : stage === 0 ? 0.5 : 0).div(stage < 0 ? 0.8 : 0.9));
+		const kept = float(1).sub(after.mul(after).mul(float(3).sub(after.mul(2))));
+		return season.mul(select(born.greaterThan(0), sprouted.mul(kept), float(1))) as Float;
 	}
 
 	/** Lit like a leaf : the sun through the trees and past the other plants, the sky, the light through it, a gloss, the fireflies */
@@ -1004,7 +1102,8 @@ export class Flora {
 		}
 	}
 
-	public update(delta: number, _time: number) {
+	public update(delta: number, time: number) {
+		this.age(time);
 		const generation = this.generations[this.current];
 		if (!generation.loose.length) return;
 		const drag = Math.exp(-delta * SWEEP.drag);

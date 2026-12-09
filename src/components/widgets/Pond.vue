@@ -81,7 +81,9 @@ onMounted(async () => {
 	}
 	const { Pond } = await import('../../pond/Pond');
 	if (!canvas.value) return;
-	pond = await Pond.create(canvas.value, gpu.device, season.value);
+	pond = await Pond.create(canvas.value, gpu.device, season.value, {
+		reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches
+	});
 	if (!canvas.value) {
 		pond.dispose();
 		pond = null;
