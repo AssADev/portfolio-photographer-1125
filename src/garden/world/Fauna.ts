@@ -53,6 +53,7 @@ import {
 	dapple,
 	fieldUV,
 	foliageLight,
+	lawnAt,
 	multiplied,
 	output,
 	seasonShare,
@@ -818,9 +819,10 @@ class Beds {
 		const more = attribute('bloomMore', 'vec4');
 		const a = angle.add(more.y);
 		const flat = vec2(sin(a), cos(a)).mul(ring) as Vec2;
-		// (none on the snow, as the meadow's own : winter's snow buries the ones it reaches)
+		// (none on the snow, as the meadow's own : winter's snow buries the ones it reaches ; none where the lawn has
+		// withdrawn either, going to another page : they leave with it, never left alone on the paper)
 		const foot = bloom.xz as Vec2;
-		const size = bloom.w.mul(smoothstep(0.2, 0.03, snowAt(foot, seasonShare(foot)))) as Float;
+		const size = bloom.w.mul(smoothstep(0.2, 0.03, snowAt(foot, seasonShare(foot)))).mul(lawnAt(foot)) as Float;
 		const local = flat.mul(size);
 		const tiltX = more.w.div(1000).floor().div(100).sub(0.5).mul(0.6);
 		const tiltZ = more.w.mod(1000).div(100).sub(0.5).mul(0.6);

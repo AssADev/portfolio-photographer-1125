@@ -12,6 +12,7 @@ import {
 	dot,
 	exp,
 	float,
+	fract,
 	max,
 	min,
 	mix,
@@ -75,6 +76,12 @@ const STRIDE = 21;
 const NO_ANCHOR: V4 = [0, 0, 0, 0];
 /** The layer of the stems under the water */
 const STEMS = 4;
+/**
+ * The layer of the leaves fallen on the water : drawn just after the water and before all the plants, none of its depth
+ * kept, so every pad, flower and leaf lies over them (they glide under, as the skaters)
+ */
+const FALLEN = 5;
+const FALLEN_MOST = 1200;
 /** The pointer's plants : at most so many in a season, so far apart (m) ; one in `lilies` not a lily */
 const SPROUT = { most: 90, apart: 0.2, lilies: 4 };
 /** How long a sprouted plant's stems take to rise from the bottom to the face, before the rest of it comes out (s) */
@@ -246,7 +253,7 @@ class Generation {
 	public pads: [number, number, number, number, number][] = [];
 	/** Where the pointer made plants sprout : one clump to a place */
 	public sprouts: [number, number][] = [];
-	/** The raised leaves (the lotus') : where, how wide */
+	/** The raised leaves (the lotus') and the flowers afloat : where, how wide (no pad laid over them) */
 	public crowns: [number, number, number][] = [];
 	/** The leaves fallen on the water, the pointer sweeps them */
 	public loose: Loose[] = [];
@@ -295,12 +302,20 @@ export class Flora {
 			// (a summer's flowers fill some 7 200 ; room left for the most sprouts the pointer grows, each up to 70 petals)
 			new Layer(petalGeometry(4, 6), 14000, this.petalMaterial(grow), 'Petals'),
 			new Layer(dotGeometry(), 9000, this.dotMaterial(grow), 'Dots'),
-			new Layer(bladeGeometry(1), 9000, this.stemMaterial(grow), 'Stems')
+			new Layer(bladeGeometry(1), 9000, this.stemMaterial(grow), 'Stems'),
+			new Layer(createFan(48, [0.34, 0.68, 1]), FALLEN_MOST, this.leafMaterial(grow), 'Fallen')
 		];
 		this.generations = [new Generation(make), new Generation(make)];
 		this.target = this.generations[0];
 		// (the stems under the water : drawn apart, the water shows them through itself)
 		this.generations.forEach((generation) => generation.layers.forEach((layer, i) => (i === STEMS ? under : this.group).add(layer.mesh)));
+		// (the water first, then the fallen leaves, then the plants over them)
+		this.generations.forEach((generation) =>
+			generation.layers.forEach((layer, i) => {
+				layer.mesh.renderOrder = i === FALLEN ? 0.5 : 1;
+				if (i === FALLEN) (layer.mesh.material as NodeMaterial).depthWrite = false;
+			})
+		);
 	}
 
 	/** Where the dragonflies may perch : the tips of the tall ones, the flowers, the pads */
@@ -378,15 +393,14 @@ export class Flora {
 		}
 		generation.sprouts.push([x, z]);
 		generation.layers.forEach((layer) => layer.commit());
-		// (a pad come up among the fallen leaves moves them aside)
-		this.crowding = true;
 		return true;
 	}
 
 	/** Lets the sun's pass draw them */
 	public castShadows() {
 		this.generations.forEach((generation) =>
-			generation.layers.slice(0, STEMS).forEach((layer) => {
+			generation.layers.forEach((layer, i) => {
+				if (i === STEMS) return;
 				const material = layer.mesh.material as NodeMaterial & { cut?: () => void };
 				this.shadows.cast(layer.mesh, casterMaterial(material.positionNode ?? undefined, material.cut));
 			})
@@ -426,17 +440,18 @@ export class Flora {
 		);
 		// (the fallen leaves laid apart from the start : none lies over another or a pad, nothing drifts as it opens)
 		for (let i = 0; i < 40; i++) this.part(generation);
-		generation.loose.forEach((leaf) => generation.layers[0].move(leaf.index, leaf.x, leaf.z));
+		generation.loose.forEach((leaf) => generation.layers[FALLEN].move(leaf.index, leaf.x, leaf.z));
 		generation.layers.forEach((layer) => layer.commit());
 	}
 
 	// Parts : a leaf (shape : 0 lily pad, 1 lotus, 2 heart, 3 arrow, 4 hyacinth, 5 lance, 6 stone)
 	public leaf(x: number, y: number, z: number, yaw: number, size: number, length: number, tilt: number, shape: number, base: [number, number, number], vein: [number, number, number], floating: boolean, cup = 0, loose = false) {
 		const pad = floating && shape <= 1;
-		if (loose && this.target.layers[0].count < 2800) this.target.loose.push({ index: this.target.layers[0].count, x, z, vx: 0, vz: 0, r: Math.max(size, length) * SWEEP.body });
+		const layer = this.target.layers[loose ? FALLEN : 0];
+		if (loose && layer.count < FALLEN_MOST) this.target.loose.push({ index: layer.count, x, z, vx: 0, vz: 0, r: Math.max(size, length) * SWEEP.body });
 		// (a pad over another lies above it, cup and all : they never cut through each other)
 		if (pad) for (const [px, pz, ps, py, pc] of this.target.pads) if (Math.hypot(px - x, pz - z) < (ps + size) * 1.02) y = Math.max(y, py + pc + PAD_STACK);
-		this.target.layers[0].push([x, y, z, yaw], [size, length, tilt, random()], [...base, shape + (floating ? 10 : 0)], [...vein, cup], this.birth, this.anchorOf(x, y, z, floating));
+		layer.push([x, y, z, yaw], [size, length, tilt, random()], [...base, shape + (floating ? 10 : 0)], [...vein, cup], this.birth, this.anchorOf(x, y, z, floating));
 		if (!floating && shape <= 1) this.target.crowns.push([x, z, size]);
 		if (pad) {
 			this.target.pads.push([x, z, size, y, cup]);
@@ -476,6 +491,11 @@ export class Flora {
 		this.target.layers[STEMS].push([x, depthAt(x, z), z, radius], [floating ? 1 : 0, 0, 0, random()], [color[0] * 0.8, color[1] * 0.8, color[2] * 0.7, 0], [0, 0, 0, 0], this.birth);
 	}
 
+	/** A flower afloat at (x, z), `reach` wide : no other plant's pad is laid through it */
+	public bloomed(x: number, z: number, reach: number) {
+		this.target.crowns.push([x, z, reach]);
+	}
+
 	/** Whether a pad of `size` at (x, z) would lie mostly over others already there (a light overlap is fine) */
 	public crowded(x: number, z: number, size: number) {
 		const near = ([px, pz, ps]: number[]) => Math.hypot(px - x, pz - z) < (ps + size) * 0.85;
@@ -485,7 +505,8 @@ export class Flora {
 	/** A blade (shape : 0 sword, 1 round stem, 2 grass, 3 stalk) leaning toward `yaw` by `lean` */
 	public blade(x: number, z: number, yaw: number, height: number, width: number, lean: number, shape: number, root: [number, number, number], tip: [number, number, number], twist = 0, floating = false) {
 		if (!floating) {
-			this.stem(x, z, Math.max(width * 0.4, 0.0025), root);
+			// (under the water a leaf is its narrow sheath, not its whole blade)
+			this.stem(x, z, Math.max(width * 0.16, 0.0022), root);
 			this.stalks.push({ x, z, height, lean, yaw });
 		}
 		this.target.layers[1].push([x, floating ? 0.004 : 0, z, yaw], [height, width, lean, random()], [...root, shape + (floating ? 10 : 0)], [...tip, twist], this.birth);
@@ -512,11 +533,11 @@ export class Flora {
 	 * Where a part is and how it moves : on a stalk (`anchor`), grown with it and swayed, pushed, rocked as the stalk is
 	 * where it sits ; else by itself, where it is
 	 */
-	private held(centre: Vec3, floating: Float, random: Float, grow: GrowNode, swayed: boolean) {
+	private held(centre: Vec3, floating: Float, grow: GrowNode, swayed: boolean) {
 		const anchor = attribute('anchor', 'vec4') as Vec4;
 		const on = step(0.001, anchor.w);
 		const foot = vec2(anchor.x, anchor.y) as Vec2;
-		const stalkGrown = this.growOf(random, grow, 0);
+		const stalkGrown = this.growOf(grow, 0);
 		const height = anchor.z.mul(stalkGrown);
 		const bend = anchor.w.mul(anchor.w);
 		const root = vec3(foot.x, 0, foot.y);
@@ -585,7 +606,7 @@ export class Flora {
 		const a1 = attribute('a1', 'vec4') as Vec4;
 		const a2 = attribute('a2', 'vec4') as Vec4;
 		const side = attribute('side', 'float') as Float;
-		const grown = this.growOf(a1.w, grow, -1);
+		const grown = this.growOf(grow, -1);
 		// (it rises from the bottom as it grows, and sinks back into it as it withers : the top first, as the plant above)
 		const along = (attribute('along', 'float') as Float).mul(grown);
 		const depth = a0.y;
@@ -603,11 +624,14 @@ export class Flora {
 		const bent = vec3(top.x, 0, top.y).mul(along.mul(along));
 		material.positionNode = foot
 			.add(bent)
-			.add(right.mul(side.mul(a0.w).mul(step(0.001, grown))))
+			// (narrowing down to its root : never a flat-ended ribbon)
+			.add(right.mul(side.mul(a0.w).mul(along.mul(0.65).add(0.35)).mul(step(0.001, grown))))
 			// (seen through the face, the bottom looks nearer than it is : a quarter higher)
 			.add(vec3(0, depth.negate().mul(float(1).sub(along)).mul(0.75), 0))
 			.add(sway);
 		const vDepth = varying(depth.mul(float(1).sub(along)));
+		// (how high up the water this point is, as it stands now : sinking, what is left of it fades into the silt too)
+		const vAlong = varying(along);
 		const vSide = varying(side);
 		const vColor = varying(a2.xyz);
 		material.fragmentNode = Fn(() => {
@@ -620,7 +644,8 @@ export class Flora {
 			const round = float(1).sub(vSide.mul(vSide)).mul(0.45).add(0.55);
 			const light = pu.sunColor.mul(sunY.mul(0.8)).add(pu.skyZenith.mul(0.7));
 			// (how much of it the water lets through : clear near the face, lost into the water deeper down)
-			const seen = exp(vDepth.mul(-1.5)).mul(0.85);
+			// (and its root lost in the silt : it fades out near the bottom, never cut off there)
+			const seen = exp(vDepth.mul(-1.5)).mul(0.85).mul(smoothstep(0, 0.45, vAlong as unknown as Float));
 			return vec4(vColor.mul(light).mul(round).mul(through).add(pu.scatter.mul(deep).mul(2.2)), seen);
 		})();
 		return material;
@@ -630,13 +655,16 @@ export class Flora {
 	 * How grown a part is. A plant grows and withers whole, at its own moment (`born` below 0 : minus its own random) :
 	 * by `stage`, its stems first (-1), its leaves (0), its flowers last (1) ; they wither the other way round
 	 */
-	private growOf(random: Float, grow: GrowNode, stage: number) {
+	private growOf(grow: GrowNode, stage: number) {
 		const born = attribute('born', 'float') as Float;
-		const plant = select(born.lessThan(0), born.negate(), random);
+		// (a sprouted plant's own moment from when it sprouted, the same for all its parts : withering with the season, its
+		// flowers go first and its stems last, as the others', never in a jumble)
+		const plant = select(born.lessThan(0), born.negate(), fract(born.mul(7.31)));
 		// (with the season too, its stems up first, then its leaves, its flowers ; withering, the other way round : the stems
 		// sink back last)
-		const start = plant.mul(0.34).add(stage < 0 ? 0 : 0.18 + stage * 0.12);
-		const season = smoothstep(start, start.add(stage < 0 ? 0.2 : 0.36), grow);
+		// (its stems overlap its leaves : withering, they sink as the plant goes, never left alone under the water after it)
+		const start = plant.mul(0.34).add(stage < 0 ? 0.15 : 0.18 + stage * 0.12);
+		const season = smoothstep(start, start.add(stage < 0 ? 0.1 : 0.36), grow);
 		// (one motion, never a pause : its stems speed up from the bottom to the face, and the plant comes out of it at that
 		// pace, opening in under a second and easing to rest ; its flowers on the way, as its leaves open)
 		const delay = stage < 0 ? 0 : SPROUT_STEMS * 0.9 + stage * 0.4;
@@ -655,7 +683,8 @@ export class Flora {
 		// grain)
 		const sunlit = shadeAt(this.maps, lifted as Vec2).mul(sunlightAt(world, 0.012, 0.022));
 		const lit = pu.sunColor.mul(saturate(dot(n, sun)).mul(sunlit).mul(0.3));
-		const sky = pu.skyZenith.mul(0.45).add(pu.skyHorizon.mul(0.45)).mul(n.y.mul(0.35).add(0.65)).mul(open);
+		// (by night, as in the garden's dusk : the moonlit sky still shows the green of the leaves)
+		const sky = pu.skyZenith.mul(0.45).add(pu.skyHorizon.mul(0.45)).add(vec3(0.1, 0.13, 0.2).mul(pu.night)).mul(n.y.mul(0.35).add(0.65)).mul(open);
 		const behind = pu.sunColor.mul(saturate(dot(n.negate(), sun)).mul(through).mul(sunlit).mul(0.3));
 		const shine = pow(saturate(dot(reflect(toEye.negate(), n), sun)), 140).mul(gloss).mul(sunlit).mul(pu.sunColor).mul(0.4);
 		return albedo.mul(lit.add(sky).add(behind).add(glowsAt(world))).add(shine) as Vec3;
@@ -697,7 +726,7 @@ export class Flora {
 			.add(is(5).mul(lance))
 			.add(is(6).mul(stoneOutline));
 		const local = vec2(sin(angle), c).mul(ring.mul(outline));
-		const grown = this.growOf(a1.w, grow, 0);
+		const grown = this.growOf(grow, 0);
 		const size = vec2(a1.x, a1.y).mul(grown);
 
 		const yaw = a0.w;
@@ -708,7 +737,7 @@ export class Flora {
 		// (cupped : its rim rises ; the lotus dished, the stone a dome)
 		const dome = float(1).sub(pow(ring, 2.4)).mul(0.55).mul(a1.x);
 		const rise = ring.mul(ring).mul(a3.w).add(is(6).mul(dome));
-		const holding = this.held(vec3(a0.x, a0.y, a0.z) as Vec3, floating, a1.w, grow, false);
+		const holding = this.held(vec3(a0.x, a0.y, a0.z) as Vec3, floating, grow, false);
 		const centre = holding.centre.toVar();
 		const offset = right.mul(local.x.mul(size.x)).add(forward.mul(local.y.mul(size.y))).add(up.mul(rise.mul(grown)));
 		const stone = is(6);
@@ -769,7 +798,7 @@ export class Flora {
 		const shape = mod(a2.w, 10);
 		const floating = step(9.5, a2.w);
 		const is = (id: number) => step(abs(shape.sub(id)), 0.5);
-		const grown = this.growOf(a1.w, grow, 0);
+		const grown = this.growOf(grow, 0);
 		const height = a1.x.mul(grown);
 		const lean = a1.z;
 		const yaw = a0.w;
@@ -788,7 +817,8 @@ export class Flora {
 		const sword = float(1).sub(pow(t, 3)).mul(min(t.mul(10), 1));
 		const stem = float(1).sub(t.mul(0.35));
 		const grass = pow(float(1).sub(t), 0.8);
-		const width = a1.y.mul(is(0).mul(sword).add(is(1).add(is(3)).mul(stem)).add(is(2).mul(grass)));
+		// (thin while it is short : coming up or going back into the water, never a stub as wide as the grown blade)
+		const width = a1.y.mul(is(0).mul(sword).add(is(1).add(is(3)).mul(stem)).add(is(2).mul(grass))).mul(smoothstep(0, 0.6, grown));
 		// (flat ones turn about their spine ; round stems always face the eye)
 		const twist = yaw.add(a3.w.mul(t)).add(1.5708);
 		const flatSide = vec3(sin(twist), 0, cos(twist));
@@ -832,7 +862,7 @@ export class Flora {
 		const shape = mod(a2.w, 10);
 		const floating = step(9.5, a2.w);
 		const is = (id: number) => step(abs(shape.sub(id)), 0.5);
-		const grown = this.growOf(a1.w, grow, 1);
+		const grown = this.growOf(grow, 1);
 		const length = a1.x.mul(grown);
 		const yaw = a0.w;
 		const v = along;
@@ -849,7 +879,7 @@ export class Flora {
 		const outward = vec2(sin(yaw), cos(yaw));
 		const reach = length.mul(v);
 		const lift = rise.mul(0.5).add(a1.z.mul(0.5));
-		const holding = this.held(vec3(a0.x, a0.y, a0.z) as Vec3, floating, a1.w, grow, true);
+		const holding = this.held(vec3(a0.x, a0.y, a0.z) as Vec3, floating, grow, true);
 		const centre = holding.centre;
 		const ride = holding.ride;
 		const pushed = holding.moved;
@@ -902,8 +932,8 @@ export class Flora {
 		const shape = mod(a1.w, 10);
 		const floating = step(9.5, a1.w);
 		const is = (id: number) => step(abs(shape.sub(id)), 0.5);
-		const grown = this.growOf(a2.w, grow, 1);
-		const holding = this.held(vec3(a0.x, a0.y, a0.z) as Vec3, floating, a2.w, grow, true);
+		const grown = this.growOf(grow, 1);
+		const holding = this.held(vec3(a0.x, a0.y, a0.z) as Vec3, floating, grow, true);
 		const centre = holding.centre;
 		const ride = holding.ride;
 		const swayed = holding.moved;
@@ -989,14 +1019,14 @@ export class Flora {
 			if (Math.hypot(leaf.vx, leaf.vz) < 0.002) leaf.vx = leaf.vz = 0;
 		}
 		this.crowding = this.part(generation);
-		generation.loose.forEach((leaf) => generation.layers[0].move(leaf.index, leaf.x, leaf.z));
-		generation.layers[0].flush();
+		generation.loose.forEach((leaf) => generation.layers[FALLEN].move(leaf.index, leaf.x, leaf.z));
+		generation.layers[FALLEN].flush();
 	}
 
-	/** Whether some fallen leaves still lie over one another or a pad, after they were moved apart a little */
+	/** Whether some fallen leaves still lie over one another, after they were moved apart a little */
 	private crowding = true;
 
-	/** The fallen leaves moved apart a step : off one another, off the pads (they float into them, never over) */
+	/** The fallen leaves moved apart a step, off one another (under the plants they glide on, as the skaters) */
 	private part(generation: Generation) {
 		const loose = generation.loose;
 		let crowded = false;
@@ -1024,23 +1054,6 @@ export class Flora {
 					a.vz -= nz * along * 0.5;
 					b.vx += nx * along * 0.5;
 					b.vz += nz * along * 0.5;
-				}
-			}
-			for (const [px, pz, size] of generation.pads) {
-				const dx = a.x - px;
-				const dz = a.z - pz;
-				const reach = size + a.r;
-				if (Math.abs(dx) > reach || Math.abs(dz) > reach) continue;
-				const d = Math.hypot(dx, dz);
-				if (d >= reach) continue;
-				crowded = true;
-				const [nx, nz] = d > 1e-5 ? [dx / d, dz / d] : [1, 0];
-				a.x += nx * (reach - d);
-				a.z += nz * (reach - d);
-				const into = a.vx * nx + a.vz * nz;
-				if (into < 0) {
-					a.vx -= nx * into * 1.3;
-					a.vz -= nz * into * 1.3;
 				}
 			}
 		}
@@ -1101,6 +1114,7 @@ const lily =
 			f++;
 			const color = pick(options.colors);
 			const scale = between(0.75, 1.1);
+			flora.bloomed(fx, fz, 0.1 * scale);
 			const turn = random() * Math.PI;
 			// (three rings of pointed petals, the inner ones raised, around a golden heart)
 			[

@@ -56,7 +56,7 @@ const TAPS: [number, number][] = [
  * How much of the sun reaches `world` (0 in the shade of a plant, an insect, a drift ; 1 in the open), soft at its
  * edges : `soft` the penumbra's reach (m). The surfaces that cast keep off their own shadow by `bias` (m).
  */
-export const sunlightAt = (world: Vec3, soft: number | Float = 0.012, bias = 0.006) => {
+export const sunlightAt = (world: Vec3, soft: number | Float = 0.012, bias: number | Float = 0.006) => {
 	const clip = sunMatrix.mul(vec4(world, 1));
 	const at = vec2(clip.x.mul(0.5).add(0.5), float(0.5).sub(clip.y.mul(0.5))).mul(SIZE);
 	const depth = clip.z.mul(FAR).sub(bias);

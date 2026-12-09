@@ -119,7 +119,7 @@ const pastEdge = (camera: PerspectiveCamera, out: Vector3, side?: number) => {
 
 // ---- Pond skaters ----
 
-type Strider = { x: number; z: number; vx: number; vz: number; heading: number; turn: number; next: number; press: number; on: boolean };
+type Strider = { x: number; z: number; vx: number; vz: number; heading: number; turn: number; next: number; press: number; fled: number; on: boolean };
 
 class Striders {
 	public readonly mesh: Mesh;
@@ -143,7 +143,7 @@ class Striders {
 		this.mesh = new Mesh(geometry, this.material());
 		this.mesh.frustumCulled = false;
 		this.mesh.renderOrder = 2;
-		for (let i = 0; i < MAX_STRIDERS; i++) this.list.push({ x: 0, z: 0, vx: 0, vz: 0, heading: 0, turn: 0, next: 0, press: 0, on: false });
+		for (let i = 0; i < MAX_STRIDERS; i++) this.list.push({ x: 0, z: 0, vx: 0, vz: 0, heading: 0, turn: 0, next: 0, press: 0, fled: 0, on: false });
 	}
 
 	public setCount(count: number) {
@@ -153,13 +153,17 @@ class Striders {
 	/** Away from a point (the pointer near, a drop) : a quick stroke */
 	public flee(x: number, z: number, reach: number) {
 		this.list.forEach((s) => {
-			if (!s.on) return;
+			// (once off, it keeps its course a moment : the pointer still near does not jerk it about every frame)
+			if (!s.on || s.fled > 0) return;
 			const dx = s.x - x;
 			const dz = s.z - z;
 			const d = Math.hypot(dx, dz);
 			if (d > reach) return;
 			s.heading = Math.atan2(dx, dz) + between(-0.5, 0.5);
-			this.stroke(s, between(0.55, 0.8));
+			s.fled = 0.5;
+			// (a long dart : well away from the pointer before it slows)
+			this.stroke(s, between(1.5, 1.95));
+			s.next = Math.max(s.next, 1.4);
 		});
 	}
 
@@ -198,10 +202,12 @@ class Striders {
 				const middle = _a.copy(camera.position).addScaledVector(_v, -camera.position.y / _v.y);
 				s.heading = Math.atan2(middle.x - s.x, middle.z - s.z) + between(-0.4, 0.4);
 				this.stroke(s, between(0.4, 0.6));
+				s.turn = s.heading;
 				s.on = true;
 				s.press = 1;
 			}
 			s.next -= delta;
+			s.fled = Math.max(0, s.fled - delta);
 			if (s.next <= 0) {
 				s.heading += between(-1.2, 1.2);
 				this.stroke(s, between(0.2, 0.45));
@@ -221,9 +227,13 @@ class Striders {
 				s.vz *= -0.3;
 				s.next = Math.min(s.next, 0.15);
 			}
-			// (it faces where it glides)
+			// (it turns to face where it glides : quickly, never at a snap)
 			const speed = Math.hypot(s.vx, s.vz);
-			if (speed > 0.03) s.turn = Math.atan2(s.vx, s.vz);
+			if (speed > 0.03) {
+				const aim = Math.atan2(s.vx, s.vz);
+				const off = Math.atan2(Math.sin(aim - s.turn), Math.cos(aim - s.turn));
+				s.turn += off * (1 - Math.exp(-delta * 10));
+			}
 			s.press = wanted ? Math.min(1, s.press + delta * 2) : Math.max(0, s.press - delta * 2);
 			_c.set(s.x, 0, s.z);
 			// (the water froze under it : it is gone)
@@ -690,10 +700,12 @@ class Chunks {
 
 /** As many as light the water : each one seen lights it */
 const FIREFLIES = MAX_GLOWS;
+/** Those resting on the plants, as in the garden's grass : still, breathing their light, now and then going out */
+const RESTING = 26;
 
 class Fireflies {
 	public readonly mesh: Mesh;
-	private readonly data = new Float32Array(FIREFLIES * 2 * 4);
+	private readonly data = new Float32Array((FIREFLIES * 2 + RESTING) * 4);
 	private readonly attribute = new InstancedBufferAttribute(this.data, 4);
 	private readonly list = Array.from({ length: FIREFLIES }, () => ({
 		home: new Vector3(),
@@ -703,17 +715,18 @@ class Fireflies {
 		lit: 0,
 		leaving: false
 	}));
+	private readonly resting = Array.from({ length: RESTING }, () => ({ at: new Vector3(), seed: Math.random() * 100, lit: 0, placed: false }));
 	public wanted = 0;
 	private shown = 0;
 
-	constructor() {
+	constructor(private readonly perches: () => [number, number, number][]) {
 		const geometry = new InstancedBufferGeometry();
 		geometry.setAttribute('position', new BufferAttribute(new Float32Array(12), 3));
 		geometry.setAttribute('cornerX', new BufferAttribute(new Float32Array([-1, 1, 1, -1]), 1));
 		geometry.setAttribute('cornerY', new BufferAttribute(new Float32Array([-1, -1, 1, 1]), 1));
 		geometry.setIndex([0, 1, 2, 0, 2, 3]);
 		geometry.setAttribute('glow', this.attribute);
-		geometry.instanceCount = FIREFLIES * 2;
+		geometry.instanceCount = FIREFLIES * 2 + RESTING;
 		this.mesh = new Mesh(geometry, this.material());
 		this.mesh.frustumCulled = false;
 		this.mesh.renderOrder = 6;
@@ -747,6 +760,24 @@ class Fireflies {
 			if (i < MAX_GLOWS) (pu.glows.array[i] as Vector4).set(x, y, z, bright);
 			this.data.set([x, -y, z, bright * 0.35], (FIREFLIES + i) * 4);
 		});
+		const perches = this.perches();
+		this.resting.forEach((fly, i) => {
+			// (on a perch of a plant in sight ; out of sight, or its plant gone, it goes out and lights elsewhere)
+			const gone = !fly.placed || !onScreen(fly.at, camera, 0.1) || !perches.some(([x, y, z]) => x === fly.at.x && y === fly.at.y && z === fly.at.z);
+			if (gone && fly.lit < 0.01) {
+				const seen = perches.filter(([x, y, z]) => onScreen(_c.set(x, y, z), camera, 0.05));
+				const perch = seen.length ? seen[Math.floor(Math.random() * seen.length)] : null;
+				fly.placed = !!perch;
+				if (perch) fly.at.set(...perch);
+			}
+			fly.lit = gone ? Math.max(0, fly.lit - delta / 0.8) : Math.min(1, fly.lit + delta / 2);
+			const s = fly.seed;
+			// (as in the garden : a slow breath, and a longer while out now and then)
+			const stay = MathUtils.smoothstep(Math.sin(time * (0.16 + (s % 1) * 0.22) + s * 40), -0.15, 0.55);
+			const breath = Math.sin(time * (1.3 + (s % 0.7) * 1.2) + s * 20) * 0.22 + 0.78;
+			const eased = fly.lit * fly.lit * (3 - 2 * fly.lit);
+			this.data.set([fly.at.x, fly.at.y, fly.at.z, stay * breath * 0.6 * this.shown * eased], (FIREFLIES * 2 + i) * 4);
+		});
 		this.attribute.needsUpdate = true;
 		this.mesh.visible = this.shown > 0.01;
 	}
@@ -771,7 +802,7 @@ class Fireflies {
 		material.fragmentNode = Fn(() => {
 			const r = length(vCorner as unknown as Vec2);
 			const light = pow(saturate(float(1).sub(r)), 4).mul(0.35).add(smoothstep(0.06, 0, r).mul(3));
-			return vec4(vec3(0.75, 1, 0.32).mul(light.mul(glow.w)), 1);
+			return vec4(vec3(1, 0.82, 0.36).mul(light.mul(glow.w)), 1);
 		})();
 		return material;
 	}
@@ -789,7 +820,7 @@ export class PondFauna {
 	private readonly striders: Striders;
 	private readonly fliers: Flier[];
 	private readonly chunks = new Chunks();
-	private readonly fireflies = new Fireflies();
+	private readonly fireflies: Fireflies;
 	private night = false;
 	private season: Season = 'spring';
 	private nextFlier = 3;
@@ -803,6 +834,7 @@ export class PondFauna {
 	) {
 		void loadInsects();
 		this.striders = new Striders(ripples, maps);
+		this.fireflies = new Fireflies(() => this.flora.perches);
 		if (this.striders.caster) shadows.cast(this.striders.mesh, this.striders.caster);
 		shadows.cast(this.chunks.mesh, null);
 		shadows.cast(this.fireflies.mesh, null);

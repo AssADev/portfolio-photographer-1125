@@ -230,7 +230,10 @@ export class SnowDrifts {
 			// White ; bluer low down and where it was packed (denser, a little glazed)
 			const hollow = saturate(float(0.035).sub(vHeight as unknown as Float).mul(14)).mul(0.35).add(smoothstep(0, 0.8, track).mul(0.5));
 			const albedo = mix(vec3(0.93, 0.95, 0.99), vec3(0.68, 0.77, 0.93), saturate(hollow));
-			const sunlit = shadeAt(this.maps, world.xz as Vec2).mul(sunlightAt(world, 0.012, 0.004));
+			// (kept off its own shade the more the light grazes it : by the low moon, never striped nor stepped by the map's
+			// texels, only a drift standing in the light shading the snow behind it)
+			const grazing = float(1).sub(saturate(dot(vNormal as unknown as Vec3, pu.sunDirection)));
+			const sunlit = shadeAt(this.maps, world.xz as Vec2).mul(sunlightAt(world, 0.02, grazing.mul(0.06).add(0.008)));
 			const sun = pu.sunColor.mul(saturate(dot(n, pu.sunDirection)).mul(sunlit).mul(0.34));
 			const sky = pu.skyZenith.mul(0.5).add(pu.skyHorizon.mul(0.42)).mul(n.y.mul(0.3).add(0.7));
 			const lit = albedo.mul(sun.add(sky).add(glowsAt(world).mul(0.3)));

@@ -52,6 +52,8 @@ export type GardenStore = {
 	orders: Record<string, string[]>;
 	/** The project whose page was left last (its address) : the home, if it comes next, opens at its print */
 	returnTo: string | null;
+	/** The pond runs under the page (the biography's) : the season and the dusk buttons are its */
+	pond: boolean;
 };
 
 export const $garden = map<GardenStore>({
@@ -73,7 +75,8 @@ export const $garden = map<GardenStore>({
 	grown: false,
 	covers: {},
 	orders: {},
-	returnTo: null
+	returnTo: null,
+	pond: false
 });
 
 /** The sheets on screen this frame, for the links laid over them (an atom : read every frame, never stored) */

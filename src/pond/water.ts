@@ -85,7 +85,7 @@ export const glint = (p: Vec2, toEye: Vec3, salt: number) => {
 	return present.mul(round).mul(twinkle) as Float;
 };
 
-/** The fireflies' light at a world point : a warm green pool under each */
+/** The fireflies' light at a world point : a small warm pool under each, as in the garden */
 export const glowsAt = (world: Vec3) => {
 	const total = vec3(0).toVar();
 	for (let i = 0; i < MAX_GLOWS; i++) {
@@ -94,9 +94,9 @@ export const glowsAt = (world: Vec3) => {
 		If(glow.w.greaterThan(0), () => {
 			const offset = world.sub(glow.xyz);
 			const squared = dot(offset, offset);
-			// (a broad pool, some 60 cm about it : on the water, the plants, the bottom under the shallows)
-			const falloff = exp(squared.mul(-22)).add(float(0.04).div(squared.mul(60).add(1))).sub(0.004).max(0);
-			total.addAssign(vec3(0.62, 0.9, 0.3).mul(glow.w.mul(falloff).mul(2.4)));
+			// (some 25 cm about it, fading softly : on the water, the plants, the bottom under the shallows)
+			const falloff = exp(squared.mul(-70)).mul(0.8).add(float(0.03).div(squared.mul(160).add(1))).sub(0.003).max(0);
+			total.addAssign(vec3(1, 0.78, 0.32).mul(glow.w.mul(falloff).mul(1.6)));
 		});
 	}
 	return total as unknown as Vec3;
@@ -275,8 +275,11 @@ const iceCells = (p: Vec2) => {
 export const grade = (color: Vec3) => {
 	const mapped = agxToneMapping(color, pu.exposure) as unknown as Vec3;
 	const grey = luminance(mapped);
-	const saturated = mix(vec3(grey), mapped, 1.16);
-	return clamp(mix(saturated, saturated.mul(saturated).mul(float(3).sub(saturated.mul(2))), 0.25), 0, 1) as unknown as Vec3;
+	const saturated = mix(vec3(grey), mapped, float(1.16).sub(pu.night.mul(0.1)));
+	const curved = mix(saturated, saturated.mul(saturated).mul(float(3).sub(saturated.mul(2))), 0.25);
+	// (by night, as the garden's dusk : a little greyer, cooler)
+	const night = mix(vec3(luminance(curved)), curved, 0.82).mul(vec3(0.94, 0.98, 1.06));
+	return clamp(mix(curved, night, pu.night), 0, 1) as unknown as Vec3;
 };
 
 export function createWaterMaterial(ripples: Ripples, maps: PondMaps, under: Texture) {

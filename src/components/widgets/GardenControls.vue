@@ -12,7 +12,7 @@ import { SEASONS, type Season } from '../../garden/seasons';
 
 /**
  * The garden's own buttons, top right (on the home only) : the season (it spreads from the print in front of you),
- * the dusk (and its fireflies), the index of the projects.
+ * the dusk (and its fireflies), the index of the projects. Over the pond (the biography), its season and its dusk only
  */
 const garden = useStore($garden);
 const hydrated = ref(false);
@@ -22,13 +22,15 @@ const listed = computed(() => (hydrated.value ? garden.value.items || [] : []));
 // into its place)
 const items = shallowRef<typeof listed.value>([]);
 watch(listed, (next) => next.length && (items.value = next), { immediate: true });
+const pond = computed(() => hydrated.value && garden.value.pond);
 const shown = computed(
 	() =>
-		!!listed.value.length &&
-		garden.value.status === 'ready' &&
-		garden.value.opened &&
-		garden.value.grown &&
-		!garden.value.meadow
+		pond.value ||
+		(!!listed.value.length &&
+			garden.value.status === 'ready' &&
+			garden.value.opened &&
+			garden.value.grown &&
+			!garden.value.meadow)
 );
 const indexOpen = ref(false);
 const panelRef = useTemplateRef<HTMLElement>('panel');
@@ -252,7 +254,7 @@ onKeyStroke('Escape', () => (indexOpen.value = false));
 			</button>
 
 			<button
-				v-if="items.length > 1"
+				v-if="!pond && items.length > 1"
 				class="control"
 				:class="{ 'is-on': indexOpen }"
 				type="button"

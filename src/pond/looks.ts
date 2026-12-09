@@ -102,13 +102,11 @@ export type WaterStyle = {
 	canopy: number;
 };
 
-export type WaterName = 'clear' | 'lagoon' | 'jade' | 'marsh';
+export type WaterName = 'clear';
 
 export const WATERS: Record<WaterName, WaterStyle> = {
-	clear: { label: 'Claire', absorb: [2.1, 0.72, 0.5], scatter: '#04222b', bottom: '#8c7f62', algae: 0.05, litter: 0.25, canopy: 0.45 },
-	lagoon: { label: 'Bleu profond', absorb: [2.2, 0.85, 0.38], scatter: '#041b38', bottom: '#85837a', algae: 0, litter: 0.2, canopy: 0.5 },
-	jade: { label: 'Jade', absorb: [2.3, 0.62, 1.05], scatter: '#052a22', bottom: '#7a7f63', algae: 0.15, litter: 0.35, canopy: 0.6 },
-	marsh: { label: 'Marais', litter: 1, canopy: 1 }
+	// (a third of the way from a clear water to a deep blue)
+	clear: { label: 'Nuance 1/3', absorb: [2.133, 0.763, 0.46], scatter: '#04202f', bottom: '#8a806a', algae: 0.033, litter: 0.233, canopy: 0.467 }
 };
 
 /** A season's look in a given water */
@@ -242,23 +240,26 @@ export function applyLook(look: PondLook) {
 	pu.exposure.value = look.exposure;
 }
 
-/** The same season by night : the moon for the sun, a deep blue sky, the trees black against it */
+/**
+ * The same season by night, as the garden's dusk : a blue moonlight, bright enough to see it all by, a deep blue sky,
+ * the trees dark against it
+ */
 export function nightOf(look: PondLook): PondLook {
 	return {
 		...look,
-		sun: '#a9bde0',
-		sunPower: 0.32,
+		sun: '#a4b6e4',
+		sunPower: 0.85,
 		sunHeight: 0.55,
 		// (from about where the sun was : the light on the bottom does not sweep across as the night falls)
 		sunTurn: look.sunTurn - 0.12,
-		zenith: '#050a14',
-		horizon: '#121b2a',
-		cloud: '#1a2230',
+		zenith: '#121a28',
+		horizon: '#202a38',
+		cloud: '#2a3240',
 		clouds: look.clouds * 0.8,
-		canopyColor: '#0b0f0c',
-		shade: 0.7,
-		scatter: '#03060a',
-		exposure: look.exposure * 1.5
+		canopyColor: '#121812',
+		shade: 0.62,
+		scatter: '#07121a',
+		exposure: look.exposure * 1.6
 	};
 }
 

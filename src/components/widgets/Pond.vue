@@ -94,6 +94,7 @@ onMounted(async () => {
 	pond.setScroll(window.scrollY / window.innerHeight);
 	pond.start();
 	visible.value = true;
+	if (site) $garden.setKey('pond', true);
 	window.addEventListener('resize', onResize);
 	window.addEventListener('pointermove', onMove, { passive: true });
 	window.addEventListener('pointerdown', onDown);
@@ -103,6 +104,7 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+	if (site) $garden.setKey('pond', false);
 	window.removeEventListener('scroll', onScroll);
 	window.removeEventListener('resize', onResize);
 	window.removeEventListener('pointermove', onMove);
