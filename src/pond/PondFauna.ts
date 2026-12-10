@@ -20,7 +20,9 @@ import {
 	positionWorld,
 	pow,
 	saturate,
+	select,
 	sin,
+	sqrt,
 	smoothstep,
 	step,
 	texture,
@@ -120,13 +122,60 @@ const pastEdge = (camera: PerspectiveCamera, out: Vector3, side?: number) => {
 
 // ---- Pond skaters ----
 
-type Strider = { x: number; z: number; vx: number; vz: number; heading: number; turn: number; next: number; press: number; fled: number; on: boolean };
+/**
+ * A skater : where it is, how fast it slides, where it faces ; when it strokes next ; how much it presses on the water ;
+ * a leap (how long it has flown of `hop`, how high it goes)
+ */
+type Strider = {
+	/** Until its feet next stir the water as it glides (s) */
+	wake: number;
+	x: number;
+	z: number;
+	vx: number;
+	vz: number;
+	heading: number;
+	turn: number;
+	next: number;
+	press: number;
+	fled: number;
+	on: boolean;
+	air: number;
+	hop: number;
+	high: number;
+	/** Since its last stroke (s) : its middle legs sweep back, then come forward again */
+	rowed: number;
+};
+
+/** A stroke of its middle legs : how long the push and the coming back take (s), how far back they go (its own size) */
+const ROW = { push: 0.1, back: 0.45, reach: 0.011 };
+
+/**
+ * How a skater goes, as they do : a stroke of its middle legs, a long dart, gliding on before it comes to rest ;
+ * a pause, a twitch round ; now and then a leap. `stroke` its speeds (m/s), `drag` how fast the water stops it (1/s),
+ * `pause` between strokes (s), `rest` the share of longer pauses and their length, `hops` the share of strokes that are
+ * leaps, their length (s) and height (m)
+ */
+const STRIDE = {
+	stroke: [0.55, 0.95],
+	drag: 3.4,
+	pause: [0.7, 1.6],
+	rest: { share: 0.2, length: [1.6, 3] },
+	twitch: 0.45,
+	hops: { share: 0.07, length: [0.18, 0.26], high: [0.008, 0.016] },
+	flee: { speed: [1.5, 1.85], strokes: 2 }
+} as const;
 
 class Striders {
 	public readonly mesh: Mesh;
 	private readonly list: Strider[] = [];
 	private readonly data = new Float32Array(MAX_STRIDERS * 4);
 	private readonly attribute = new InstancedBufferAttribute(this.data, 4);
+	/** How high each is off the water (m), in a leap */
+	private readonly lifts = new Float32Array(MAX_STRIDERS);
+	private readonly liftAttribute = new InstancedBufferAttribute(this.lifts, 1);
+	/** How far back its middle legs are swept (0 to 1), in a stroke */
+	private readonly rows = new Float32Array(MAX_STRIDERS);
+	private readonly rowAttribute = new InstancedBufferAttribute(this.rows, 1);
 	private wanted = 0;
 	public caster: NodeMaterial | null = null;
 
@@ -140,15 +189,34 @@ class Striders {
 		geometry.setAttribute('cornerY', new BufferAttribute(new Float32Array([-1, -1, 1, 1]), 1));
 		geometry.setIndex([0, 1, 2, 0, 2, 3]);
 		geometry.setAttribute('strider', this.attribute);
+		geometry.setAttribute('lift', this.liftAttribute);
+		geometry.setAttribute('row', this.rowAttribute);
 		geometry.instanceCount = MAX_STRIDERS;
 		this.mesh = new Mesh(geometry, this.material());
 		this.mesh.frustumCulled = false;
 		this.mesh.renderOrder = 2;
-		for (let i = 0; i < MAX_STRIDERS; i++) this.list.push({ x: 0, z: 0, vx: 0, vz: 0, heading: 0, turn: 0, next: 0, press: 0, fled: 0, on: false });
+		for (let i = 0; i < MAX_STRIDERS; i++) this.list.push({ wake: 0, x: 0, z: 0, vx: 0, vz: 0, heading: 0, turn: 0, next: 0, press: 0, fled: 0, on: false, air: 0, hop: 0, high: 0, rowed: 9 });
 	}
 
 	public setCount(count: number) {
 		this.wanted = count;
+	}
+
+	/** Until each may come in (s) : the pond coming to be, they arrive one by one from past the edges */
+	private readonly waits = new Float32Array(MAX_STRIDERS);
+
+	/** None on the water, none coming until `enter` */
+	public hold() {
+		this.list.forEach((s) => {
+			s.on = false;
+			s.press = 0;
+		});
+		this.waits.fill(Infinity);
+	}
+
+	/** They come in, one by one, from past the edges, after `delay` (s) */
+	public enter(delay: number) {
+		for (let i = 0; i < MAX_STRIDERS; i++) this.waits[i] = delay + i * 0.8 + Math.random() * 0.6;
 	}
 
 	/** Away from a point (the pointer near, a drop) : a quick stroke */
@@ -161,23 +229,41 @@ class Striders {
 			const d = Math.hypot(dx, dz);
 			if (d > reach) return;
 			s.heading = Math.atan2(dx, dz) + between(-0.5, 0.5);
-			s.fled = 0.5;
-			// (a long dart : well away from the pointer before it slows)
-			this.stroke(s, between(1.5, 1.95));
-			s.next = Math.max(s.next, 1.4);
+			// (off at once, in a leap or a burst of quick strokes : well away from the pointer)
+			this.stroke(s, between(...STRIDE.flee.speed), Math.random() < 0.4);
+			s.next = between(0.22, 0.3);
+			s.fled = STRIDE.flee.strokes;
 		});
 	}
 
-	private stroke(s: Strider, speed: number) {
+	/** A stroke of its middle legs : two small pushes on the water, a dart ; or a leap off it */
+	private stroke(s: Strider, speed: number, leap = false) {
 		s.vx = Math.sin(s.heading) * speed;
 		s.vz = Math.cos(s.heading) * speed;
-		s.next = between(0.5, 1.8);
-		// (its middle legs row : two small pushes on the water)
+		s.turn = s.heading - Math.atan2(Math.sin(s.heading - s.turn), Math.cos(s.heading - s.turn)) * 0.35;
+		const resting = Math.random() < STRIDE.rest.share;
+		s.next = resting ? between(...STRIDE.rest.length) : between(...STRIDE.pause);
+		s.rowed = 0;
 		const c = Math.cos(s.heading);
 		const n = Math.sin(s.heading);
 		[STRIDER_LEGS[2], STRIDER_LEGS[3]].forEach(([lx, ly]) => {
-			this.ripples.push(s.x + c * lx + n * ly, s.z - n * lx + c * ly, 0.007, -0.0007);
+			this.ripples.push(s.x + c * lx + n * ly, s.z - n * lx + c * ly, leap ? 0.015 : 0.013, leap ? -0.0022 : -0.0017);
 		});
+		if (leap) {
+			s.hop = between(...STRIDE.hops.length);
+			s.air = 0;
+			s.high = between(...STRIDE.hops.high);
+			// (it flies farther than it slides)
+			s.vx *= 0.75;
+			s.vz *= 0.75;
+		}
+	}
+
+	/** Where it is in a leap : 0 on the water, up to 1 at its height */
+	private lift(s: Strider) {
+		if (s.hop <= 0) return 0;
+		const t = s.air / s.hop;
+		return 4 * t * (1 - t);
 	}
 
 	/** Open water (it glides under the pads, the flowers, the fallen leaves : only the ice stops it) */
@@ -191,6 +277,10 @@ class Striders {
 			if (!s.on) {
 				if (!wanted) {
 					s.press = Math.max(0, s.press - delta * 2);
+					return;
+				}
+				if (this.waits[i] > 0) {
+					this.waits[i] -= delta;
 					return;
 				}
 				// (comes in from past an edge, toward the middle)
@@ -208,13 +298,38 @@ class Striders {
 				s.press = 1;
 			}
 			s.next -= delta;
-			s.fled = Math.max(0, s.fled - delta);
-			if (s.next <= 0) {
-				s.heading += between(-1.2, 1.2);
-				this.stroke(s, between(0.2, 0.45));
+			// (in a leap : through the air, unslowed, then down with a ring)
+			if (s.hop > 0) {
+				s.air += delta;
+				if (s.air >= s.hop) {
+					s.hop = 0;
+					this.ripples.push(s.x, s.z, 0.016, -0.0016);
+				}
 			}
-			// (gliding, slowed by the water)
-			const drag = Math.exp(-delta * 2.6);
+			if (s.next <= 0 && s.hop <= 0) {
+				if (s.fled > 1) {
+					// (fleeing : a burst of quick strokes, the same way)
+					s.fled -= 1;
+					s.heading += between(-0.25, 0.25);
+					this.stroke(s, between(...STRIDE.flee.speed) * 0.8);
+					if (s.fled > 1) s.next = between(0.22, 0.3);
+					// (its last stroke away : it may take fright again at once)
+					else s.fled = 0;
+				} else {
+					s.fled = 0;
+					// (a stroke, or now and then a twitch round on the spot)
+					if (Math.random() < 0.15) {
+						s.heading += between(-STRIDE.twitch, STRIDE.twitch) * 2;
+						s.next = between(...STRIDE.pause) * 0.7;
+						s.turn += Math.atan2(Math.sin(s.heading - s.turn), Math.cos(s.heading - s.turn)) * 0.6;
+					} else {
+						s.heading += between(-1.1, 1.1);
+						this.stroke(s, between(...STRIDE.stroke), Math.random() < STRIDE.hops.share);
+					}
+				}
+			}
+			// (on the water it glides on, slowing smoothly to a stop ; in the air, hardly slowed)
+			const drag = Math.exp(-delta * (s.hop > 0 ? 0.6 : STRIDE.drag));
 			s.vx *= drag;
 			s.vz *= drag;
 			const x = s.x + s.vx * delta;
@@ -228,13 +343,22 @@ class Striders {
 				s.vz *= -0.3;
 				s.next = Math.min(s.next, 0.15);
 			}
-			// (it turns to face where it glides : quickly, never at a snap)
+			s.rowed += delta;
+			// (gliding, its feet stir the water : faint rings trailing from them, fewer as it slows)
 			const speed = Math.hypot(s.vx, s.vz);
-			if (speed > 0.03) {
-				const aim = Math.atan2(s.vx, s.vz);
-				const off = Math.atan2(Math.sin(aim - s.turn), Math.cos(aim - s.turn));
-				s.turn += off * (1 - Math.exp(-delta * 10));
+			s.wake -= delta;
+			if (s.hop <= 0 && s.press > 0.5 && speed > 0.1 && s.wake <= 0) {
+				s.wake = 0.07;
+				const c = Math.cos(s.turn);
+				const n = Math.sin(s.turn);
+				const strength = -0.0008 * Math.min(1, speed / 0.6);
+				[STRIDER_LEGS[0], STRIDER_LEGS[1], STRIDER_LEGS[4], STRIDER_LEGS[5]].forEach(([lx, ly]) => {
+					this.ripples.push(s.x + c * lx + n * ly, s.z - n * lx + c * ly, 0.011, strength);
+				});
 			}
+			// (it turns to face where it goes : briskly, never at a snap)
+			const off = Math.atan2(Math.sin(s.heading - s.turn), Math.cos(s.heading - s.turn));
+			s.turn += off * (1 - Math.exp(-delta * 11));
 			s.press = wanted ? Math.min(1, s.press + delta * 2) : Math.max(0, s.press - delta * 2);
 			_c.set(s.x, 0, s.z);
 			// (the water froze under it : it is gone)
@@ -243,10 +367,18 @@ class Striders {
 		const slots = pu.striders.array as Vector4[];
 		this.list.forEach((s, i) => {
 			const press = s.on ? s.press : 0;
-			slots[i].set(s.x, s.z, s.turn, press);
+			const lift = this.lift(s);
+			// (off the water its feet press nothing : the dimples go, their shadows with them)
+			slots[i].set(s.x, s.z, s.turn, press * Math.max(0, 1 - lift * 3));
 			this.data.set([s.x, s.z, s.turn, press], i * 4);
+			this.lifts[i] = lift * s.high;
+			// (swept back in a quick push, brought forward again slowly as it glides)
+			const push = MathUtils.smoothstep(s.rowed, 0, ROW.push);
+			this.rows[i] = s.rowed < ROW.push ? push : 1 - MathUtils.smoothstep(s.rowed, ROW.push, ROW.push + ROW.back);
 		});
 		this.attribute.needsUpdate = true;
+		this.liftAttribute.needsUpdate = true;
+		this.rowAttribute.needsUpdate = true;
 	}
 
 	private material() {
@@ -260,24 +392,29 @@ class Striders {
 		const reach = 0.05 * STRIDER_SCALE;
 		const c = cos(s.z);
 		const n = sin(s.z);
-		const local = corner.mul(reach).mul(step01(s.w));
+		const lifted = attribute('lift', 'float');
+		// (in a leap it seems to come nearer : a little larger, as it rises)
+		const local = corner.mul(reach).mul(step01(s.w)).mul(lifted.mul(6).add(1));
 		const at = vec2(s.x, s.y);
 		// (just over the water, under all that floats : it passes beneath the pads, the flowers, the fallen leaves)
 		const height = this.ripples.heightAt(at as Vec2, true).max(0);
-		const world = vec3(at.x.add(c.mul(local.x)).add(n.mul(local.y)), height.add(0.001), at.y.sub(n.mul(local.x)).add(c.mul(local.y)));
+		// (never higher than the pads, even leaping : it always passes beneath them, never over a lily)
+		const world = vec3(at.x.add(c.mul(local.x)).add(n.mul(local.y)), height.add(0.001).add(lifted.min(0.0006)), at.y.sub(n.mul(local.x)).add(c.mul(local.y)));
 		material.positionNode = world;
 		const vLocal = varying(corner.mul(reach / STRIDER_SCALE));
+		const row = varying(attribute('row', 'float'));
 		const k = STRIDER_SCALE;
 
 		/** Its outline : the legs (thin, from the body to a knee, from the knee to the foot), the body, the head */
 		const shape = () => {
 			const p = vLocal as unknown as Vec2;
 			// Its legs : from the body to a knee, from the knee to the foot
-			const segment = (a: [number, number], b: [number, number]) => {
-				const pa = p.sub(vec2(...a));
-				const ba = vec2(b[0] - a[0], b[1] - a[1]);
+			// (the offset from the leg's axis kept : it rounds the leg, and how far along it, as it rises to its knee)
+			const segment = (a: Vec2, b: Vec2) => {
+				const pa = p.sub(a);
+				const ba = b.sub(a);
 				const t = clamp(dot(pa, ba).div(dot(ba, ba)), 0, 1);
-				return length(pa.sub(ba.mul(t)));
+				return { offset: pa.sub(ba.mul(t)) as Vec2, t };
 			};
 			const knees: [number, number][] = [
 				[0.005, 0.011],
@@ -296,8 +433,21 @@ class Striders {
 				[-0.0022, -0.002]
 			];
 			let legs = float(1) as Float;
+			let legOffset = vec2(0) as Vec2;
+			let rise = float(0) as Float;
 			STRIDER_LEGS.forEach(([x, y], i) => {
-				legs = min(legs, min(segment(roots[i], knees[i]), segment(knees[i], [x / k, y / k]))) as Float;
+				// (up from the body to its knee, high over the water, and down again to the foot)
+				// (its middle legs row : swept back in a stroke, its hind ones giving a little the other way)
+				const sweep = i === 2 || i === 3 ? -1 : i >= 4 ? 0.3 : 0;
+				const foot = vec2(x / k, y / k).add(vec2(0, row.mul(ROW.reach * sweep)));
+				const knee = vec2(...knees[i]).add(vec2(0, row.mul(ROW.reach * 0.45 * sweep)));
+				[segment(vec2(...roots[i]), knee), segment(knee, foot)].forEach(({ offset, t }, j) => {
+					const d = length(offset);
+					const nearer = d.lessThan(legs);
+					legOffset = select(nearer, offset, legOffset) as Vec2;
+					rise = select(nearer, j === 0 ? t : float(1).sub(t), rise) as Float;
+					legs = min(legs, d) as Float;
+				});
 			});
 			const body = length(p.sub(vec2(0, -0.002)).div(vec2(0.0036, 0.0135))).sub(1).mul(0.0036);
 			const head = length(p.sub(vec2(0, 0.0125)).div(vec2(0.0024, 0.003))).sub(1).mul(0.0024);
@@ -306,21 +456,57 @@ class Striders {
 			const legWidth = max(float(0.0009), aa.mul(0.8));
 			const legCover = smoothstep(legWidth.add(aa), legWidth.sub(aa), legs);
 			const bodyCover = smoothstep(aa, aa.negate(), min(body, head));
-			return { cover: max(legCover.mul(0.9), bodyCover), bodyCover, p };
+			// (a rounded relief : the body a low dome, the head a smaller one, each leg a slender rod)
+			const bodyR = length(p.sub(vec2(0, -0.002)).div(vec2(0.0036, 0.0135)));
+			const headR = length(p.sub(vec2(0, 0.0125)).div(vec2(0.0024, 0.003)));
+			const bodyGrad = p.sub(vec2(0, -0.002)).div(vec2(0.0036 * 0.0036, 0.0135 * 0.0135)).mul(0.0036 * 0.6);
+			const headGrad = p.sub(vec2(0, 0.0125)).div(vec2(0.0024 * 0.0024, 0.003 * 0.003)).mul(0.0024 * 0.6);
+			const onHead = headR.lessThan(bodyR);
+			const domeR = select(onHead, headR, bodyR).min(0.98);
+			const domeGrad = select(onHead, headGrad, bodyGrad) as Vec2;
+			// (low and broad : a dome too round shone like a bead)
+			const dome = vec3(domeGrad.x, sqrt(float(1).sub(domeR.mul(domeR))).mul(2.2), domeGrad.y);
+			const across = legOffset.div(legWidth.max(0.0001)).clamp(-0.97, 0.97);
+			// (flattened : a tube shaded too round read as plastic)
+			const rod = vec3(across.x.mul(0.45), sqrt(float(1).sub(dot(across, across)).max(0.03)).mul(1.4), across.y.mul(0.45));
+			const local = normalize(mix(rod, dome, bodyCover));
+			return { cover: max(legCover.mul(0.9), bodyCover), bodyCover, p, local, rise: rise.mul(float(1).sub(bodyCover)) };
 		};
 
 		material.fragmentNode = Fn(() => {
-			const { cover, bodyCover, p } = shape();
+			const { cover, bodyCover, p, local, rise } = shape();
 			If(cover.lessThan(0.01), () => {
 				Discard();
 			});
 			const stripe = smoothstep(0.0012, 0.0004, abs(p.x)).mul(bodyCover);
-			const albedo = mix(vec3(0.06, 0.05, 0.045), vec3(0.32, 0.29, 0.22), stripe.mul(0.5));
-			const sunlit = shadeAt(this.maps, positionWorld.xz as Vec2).mul(sunlightAt(positionWorld as unknown as Vec3, 0.006, 0.01));
+			// (a matte, velvety coat : grained, ringed down its abdomen, its thorax parted from it, darker along its sides)
+			const grain = texture(this.maps.noise, p.mul(260)).r.mul(0.55).add(texture(this.maps.noise, p.mul(90).add(0.31)).g.mul(0.45));
+			const rings = smoothstep(0.55, 1, sin(p.y.mul(2300)).abs()).mul(step(p.y, 0.003)).mul(0.25);
+			const waist = smoothstep(0.0009, 0, abs(p.y.sub(0.0035))).mul(0.35);
+			const sides = smoothstep(0.0012, 0.0034, abs(p.x)).mul(0.3);
+			const coat = grain.mul(0.5).add(0.75).mul(float(1).sub(rings.add(waist).add(sides).mul(bodyCover)));
+			const albedo = mix(vec3(0.075, 0.062, 0.05), vec3(0.3, 0.26, 0.19), stripe.mul(0.45)).mul(coat);
+			// (read well off itself : never its own legs dotting it with their shade)
+			const sunlit = shadeAt(this.maps, positionWorld.xz as Vec2).mul(sunlightAt(positionWorld as unknown as Vec3, 0.006, 0.04));
 			const toEye = normalize(cameraPosition.sub(positionWorld));
+			// (its relief turned with it on the water)
+			const angle = attribute('strider', 'vec4').z;
+			const normal = normalize(
+				vec3(cos(angle).mul(local.x).add(sin(angle).mul(local.z)), local.y, cos(angle).mul(local.z).sub(sin(angle).mul(local.x)))
+			) as Vec3;
 			const half = normalize(pu.sunDirection.add(toEye));
-			const shine = pow(saturate(half.y), 30).mul(0.6).mul(sunlit);
-			const lit = albedo.mul(pu.sunColor.mul(sunlit.mul(0.25)).add(pu.skyZenith.mul(0.5))).add(pu.sunColor.mul(shine.mul(bodyCover).mul(0.12)));
+			// (its fine hairs : no gloss, a faint velvet catching the light at its edges, a broad dull sheen)
+			const velvet = pow(float(1).sub(saturate(dot(normal, toEye))), 3).mul(0.5);
+			const shine = pow(saturate(dot(normal, half)), 5).mul(sunlit).mul(0.25).add(velvet.mul(sunlit.mul(0.6).add(0.4)));
+			const diffuse = saturate(dot(normal, pu.sunDirection).mul(0.8).add(0.2));
+			// (its legs a dark, dull brown, a shade paler up toward its knees, darker at its joints and feet ; grained too)
+			const joint = smoothstep(0.12, 0, rise.sub(1).abs()).add(smoothstep(0.1, 0, rise)).mul(0.35);
+			const legTone = mix(albedo, vec3(0.05, 0.04, 0.032).mul(grain.mul(0.5).add(0.75)), float(1).sub(bodyCover))
+				.mul(rise.mul(0.2).add(0.9))
+				.mul(float(1).sub(joint.mul(float(1).sub(bodyCover))));
+			const lit = legTone
+				.mul(pu.sunColor.mul(sunlit.mul(diffuse).mul(0.32)).add(pu.skyZenith.mul(normal.y.mul(0.2).add(0.18))))
+				.add(pu.sunColor.mul(0.5).add(pu.skyZenith.mul(0.5)).mul(shine.mul(0.05)));
 			return vec4(grade(lit as Vec3), cover);
 		})();
 		this.caster = casterMaterial(material.positionNode ?? undefined, () => {
@@ -824,6 +1010,15 @@ export class PondFauna {
 	private season: Season = 'spring';
 	private nextFlier = 3;
 	private camera: PerspectiveCamera | null = null;
+
+	/** The pond coming to be : no skater yet */
+	public hold() {
+		this.striders.hold();
+	}
+
+	public enter(delay: number) {
+		this.striders.enter(delay);
+	}
 
 	constructor(
 		ripples: Ripples,

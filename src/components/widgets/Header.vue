@@ -153,6 +153,12 @@ const isInteractionToggled = computed<boolean>({
 // Composables :
 useTrap(interactionsRef, { model: isInteractionToggled, escapeDeactivates: true });
 watch(isInteractionToggled, (open) => document.body.classList.toggle('has-panel-open', open));
+// (leaving for another page : the menu closes, wherever the visit goes)
+const closeMenu = () => {
+	if (isMenuToggled.value) isMenuToggled.value = false;
+};
+onMounted(() => document.addEventListener('astro:before-preparation', closeMenu));
+onUnmounted(() => document.removeEventListener('astro:before-preparation', closeMenu));
 
 // Methods :
 const toggleContact = () => {
@@ -301,9 +307,13 @@ watch(isContactToggled, (val) => {
 	if (!val) contactFormId.value = undefined;
 });
 
-watch([isContactToggled, isMenuToggled], async ([contactVal, menuVal], [oldContact, oldMenu]) => {
+/** The panels' state last drawn : asked to change while it was moving, the header catches up once it has stopped */
+let drawn: [boolean, boolean] = [false, false];
+
+const animateHeader = async ([contactVal, menuVal]: [boolean, boolean], [oldContact, oldMenu]: [boolean | undefined, boolean | undefined]) => {
 	if (isAnimating.value) return;
 	isAnimating.value = true;
+	drawn = [contactVal, menuVal];
 
 	if (tlHeader) {
 		tlHeader.getChildren(true, true, true).forEach((tween) => {
@@ -451,8 +461,13 @@ watch([isContactToggled, isMenuToggled], async ([contactVal, menuVal], [oldConta
 		console.error('Header animation error:', e);
 	} finally {
 		isAnimating.value = false;
+		// (closed or opened while it moved, the menu leaving with the page for one : never left half open)
+		const now: [boolean, boolean] = [isContactToggled.value, isMenuToggled.value];
+		if (now[0] !== drawn[0] || now[1] !== drawn[1]) void animateHeader(now, drawn);
 	}
-});
+};
+
+watch([isContactToggled, isMenuToggled], (now, was) => animateHeader(now, was));
 
 // Events :
 useEventListener('scroll', () => {

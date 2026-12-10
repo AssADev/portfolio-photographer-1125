@@ -28,6 +28,7 @@ import {
 	vec4
 } from 'three/tsl';
 
+import { GRASS } from './config';
 import { RESTING_RHYTHM, glowsOf, graded } from './dusk';
 import {
 	AddEquation,
@@ -60,6 +61,8 @@ export const SEASON_BAND = 4.5;
 
 export const u = {
 	time: uniform(0),
+	/** The lawn's height, a share of `GRASS.length` (what lies on it follows) */
+	grassHeight: uniform(GRASS.height),
 	windTravel: uniform(0),
 	windStrength: uniform(1),
 	windDirection: uniform(new Vector2(1, 0)),
@@ -179,6 +182,16 @@ export const seasonShare = (ground: Vec2) => {
 /** Wider than the season's front, so each leaf has time to come down (× SEASON_BAND) */
 export const FALL_BAND = 2.2;
 
+/**
+ * The season's front as the flowers see it : on the same front, but as wide as the leaves' fall, each flower a little
+ * early or late (`jitter`, 0 to 1) : they close slowly, one here, one there, and the new ones open as slowly
+ */
+export const bloomShare = (ground: Vec2, jitter: Float) => {
+	const ragged = sampleNoise(ground.mul(0.09)).r.sub(0.5).mul(3);
+	const distance = length(ground.sub(u.frontOrigin)).add(ragged).add(jitter.sub(0.5).mul(SEASON_BAND * 0.8));
+	return smoothstep(u.front, u.front.add(SEASON_BAND * FALL_BAND), distance);
+};
+
 export const seasonFall = (ground: Vec2) => {
 	const ragged = sampleNoise(ground.mul(0.09)).r.sub(0.5).mul(3);
 	const distance = length(ground.sub(u.fallOrigin)).add(ragged);
@@ -187,7 +200,8 @@ export const seasonFall = (ground: Vec2) => {
 
 export const seasonValue = <K extends SeasonKey>(key: K, share: Float) => {
 	const { from, to } = seasonUniforms[key];
-	return mix(from, to, share) as unknown as K extends 'root' | 'mid' | 'tip' | 'dry' | 'soil' ? Vec3 : Float;
+	const value = mix(from, to, share);
+	return (key === 'length' ? value.mul(u.grassHeight) : value) as unknown as K extends 'root' | 'mid' | 'tip' | 'dry' | 'soil' ? Vec3 : Float;
 };
 
 export const snowAt = (ground: Vec2, share: Float) => {

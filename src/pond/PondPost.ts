@@ -1,10 +1,11 @@
-import { Fn, abs, exp, float, log, max, min, mix, pass, saturate, screenSize, screenUV, smoothstep, step, texture, uniform, vec2, vec3, vec4 } from 'three/tsl';
-import { type Camera, DataTexture, LinearMipmapLinearFilter, NoColorSpace, RenderPipeline, RepeatWrapping, type Scene, TextureLoader, type WebGPURenderer } from 'three/webgpu';
+import { Fn, abs, exp, float, length, log, max, min, mix, pass, renderOutput, saturate, screenSize, screenUV, smoothstep, step, texture, uniform, vec2, vec3, vec4 } from 'three/tsl';
+import { type Camera, DataTexture, Vector2, LinearMipmapLinearFilter, NoColorSpace, RenderPipeline, RepeatWrapping, type Scene, TextureLoader, type WebGPURenderer } from 'three/webgpu';
 
 import { Frost } from '../garden/post/Frost';
 import type { Vec2, Vec3 } from '../garden/shared';
 
 import { pu } from './looks';
+import { SHORE } from './shore';
 import type { PondMaps } from './water';
 
 /** The winter frost on the lens, as the garden's (lengths in 1080p px) : ice creeping in from the edges, wiped by the pointer */
@@ -46,6 +47,11 @@ export class PondPost {
 	public readonly frost = new Frost();
 	private readonly ice = texture(NO_ICE);
 	private readonly iceLevel = uniform(0);
+	/** 1 : shown inside the round, -1 : outside it, 0 : all of it */
+	public readonly shoreMode = uniform(0);
+	/** The round's middle (screen uv, y down) and its front (screen heights) */
+	public readonly shoreCenter = uniform(new Vector2(0.5, 0.5));
+	public readonly shoreFront = uniform(-1);
 
 	constructor(renderer: WebGPURenderer, scene: Scene, camera: Camera, maps: PondMaps) {
 		const source = pass(scene, camera).getTextureNode();
@@ -103,13 +109,24 @@ export class PondPost {
 					.add(pu.skyHorizon.mul(FROST.light))
 					.mul(vec3(...FROST.tint));
 				const frosted = mix(seen, scattered, veil).add(scattered.mul(scratches)) as Vec3;
-				return vec4(frosted, float(1));
+				// (two sizes of wandering : wide bays, and a finer fraying along them)
+				const wander = texture(maps.noise, p.div(SHORE.wide))
+					.r.sub(0.5)
+					.mul(SHORE.ragged * 1.45)
+					.add(texture(maps.noise, p.div(SHORE.fine).add(vec2(0.37, 0.61))).g.sub(0.5).mul(SHORE.ragged * 0.55));
+				const place = length(screen.sub(this.shoreCenter).mul(vec2(aspect, 1))).add(wander);
+				const inside = smoothstep(this.shoreFront.add(SHORE.soft), this.shoreFront.sub(SHORE.soft), place);
+				const shown = mix(float(1), mix(inside.oneMinus(), inside, step(0, this.shoreMode)), abs(this.shoreMode));
+				// (the canvas is see-through : its colour weighed by how much of it shows)
+				const out = renderOutput(vec4(frosted, 1));
+				return vec4(out.rgb.mul(shown), shown);
 			})()
 		);
+		this.pipeline.outputColorTransform = false;
 	}
 
 	public get active() {
-		return this.amount.value > 0.001;
+		return this.amount.value > 0.001 || this.shoreMode.value !== 0;
 	}
 
 	public setSize(width: number, height: number, pixelRatio: number) {

@@ -79,8 +79,45 @@ const parts = () => {
 const together = (bar: HTMLElement, content: HTMLElement) =>
 	bar.offsetWidth / 2 + parseFloat(getComputedStyle(content).columnGap || '0');
 
+/**
+ * The initials apart by `share` (0 together, 1 at their places) : the bar between them always the same gap from each,
+ * the gap they keep from it at rest ; it shows only once there is room for it
+ */
+const spread = ({ content, left, right, bar }: NonNullable<ReturnType<typeof parts>>, share: number) => {
+	const gap = parseFloat(getComputedStyle(content).columnGap || '0');
+	const offset = together(bar, content);
+	gsap.set(left, { x: offset * (1 - share) });
+	gsap.set(right, { x: -offset * (1 - share) });
+	gsap.set(bar, { scaleX: Math.max(0, (offset * share - gap) / Math.max(bar.offsetWidth / 2, 1)) });
+};
+
+/**
+ * Resolves on the first calm frames (two in a row under `CALM` ms), or after `CALM_WAIT` ms whatever : the page starting
+ * holds the first frames up, and an entrance played through them is skipped
+ */
+const CALM = 40;
+const CALM_WAIT = 900;
+const calm = () =>
+	new Promise<void>((resolve) => {
+		const since = performance.now();
+		let last = since;
+		let quiet = 0;
+		const tick = (now: number) => {
+			quiet = now - last < CALM ? quiet + 1 : 0;
+			last = now;
+			if (quiet >= 2 || now - since > CALM_WAIT) resolve();
+			else requestAnimationFrame(tick);
+		};
+		requestAnimationFrame(tick);
+	});
+
+/** gsap's own : a frame over 500 ms counts as 33 ms */
+const LAG = { default: [500, 33], entrance: [50, 20] } as const;
+
 /** The initials part, the first to the left, the second to the right : the bar shows between them */
-const part = () => {
+const part = async () => {
+	// (hidden until then : never shown still, then played)
+	if (!reducedMotion()) await calm();
 	const elements = parts();
 	if (!elements) return;
 	const { content, left, right, bar } = elements;
@@ -95,11 +132,12 @@ const part = () => {
 		fill();
 		return;
 	}
+	// (a long frame while they come in does not skip them on : their entrance is seen whole, slowed at worst)
+	gsap.ticker.lagSmoothing(...LAG.entrance);
 	parting = gsap
-		.timeline({ delay: 0.15 })
+		.timeline({ delay: 0.15, onComplete: () => gsap.ticker.lagSmoothing(...LAG.default) })
 		.from([left, right], { autoAlpha: 0, yPercent: 30, duration: 0.7, ease: 'power3.out', stagger: 0.08 }, 0)
-		.to([left, right], { x: 0, duration: 1.1, ease: 'power3.inOut' }, 0.45)
-		.to(bar, { scaleX: 1, duration: 1.1, ease: 'power3.inOut' }, 0.45)
+		.to({ share: 0 }, { share: 1, duration: 1.1, ease: 'power3.inOut', onUpdate() { spread(elements, this.targets()[0].share); } }, 0.45)
 		.add(fill, 0.75);
 };
 
@@ -202,12 +240,9 @@ const close = () => {
 	const elements = parts();
 	const container = containerRef.value;
 	if (!elements || !container) return end();
-	const { content, left, right, bar } = elements;
-	const offset = together(bar, content);
+	const { left, right } = elements;
 	gsap.timeline({ onComplete: end })
-		.to(bar, { scaleX: 0, duration: 0.75, ease: 'power3.inOut' }, 0)
-		.to(left, { x: offset, duration: 0.75, ease: 'power3.inOut' }, 0)
-		.to(right, { x: -offset, duration: 0.75, ease: 'power3.inOut' }, 0)
+		.to({ share: 1 }, { share: 0, duration: 0.75, ease: 'power3.inOut', onUpdate() { spread(elements, this.targets()[0].share); } }, 0)
 		.add(open, 0.55)
 		.to([left, right], { autoAlpha: 0, yPercent: -30, duration: 0.5, ease: 'power2.in', stagger: 0.05 }, 0.7)
 		.to(container, { autoAlpha: 0, duration: 0.6, ease: 'sine.inOut' }, 0.85);
@@ -220,6 +255,9 @@ const animateOut = () => {
 	const { items, status, visible, landing, meadow, backdrop } = $garden.get();
 	const live = !!items?.length && status === 'ready' && visible && !!landing && !meadow && !reducedMotion();
 	const stage = !live && backdrop && !!document.querySelector('.project-stage') && !reducedMotion();
+	// (the page shown already, under the paper while the bar ends : the canvas has been on the screen for a while once
+	// the paper clears, never seen through it on its very first frame, a blink)
+	if (live || stage) showApp();
 	gsap.to(progress, {
 		value: 1,
 		duration: 0.5,
@@ -284,7 +322,7 @@ onMounted(() => {
 	scrollTo(0, 0);
 	$global.setKey('lockScroll', true);
 	$global.setKey('isSiteLoaded', false);
-	part();
+	void part();
 	// Its bar as wide as the garden's first print leaves it, as soon as that is known (and should the screen change)
 	unsubscribers.push($garden.subscribe(({ landing }) => fit(landing)));
 
@@ -306,6 +344,7 @@ onUnmounted(() => {
 	clearTimeout(giveUp);
 	progressTween?.kill();
 	parting?.kill();
+	gsap.ticker.lagSmoothing(...LAG.default);
 });
 </script>
 

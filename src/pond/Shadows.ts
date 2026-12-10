@@ -1,4 +1,4 @@
-import { Fn, clamp, float, floor, ivec2, positionWorld, textureLoad, uniform, vec2, vec4 } from 'three/tsl';
+import { Fn, clamp, float, floor, ivec2, max, mix, positionWorld, smoothstep, textureLoad, uniform, vec2, vec4 } from 'three/tsl';
 import {
 	Color,
 	DataTexture,
@@ -67,7 +67,10 @@ export const sunlightAt = (world: Vec3, soft: number | Float = 0.012, bias: numb
 		const stored = textureLoad(shadowMap, ivec2(texel)).r;
 		lit = lit.add(stored.greaterThan(depth).select(float(1), float(0))) as Float;
 	});
-	return lit.div(TAPS.length) as Float;
+	// (past the map's edge, nothing known : full light, reached smoothly ; never its last texels streaked on, nor a line)
+	const centred = clip.xy.abs();
+	const known = smoothstep(1, 0.8, max(centred.x, centred.y));
+	return mix(float(1), lit.div(TAPS.length), known) as Float;
 };
 
 /** A caster's material : its own shape (`position`, world ; none : its geometry's), drawn as its distance from the sun */

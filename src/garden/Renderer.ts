@@ -4,6 +4,8 @@ type RendererOptions = {
 	canvas: HTMLCanvasElement;
 	/** The device of the preflight (`probeGPU`) */
 	device: GPUDevice;
+	/** See-through where it draws so (the pond, opening over the lawn) */
+	alpha?: boolean;
 };
 
 /**
@@ -16,11 +18,11 @@ export class Renderer extends ThreeRenderer {
 	/** The GPU's own timings are read (not everywhere : a feature of the device) */
 	public readonly timed: boolean;
 
-	constructor({ canvas, device }: RendererOptions) {
+	constructor({ canvas, device, alpha = false }: RendererOptions) {
 		const parameters = {
 			canvas,
 			device,
-			alpha: false,
+			alpha,
 			antialias: false,
 			powerPreference: 'high-performance' as const,
 			// (how long the GPU takes over a frame : the garden keeps its resolution within what it can draw)

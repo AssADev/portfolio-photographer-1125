@@ -77,6 +77,10 @@ const STRIDE = 22;
 const NEVER = 1e9;
 /** A part on no stalk */
 const NO_ANCHOR: V4 = [0, 0, 0, 0];
+/** How wide a flat leaf is where it leaves the water, of its width : its sheath, under the water, as wide */
+const SHEATH = 0.6;
+/** How dark a clump is at its foot, where it leaves the water (and its stems just under it) */
+const BASE_SHADE = 0.6;
 /** The layer of the stems under the water */
 const STEMS = 4;
 /**
@@ -101,7 +105,7 @@ const PAD_STACK = 0.002;
  * The leaves fallen on the water, swept by the pointer as on the lawn : how far from its way it reaches them (m), how
  * fast it sends them at most (m/s), how soon the water stops them (1/s), how much of a leaf's length keeps the others off
  */
-const SWEEP = { reach: 0.07, fastest: 0.55, drag: 1.5, body: 0.42 };
+const SWEEP = { reach: 0.08, fastest: 0.32, drag: 1.05, body: 0.42, ease: 0.3 };
 /** A fallen leaf afloat : which part it is in the leaves' layer, where, how fast it glides, how far it keeps the others */
 type Loose = { index: number; x: number; z: number; vx: number; vz: number; r: number };
 const between = (a: number, b: number) => a + (b - a) * random();
@@ -398,6 +402,26 @@ export class Flora {
 		});
 	}
 
+	/** The pond coming to be : its plants not there yet */
+	public hold() {
+		const generation = this.generations[this.current];
+		gsap.killTweensOf(generation.growth);
+		generation.setGrowth(0);
+	}
+
+	/** Its plants come up, one here, one there : their stems first, then their leaves, their flowers */
+	public unfold(delay: number) {
+		const generation = this.generations[this.current];
+		gsap.killTweensOf(generation.growth);
+		gsap.to(generation.growth, {
+			value: 1,
+			duration: 6,
+			delay,
+			ease: 'sine.out',
+			onUpdate: () => generation.setGrowth(generation.growth.value)
+		});
+	}
+
 	/** A held click : a plant of the season grows there (none where one already floats) */
 	public sprout(season: Season, x: number, z: number, time: number) {
 		const generation = this.generations[this.current];
@@ -406,12 +430,17 @@ export class Flora {
 		if (living.length >= SPROUT.most) this.wither(generation, living[0], time);
 		if (living.some((plant) => Math.hypot(plant.x - x, plant.z - z) < SPROUT.apart)) return false;
 		if (generation.pads.some(([px, pz, size]) => Math.hypot(px - x, pz - z) < size * 1.2)) return false;
+		this.target = generation;
 		// (mostly lilies, the pond kept readable ; every fourth, the next of the season's other plants, in turn : all of them
 		// come up, as the lawn's flowers do)
 		const [lily, ...others] = sproutsOf(season);
 		const n = this.sown++;
 		const recipe = n % SPROUT.lilies === SPROUT.lilies - 1 && others.length ? others[Math.floor(n / SPROUT.lilies) % others.length] : lily;
-		this.target = generation;
+		const room = FOOTPRINTS.get(recipe) ?? 0;
+		if (room && this.crowded(x, z, room)) {
+			this.sown--;
+			return false;
+		}
 		this.born = Math.max(time, 0.001);
 		this.stalks = [];
 		seed = (Math.random() * 1e9) | 0;
@@ -419,6 +448,7 @@ export class Flora {
 		const counts = generation.layers.map((layer) => layer.count);
 		const laid = [generation.perches.length, generation.pads.length, generation.crowns.length];
 		recipe(this, x, z);
+		if (room) generation.crowns.push([x, z, room]);
 		this.born = 0;
 		// (whole or not at all ; and something of it seen, never a stem alone where no leaf found room)
 		const bare = generation.layers[0].count === counts[0] && generation.layers[1].count === counts[1];
@@ -510,7 +540,7 @@ export class Flora {
 		generation.season = season;
 		const area = (STRIP.x[1] - STRIP.x[0]) * (STRIP.z[1] - STRIP.z[0]);
 		// (each kind where it grows : the floating ones in the deep, the others in the shallows)
-		const place = (perSquareMetre: number, deep: boolean, plant: (x: number, z: number) => void) => {
+		const place = (perSquareMetre: number, deep: boolean, plant: (x: number, z: number) => boolean) => {
 			const count = Math.round(area * perSquareMetre);
 			let tries = 0;
 			let made = 0;
@@ -520,15 +550,20 @@ export class Flora {
 				const z = between(STRIP.z[0], STRIP.z[1]);
 				const depth = depthAt(x, z);
 				if (deep ? depth < 0.5 : depth > 0.42) continue;
-				plant(x, z);
+				// (never in another plant : a clump where pads float, a pad where a clump stands)
+				if (!plant(x, z)) continue;
 				made++;
 			}
 		};
 		SEASON_RECIPES[season].forEach(([density, deep, recipe]) =>
 			place(density, deep, (x, z) => {
+				const room = FOOTPRINTS.get(recipe) ?? 0;
+				if (room && this.crowded(x, z, room)) return false;
 				this.plantRandom = random();
 				this.stalks = [];
 				recipe(this, x, z);
+				if (room) this.target.crowns.push([x, z, room]);
+				return true;
 			})
 		);
 		// (the fallen leaves laid apart from the start : none lies over another or a pad, nothing drifts as it opens)
@@ -548,7 +583,7 @@ export class Flora {
 		if (!floating && shape <= 1) this.target.crowns.push([x, z, size]);
 		if (pad) {
 			this.target.pads.push([x, z, size, y, cup]);
-			this.stem(x, z, 0.0022, vein, true);
+			this.stem(x, z, 0.0022, vein, true, true);
 		}
 	}
 
@@ -580,8 +615,8 @@ export class Flora {
 	}
 
 	/** Its stem, from the bottom up to the water's face (seen through the water) */
-	private stem(x: number, z: number, radius: number, color: [number, number, number], floating = false) {
-		this.target.layers[STEMS].push([x, depthAt(x, z), z, radius], [floating ? 1 : 0, 0, 0, random()], [color[0] * 0.8, color[1] * 0.8, color[2] * 0.7, 0], [0, 0, 0, 0], this.birth);
+	private stem(x: number, z: number, radius: number, color: [number, number, number], floating = false, round = false, yaw = 0) {
+		this.target.layers[STEMS].push([x, depthAt(x, z), z, radius], [floating ? 1 : 0, round ? 1 : 0, yaw, random()], [color[0], color[1], color[2], 0], [0, 0, 0, 0], this.birth);
 	}
 
 	/** A flower afloat at (x, z), `reach` wide : no other plant's pad is laid through it */
@@ -590,16 +625,28 @@ export class Flora {
 	}
 
 	/** Whether a pad of `size` at (x, z) would lie mostly over others already there (a light overlap is fine) */
-	public crowded(x: number, z: number, size: number) {
+	/** Whether (x, z) lies within `margin` of a pad's rim, or inside it */
+	public onPad(x: number, z: number, margin = 0) {
+		return this.target.pads.some(([px, pz, ps]) => Math.hypot(px - x, pz - z) < ps + margin);
+	}
+
+	/** (`ownFrom` : the pads from there on are the plant's own, not counted) */
+	public crowded(x: number, z: number, size: number, ownFrom = Infinity) {
 		const near = ([px, pz, ps]: number[]) => Math.hypot(px - x, pz - z) < (ps + size) * 0.85;
-		return this.target.pads.some(near) || this.target.crowns.some(near);
+		return this.target.pads.some((pad, i) => i < ownFrom && near(pad)) || this.target.crowns.some(near);
+	}
+
+	/** How many pads are laid so far */
+	public get padCount() {
+		return this.target.pads.length;
 	}
 
 	/** A blade (shape : 0 sword, 1 round stem, 2 grass, 3 stalk) leaning toward `yaw` by `lean` */
 	public blade(x: number, z: number, yaw: number, height: number, width: number, lean: number, shape: number, root: [number, number, number], tip: [number, number, number], twist = 0, floating = false) {
 		if (!floating) {
-			// (under the water a leaf is its narrow sheath, not its whole blade)
-			this.stem(x, z, Math.max(width * 0.16, 0.0022), root);
+			// (under the water it goes on as it comes out of it : a round stem whole, a flat leaf as wide as its base, which
+			// narrows into its sheath ; the same width either side of the face)
+			this.stem(x, z, Math.max(width * (shape === 1 || shape === 3 ? 0.5 : SHEATH * 0.5), 0.0022), root, false, shape === 1 || shape === 3, yaw);
 			this.stalks.push({ x, z, height, lean, yaw });
 		}
 		this.target.layers[1].push([x, floating ? 0.004 : 0, z, yaw], [height, width, lean, random()], [...root, shape + (floating ? 10 : 0)], [...tip, twist], this.birth);
@@ -665,9 +712,13 @@ export class Flora {
 			const age = pu.time.sub(mark.z).max(0);
 			const away = base.sub(mark.xy);
 			const distance = away.length().max(0.001);
-			const near = smoothstep(0.15, 0.02, distance);
-			// (gone before its slot is taken again : no jolt)
-			const response = exp(age.mul(-2.2)).mul(sin(age.mul(6))).mul(smoothstep(TRAIL_LIFE, TRAIL_LIFE * 0.6, age));
+			const near = smoothstep(0.22, 0, distance).pow(1.5);
+			// (eased in, slow, a soft swing back : the water's drag, never a jolt ; gone before its slot is taken again)
+			const response = float(1)
+				.sub(exp(age.mul(-5)))
+				.mul(exp(age.mul(-1.3)))
+				.mul(sin(age.mul(2.4).add(0.35)))
+				.mul(smoothstep(TRAIL_LIFE, TRAIL_LIFE * 0.6, age));
 			const toward = way.mul(0.65).add(away.div(distance).mul(0.35));
 			total = total.add(toward.mul(near.mul(response).mul(mark.w))) as Vec2;
 		}
@@ -687,7 +738,7 @@ export class Flora {
 
 	/** The ripples passing : the floating ones carried a little to and fro, the tall ones rocked at their foot */
 	private carried(slope: Vec2, height: Float, floating: Float) {
-		return slope.mul(floating.mul(-0.05).add(height.min(0.6).mul(-0.3).mul(float(1).sub(floating)))) as Vec2;
+		return slope.mul(floating.mul(-0.03).add(height.min(0.6).mul(-0.2).mul(float(1).sub(floating)))) as Vec2;
 	}
 
 	/** How grown a part is : with its season (each its own moment), or since it sprouted */
@@ -705,7 +756,8 @@ export class Flora {
 		const depth = a0.y;
 		const foot = vec3(a0.x, 0, a0.z);
 		const toEye = cameraPosition.sub(foot);
-		const right = normalize(vec3(toEye.z, 0, toEye.x.negate()));
+		// (a round stem faces the eye ; a flat leaf's sheath turned as its blade is where it leaves the water)
+		const right = normalize(mix(vec3(cos(a1.z), 0, sin(a1.z).negate()), vec3(toEye.z, 0, toEye.x.negate()), a1.y));
 		// (swayed a little by the slow water, the more the higher)
 		const phase = pu.time.mul(0.55).add(a1.w.mul(6.28));
 		// (held at both ends : at the bottom by its root, at the face by the plant it bears, so it meets it there)
@@ -727,19 +779,28 @@ export class Flora {
 		const vAlong = varying(along);
 		const vSide = varying(side);
 		const vColor = varying(a2.xyz);
+		const vRound = varying(a1.y);
 		material.fragmentNode = Fn(() => {
 			const toEyeHere = normalize(cameraPosition.sub(positionWorld));
 			const down = max(toEyeHere.y, 0.2);
 			const sunY = max(pu.sunDirection.y, 0.2);
 			const path = vDepth.div(down).add(vDepth.div(sunY));
 			const through = exp(pu.absorb.mul(path).negate());
-			const deep = float(1).sub(exp(vDepth.div(down).mul(-1.6)));
+			// (the water's own colour over it only as it goes down : just under the face, the stem as it is above it)
+			const deep = float(1).sub(exp(vDepth.div(down).mul(-1.6))).mul(smoothstep(0, 0.2, vDepth as unknown as Float));
 			const round = float(1).sub(vSide.mul(vSide)).mul(0.45).add(0.55);
-			const light = pu.sunColor.mul(sunY.mul(0.8)).add(pu.skyZenith.mul(0.7));
-			// (how much of it the water lets through : clear near the face, lost into the water deeper down)
-			// (and its root lost in the silt : it fades out near the bottom, never cut off there)
-			const seen = exp(vDepth.mul(-1.5)).mul(0.85).mul(smoothstep(0, 0.45, vAlong as unknown as Float));
-			return vec4(vColor.mul(light).mul(round).mul(through).add(pu.scatter.mul(deep).mul(2.2)), seen);
+			// (lit as the part out of the water is where it leaves it, as dark at its foot : one stem across the face)
+			const foot = mix(float(BASE_SHADE), float(1), vRound);
+			const light = pu.sunColor
+				.mul(sunY.mul(0.24))
+				.add(pu.skyZenith.mul(0.45).add(pu.skyHorizon.mul(0.45)).add(vec3(0.1, 0.13, 0.2).mul(pu.night)).mul(0.8).mul(foot));
+			// (how much of it the water lets through : whole at the face, as the part above it ; lost into the water deeper
+			// down, and its root lost in the silt : it fades out near the bottom, never cut off there)
+			const seen = exp(vDepth.mul(-1.5))
+				.mul(mix(float(0.85), float(1), smoothstep(0.85, 1, vAlong as unknown as Float)))
+				.mul(smoothstep(0, 0.45, vAlong as unknown as Float));
+			// (the sky the face mirrors over it lightens it : darker here, it reads as the same green as above)
+			return vec4(vColor.mul(light).mul(round).mul(through).mul(0.62).add(pu.scatter.mul(deep).mul(2.2)), seen);
 		})();
 		return material;
 	}
@@ -912,7 +973,8 @@ export class Flora {
 			.add(this.carried(ride.slope, height, floating).mul(bend));
 		const spine = vec3(base.x.add(out.x).add(swayed.x), base.y.add(y).add(ride.height.mul(floating)), base.z.add(out.y).add(swayed.y));
 		// Its width along it : a sword's, a stem's, a blade of grass'
-		const sword = float(1).sub(pow(t, 3)).mul(min(t.mul(10), 1));
+		// (out of the water a sword leaf starts as wide as its sheath under it, never from a point)
+		const sword = float(1).sub(pow(t, 3)).mul(mix(float(SHEATH), float(1), min(t.mul(10), 1)));
 		const stem = float(1).sub(t.mul(0.35));
 		const grass = pow(float(1).sub(t), 0.8);
 		// (thin while it is short : coming up or going back into the water, never a stub as wide as the grown blade)
@@ -941,7 +1003,8 @@ export class Flora {
 			// (round stems shaded round)
 			color = color.mul(mix(float(1), float(1).sub(abs(vSide as unknown as Float)).mul(0.5).add(0.6), is(1).add(is(3)))) as Vec3;
 			// (darker down in the clump : less sky reaches there)
-			const open = mix(float(0.55), float(1), smoothstep(0, 0.6, tt));
+			// (a round stem standing alone not so : where it leaves the water, as dark as it is just under it)
+			const open = mix(mix(float(BASE_SHADE), float(1), smoothstep(0, 0.6, tt)), float(1), is(1).add(is(3)).mul(smoothstep(0, 0.3, tt).mul(0.5).add(0.5)));
 			const lit = this.light(color, normalize(vNormal as unknown as Vec3), positionWorld as unknown as Vec3, float(0.45), float(0.12), open);
 			return vec4(grade(lit), 1);
 		})();
@@ -1095,10 +1158,14 @@ export class Flora {
 			if (near <= 0) continue;
 			const [sx, sz] = away > 1e-5 ? [ax / away, az / away] : [0, 0];
 			const kick = push * Math.min(1, near * 1.6);
-			// (never slowed by it : a leaf already gliding faster keeps its pace)
+			// (eased toward the pointer's pace, never set to it at once : the water holds it back, it sets off smoothly ; a
+			// leaf already gliding faster keeps its pace)
 			const vx = (wx * 0.75 + sx * 0.4) * kick;
 			const vz = (wz * 0.75 + sz * 0.4) * kick;
-			if (Math.hypot(vx, vz) > Math.hypot(leaf.vx, leaf.vz)) [leaf.vx, leaf.vz] = [vx, vz];
+			if (Math.hypot(vx, vz) > Math.hypot(leaf.vx, leaf.vz)) {
+				leaf.vx += (vx - leaf.vx) * SWEEP.ease;
+				leaf.vz += (vz - leaf.vz) * SWEEP.ease;
+			}
 		}
 	}
 
@@ -1185,6 +1252,7 @@ const lily =
 		const count = Math.round(between(...options.pads));
 		const reach = Math.sqrt(count) * 0.13;
 		const laid: [number, number, number][] = [];
+		const ownFrom = flora.padCount;
 		for (let i = 0, tries = 0; i < count && tries < count * 8; tries++) {
 			const a = random() * Math.PI * 2;
 			const d = Math.sqrt(random()) * reach;
@@ -1203,12 +1271,16 @@ const lily =
 		// (each against a pad of its own, half over its rim : never alone on the open water)
 		const bloomed: [number, number][] = [];
 		for (let f = 0, tries = 0; f < flowers && tries < flowers * 8; tries++) {
-			const [px, pz, size] = laid[Math.floor(random() * laid.length)];
+			const own = laid[Math.floor(random() * laid.length)];
+			const [px, pz, size] = own;
 			const a = random() * Math.PI * 2;
 			const d = size * between(0.55, 0.75);
 			const fx = px + Math.sin(a) * d;
 			const fz = pz + Math.cos(a) * d;
 			if (bloomed.some(([bx, bz]) => Math.hypot(bx - fx, bz - fz) < 0.09)) continue;
+			// (against its own pad only : never lying in another one, nor in another plant's)
+			const reachOf = 0.06;
+			if (laid.some((pad) => pad !== own && Math.hypot(pad[0] - fx, pad[1] - fz) < pad[2] + reachOf) || flora.crowded(fx, fz, reachOf * 0.5, ownFrom)) continue;
 			bloomed.push([fx, fz]);
 			f++;
 			const color = pick(options.colors);
@@ -1310,6 +1382,16 @@ const marigold: Recipe = (flora, x, z) => {
 };
 
 const lotus: Recipe = (flora, x, z) => {
+	// (its flowers' stalks first, out of the open water : its leaves afloat then keep off them, never pierced)
+	const stalks: [number, number, number][] = [];
+	const flowers = Math.round(between(1, 3));
+	for (let tries = 0; stalks.length < flowers && tries < flowers * 16; tries++) {
+		const a = random() * Math.PI * 2;
+		const fx = x + Math.sin(a) * between(0.03, 0.2);
+		const fz = z + Math.cos(a) * between(0.03, 0.2);
+		if (flora.onPad(fx, fz, 0.02) || stalks.some(([sx, sz]) => Math.hypot(sx - fx, sz - fz) < 0.12)) continue;
+		stalks.push([fx, fz, a]);
+	}
 	const leaves = Math.round(between(4, 9));
 	for (let i = 0, tries = 0; i < leaves && tries < leaves * 6; tries++) {
 		const a = random() * Math.PI * 2;
@@ -1321,16 +1403,13 @@ const lotus: Recipe = (flora, x, z) => {
 		const size = between(0.13, 0.22);
 		// (side by side, a little over one another at most : never a pile)
 		if (flora.crowded(px, pz, size * 0.75)) continue;
+		if (!raised && stalks.some(([sx, sz]) => Math.hypot(sx - px, sz - pz) < size + 0.02)) continue;
 		i++;
 		if (raised) flora.blade(px, pz, a, h, 0.008, between(0, 0.15), 1, rgb('#5a7a34'), rgb('#6f8f40'));
 		flora.leaf(px, h, pz, random() * Math.PI * 2, size, size, raised ? between(-0.15, 0.15) : 0, 1, rgb('#567f3a', 0.15), rgb('#8aa65a'), !raised, raised ? 0.06 : 0.02);
 		if (raised) flora.perch(px, h + 0.02, pz);
 	}
-	const flowers = Math.round(between(1, 3));
-	for (let f = 0; f < flowers; f++) {
-		const a = random() * Math.PI * 2;
-		const fx = x + Math.sin(a) * between(0.05, 0.2);
-		const fz = z + Math.cos(a) * between(0.05, 0.2);
+	for (const [fx, fz, a] of stalks) {
 		const h = between(0.45, 0.7);
 		flora.blade(fx, fz, a, h, 0.009, 0.05, 1, rgb('#5a7a34'), rgb('#6f8f40'));
 		const turn = random() * Math.PI;
@@ -1380,6 +1459,7 @@ const hyacinth: Recipe = (flora, x, z) => {
 	for (let r = 0; r < rosettes; r++) {
 		const rx = x + between(-0.15, 0.15);
 		const rz = z + between(-0.15, 0.15);
+		if (flora.crowded(rx, rz, 0.07)) continue;
 		const leaves = Math.round(between(6, 9));
 		const turn = random() * Math.PI * 2;
 		for (let i = 0; i < leaves; i++) {
@@ -1525,12 +1605,28 @@ const rush: Recipe = (flora, x, z) => {
 	}
 };
 
+/** How much room a clump takes, kept free of pads and other plants (the lilies keep their own) */
+const FOOTPRINTS = new WeakMap<Recipe, number>();
+const sized = (recipe: Recipe, room: number) => (FOOTPRINTS.set(recipe, room), recipe);
+[
+	[iris, 0.1],
+	[forgetMeNot, 0.16],
+	[marigold, 0.1],
+	[lotus, 0.22],
+	[pickerel, 0.1],
+	[hyacinth, 0.24],
+	[arrowhead, 0.1],
+	[loosestrife, 0.1],
+	[sedge, 0.08],
+	[rush, 0.09]
+].forEach(([recipe, room]) => sized(recipe as Recipe, room as number));
+
 /** What a held click grows first : a water lily of the season, opening (in winter, a tuft of frosted cotton grass) */
 const SPROUTS: Record<Season, Recipe> = {
 	spring: lily({ pads: [3, 5], size: [0.06, 0.1], flowers: [1, 1], colors: ['#f0c8d2', '#f2eee6'], base: GREEN.young, vein: GREEN.youngVein }),
 	summer: lily({ pads: [3, 6], size: [0.08, 0.13], flowers: [1, 2], colors: ['#f6f4ee', '#f4d8de'], base: GREEN.pad, vein: GREEN.padVein }),
 	autumn: lily({ pads: [3, 5], size: [0.08, 0.12], flowers: [1, 1], colors: ['#f2eee6'], base: '#55602a', vein: '#3a3018', bronze: 0.5 }),
-	winter: tallGrass({ stems: [4, 8], height: [0.4, 0.7], root: '#9a8256', tip: '#cdb27a', plume: ['#7a6656', '#e2d6c2'], leaves: 1, feathers: 9, length: [0.05, 0.08], tilt: [-0.35, 0.25] })
+	winter: sized(tallGrass({ stems: [4, 8], height: [0.4, 0.7], root: '#9a8256', tip: '#cdb27a', plume: ['#7a6656', '#e2d6c2'], leaves: 1, feathers: 9, length: [0.05, 0.08], tilt: [-0.35, 0.25] }), 0.14)
 };
 
 const SEASON_RECIPES: Record<Season, [number, boolean, Recipe][]> = {
@@ -1549,14 +1645,14 @@ const SEASON_RECIPES: Record<Season, [number, boolean, Recipe][]> = {
 	autumn: [
 		[0.12, true, lily({ pads: [8, 18], size: [0.09, 0.15], flowers: [0, 1], colors: ['#f2eee6'], base: '#55602a', vein: '#3a3018', bronze: 0.45 })],
 		[0.07, false, arrowhead],
-		[0.06, false, tallGrass({ stems: [6, 14], height: [0.45, 0.8], root: '#6a6a34', tip: '#c9a75a', plume: ['#9a7f6a', '#dcc489'], leaves: 1, feathers: 7, length: [0.035, 0.055], tilt: [1.1, 1.45] })],
+		[0.06, false, sized(tallGrass({ stems: [6, 14], height: [0.45, 0.8], root: '#6a6a34', tip: '#c9a75a', plume: ['#9a7f6a', '#dcc489'], leaves: 1, feathers: 7, length: [0.035, 0.055], tilt: [1.1, 1.45] }), 0.14)],
 		[0.06, false, loosestrife],
 		[0.35, true, fallen]
 	],
 	winter: [
 		[0.08, false, sedge],
 		[0.08, false, rush],
-		[0.07, false, tallGrass({ stems: [8, 16], height: [0.6, 1.05], root: '#9a8256', tip: '#cdb27a', plume: ['#7a6656', '#e2d6c2'], leaves: 2, feathers: 9, length: [0.06, 0.1], tilt: [-0.35, 0.25] })]
+		[0.07, false, sized(tallGrass({ stems: [8, 16], height: [0.6, 1.05], root: '#9a8256', tip: '#cdb27a', plume: ['#7a6656', '#e2d6c2'], leaves: 2, feathers: 9, length: [0.06, 0.1], tilt: [-0.35, 0.25] }), 0.14)]
 	]
 };
 

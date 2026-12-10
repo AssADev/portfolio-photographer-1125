@@ -50,6 +50,7 @@ import {
 	type WebGPURenderer
 } from 'three/webgpu';
 
+import { CAMERA, OCCLUSION } from '../config';
 import { type Float, MAX_GLOWS, type Vec2, type Vec3, sampleNoise, u } from '../shared';
 import { Frost } from './Frost';
 
@@ -111,6 +112,8 @@ export class Post {
 	/** Its mip level on this screen (about one texel per 1080p px) */
 	private readonly iceLevel = uniform(0);
 	private readonly texel = uniform(new Vector2(1, 1));
+	/** Screen px a unit spans one unit from the eye */
+	private readonly unitPixels = uniform(1000);
 	private readonly frame = uniform(0);
 
 	constructor(renderer: WebGPURenderer, scene: Scene, camera: Camera, { taps, samples }: PostSettings) {
@@ -136,10 +139,48 @@ export class Post {
 			);
 		};
 
+		// Ambient occlusion : around each pixel, how much of what is near stands a little nearer the eye (half resolution,
+		// a fixed spiral : smooth, never grainy)
+		const occlusion = rtt(
+			Fn(() => {
+				const uv = screenUV;
+				const here = source.sample(uv).a;
+				const radius = this.unitPixels.mul(OCCLUSION.reach).div(here.max(0.5));
+				const covered = float(0).toVar();
+				Loop({ start: int(0), end: int(OCCLUSION.taps), type: 'int', condition: '<' }, ({ i }) => {
+					const k = float(i).add(0.5);
+					const r = sqrt(k.div(OCCLUSION.taps)).mul(radius).add(1.5);
+					const theta = k.mul(2.39996323);
+					const tap = source.sample(uv.add(vec2(cos(theta), sin(theta)).mul(r).mul(this.texel))).a;
+					const step = here.sub(tap);
+					covered.addAssign(
+						smoothstep(OCCLUSION.touching[0], OCCLUSION.touching[1], step).mul(
+							smoothstep(OCCLUSION.apart[1], OCCLUSION.apart[0], step)
+						)
+					);
+				});
+				const shade = float(1).sub(covered.div(OCCLUSION.taps).mul(OCCLUSION.strength).mul(1.6).min(OCCLUSION.strength));
+				return vec4(shade, shade, shade, 1);
+			})(),
+			null,
+			null,
+			{ resolutionScale: 0.5 }
+		);
+		const occludedAt = (uv: Vec2) => {
+			const o = this.texel.mul(1.5);
+			return occlusion
+				.sample(uv.add(o))
+				.r.add(occlusion.sample(uv.sub(o)).r)
+				.add(occlusion.sample(uv.add(vec2(o.x, o.y.negate()))).r)
+				.add(occlusion.sample(uv.add(vec2(o.x.negate(), o.y))).r)
+				.mul(0.25);
+		};
+
 		const prefilter = rtt(
 			Fn(() => {
 				const uv = screenUV;
 				const o = this.texel.mul(0.5);
+				const shade = occludedAt(uv);
 				const a = source.sample(uv.add(vec2(o.x.negate(), o.y.negate())));
 				const b = source.sample(uv.add(vec2(o.x, o.y.negate())));
 				const c = source.sample(uv.add(vec2(o.x.negate(), o.y)));
@@ -162,7 +203,8 @@ export class Post {
 					.add(b.rgb.mul(wb))
 					.add(c.rgb.mul(wc))
 					.add(d.rgb.mul(wd))
-					.div(wa.add(wb).add(wc).add(wd));
+					.div(wa.add(wb).add(wc).add(wd))
+					.mul(shade);
 				return vec4(color, chosen);
 			})(),
 			null,
@@ -255,6 +297,7 @@ export class Post {
 
 				const sharp = source.sample(uv);
 				const cocHere = coc(sharp.a);
+				const contact = occludedAt(uv);
 
 				const t = this.texel.mul(1);
 				const blurred = gather
@@ -264,7 +307,7 @@ export class Post {
 					.add(gather.sample(uv.add(vec2(t.x.negate(), t.y.negate()))))
 					.mul(0.25);
 				const amount = max(smoothstep(0.6, 2.2, abs(cocHere)), blurred.a);
-				const focused = mix(sharp.rgb, blurred.rgb, amount) as Vec3;
+				const focused = mix(sharp.rgb.mul(contact), blurred.rgb, amount) as Vec3;
 
 				let halo: Vec3 = vec3(0);
 				for (let i = 0; i < MAX_GLOWS; i++) {
@@ -324,8 +367,9 @@ export class Post {
 		this.pipeline.outputColorTransform = false;
 	}
 
-	public setSize(width: number, height: number, pixelRatio: number) {
+	public setSize(width: number, height: number, pixelRatio: number, fov: number = CAMERA.fov) {
 		this.texel.value.set(1 / (width * pixelRatio), 1 / (height * pixelRatio));
+		this.unitPixels.value = (height * pixelRatio) / (2 * Math.tan(((fov / 2) * Math.PI) / 180));
 		this.iceLevel.value = Math.max(0, Math.log2((1080 / (height * pixelRatio)) * (512 / FROST.tile)));
 		this.frost.setAspect(width / height);
 	}

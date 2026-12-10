@@ -2,16 +2,22 @@
 
 export type Quality = 'high' | 'low';
 
-/** `pixels` : the most it draws at first ; `minRatio`, `minDensity` : how far it may drop to keep its frame rate. */
+/**
+ * `pixels` : the most it draws at first ; `minDensity` : how far its blades may thin to keep its frame rate. Its pixels
+ * never go under the screen's own (`leastRatio`) : under them, all of it is blurred.
+ */
 export const QUALITY_SETTINGS = {
-	high: { density: 2600, pixelRatio: 2, pixels: 4.2e6, minRatio: 0.6, minDensity: 0.45, dofTaps: 48, samples: 4 },
-	low: { density: 1300, pixelRatio: 1.25, pixels: 1.3e6, minRatio: 0.6, minDensity: 0.4, dofTaps: 20, samples: 4 }
+	high: { density: 2600, pixelRatio: 2, pixels: 4.2e6, minDensity: 0.45, dofTaps: 48, samples: 4 },
+	low: { density: 1300, pixelRatio: 1.5, pixels: 2.4e6, minDensity: 0.4, dofTaps: 20, samples: 4 }
 } as const;
+
+/** The fewest pixels drawn per CSS px, out of `finest` : the screen's own, or on a dense screen 0.6 of its finest */
+export const leastRatio = (finest: number) => Math.min(finest, Math.max(1, finest * 0.6));
 
 export const CAMERA = {
 	fov: 30,
 	/** Degrees from the horizon */
-	pitch: 63,
+	pitch: 58,
 	/** Units visible at the focus plane, at least */
 	minWidth: 4.3,
 	minHeight: 2.8,
@@ -80,6 +86,8 @@ export const EXTRA = {
 
 export const GRASS = {
 	length: 0.5,
+	/** The lawn's height, a share of `length` : what lies on it follows */
+	height: 0.72,
 	lengthVariation: 0.45,
 	width: 0.028,
 	leanMin: 0.25,
@@ -99,8 +107,18 @@ export const WIND = {
 	speed: 0.28,
 	waveScale: 9,
 	waveBend: 0.24,
-	flutter: 0.035
+	flutter: 0.035,
+	/** The grass under a gust : a spring (Hz), its damping (a little past upright as it rises back) */
+	gustSpring: 0.75,
+	gustDamping: 0.34
 } as const;
+
+/**
+ * Contact shadows from the view's depth : where something lies over the lawn (a print, a leaf, a flower, a clump),
+ * what is just under and around it is a little darker. Reach (units), the depth step that counts (units : nearer
+ * than this is the same surface, farther is not touching), strength, taps
+ */
+export const OCCLUSION = { reach: 0.22, touching: [0.008, 0.05], apart: [0.35, 0.9], strength: 0.62, taps: 16 } as const;
 
 export const FIELD = {
 	resolution: 448,

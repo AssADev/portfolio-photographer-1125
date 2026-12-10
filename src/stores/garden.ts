@@ -84,3 +84,9 @@ export const $gardenQuads = atom<ScreenQuad[]>([]);
 
 export const setGardenSeason = (season: Season) => $garden.setKey('season', season);
 
+/**
+ * The lawn's round on screen (CSS px), from its middle : bare inside `inner`, growing to full over `band` ; full inside
+ * `outer` less `band`, none past `outer`. Kept while the pond comes or goes : it opens or closes on the same round
+ */
+export type LawnCircle = { x: number; y: number; inner: number; outer: number; band: number };
+export const $lawnCircle = atom<LawnCircle | null>(null);

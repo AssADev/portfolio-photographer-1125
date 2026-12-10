@@ -61,6 +61,8 @@ import {
 	snowAt,
 	u
 } from '../shared';
+import { createStem, stemAt, stemColor } from './stem';
+import type { Wind } from './Wind';
 import { MEADOW, flowerRelief, meadowOf, paintedFlower, restingOn, standing } from './Litter';
 import { atlases, cellUV, insideCell } from './atlases';
 import { createFan } from './fan';
@@ -679,8 +681,12 @@ class Beds {
 	private readonly shapes = new Float32Array(MAX_BLOOMS * 2);
 	private readonly shapeAttribute = new InstancedBufferAttribute(this.shapes, 2);
 	private readonly trailNode;
+	private readonly stemGeometry = createStem();
 
-	constructor(private readonly trail: () => Texture) {
+	constructor(
+		private readonly trail: () => Texture,
+		private readonly wind: Wind
+	) {
 		this.trailNode = texture(trail());
 		const geometry = createFan(40, [0.18, 0.42, 0.72, 1]);
 		geometry.setAttribute('bloom', this.dataAttribute);
@@ -692,6 +698,16 @@ class Beds {
 		this.mesh.frustumCulled = false;
 		this.mesh.renderOrder = 1;
 		this.mesh.name = 'Beds';
+		// Their stems, out of the ground up to each heart (its child : shown and hidden with it)
+		this.stemGeometry.setAttribute('bloom', this.dataAttribute);
+		this.stemGeometry.setAttribute('bloomMore', this.moreAttribute);
+		this.stemGeometry.setAttribute('bloomStand', this.standAttribute);
+		this.stemGeometry.instanceCount = 0;
+		const stems = new Mesh(this.stemGeometry, this.stemMaterial());
+		stems.frustumCulled = false;
+		stems.renderOrder = 1;
+		stems.name = 'BedStems';
+		this.mesh.add(stems);
 	}
 
 	/** Five to eight flowers, each where there is room (planting again on a full bed adds nothing). `few` : three or four, sown along the pointer's way */
@@ -800,6 +816,7 @@ class Beds {
 			count++;
 		}
 		(this.mesh.geometry as unknown as { instanceCount: number }).instanceCount = count;
+		this.stemGeometry.instanceCount = count;
 		this.dataAttribute.needsUpdate = true;
 		this.moreAttribute.needsUpdate = true;
 		this.standAttribute.needsUpdate = true;
@@ -809,6 +826,51 @@ class Beds {
 	public dispose() {
 		this.mesh.geometry.dispose();
 		(this.mesh.material as NodeMaterial).dispose();
+		this.stemGeometry.dispose();
+		this.mesh.children.forEach((child) => ((child as Mesh).material as NodeMaterial).dispose());
+	}
+
+	/**
+	 * How a sown flower leans : its own tilt, the lawn's gusts (as its blades bend), a slow sway of its own, the pointer.
+	 * `sway` carries its head aside as its stem bends that way : the stem and the flower lean together
+	 */
+	private lean(bloom: Vec4, more: Vec4) {
+		const tiltX = more.w.div(1000).floor().div(100).sub(0.5).mul(0.6);
+		const tiltZ = more.w.mod(1000).div(100).sub(0.5).mul(0.6);
+		const trail = this.trailNode.sample(fieldUV(bloom.xz as Vec2)) as unknown as Vec4;
+		const nod = this.wind
+			.bendAt(bloom.xz as Vec2)
+			.mul(0.32)
+			.add(u.windDirection.mul(sin(u.time.mul(0.55).add(more.y.mul(3))).mul(0.025).mul(u.windStrength)))
+			.add(vec2(tiltX, tiltZ))
+			.add(trail.xy.mul(0.9)) as Vec2;
+		const sway = trail.xy.mul(0.18).add(nod.mul(bloom.y).mul(0.28)) as Vec2;
+		return { tiltX, tiltZ, nod, sway };
+	}
+
+	/** A stem under each flower lying open (none for the upright sprigs, painted whole) */
+	private stemMaterial() {
+		const material = new NodeMaterial();
+		material.side = DoubleSide;
+		const bloom = attribute('bloom', 'vec4');
+		const more = attribute('bloomMore', 'vec4');
+		const foot = bloom.xz as Vec2;
+		const size = bloom.w.mul(smoothstep(0.2, 0.03, snowAt(foot, seasonShare(foot)))).mul(lawnAt(foot)) as Float;
+		const shown = smoothstep(0.015, 0.05, size).mul(float(1).sub((attribute('bloomStand', 'float') as Float).abs()));
+		const { sway } = this.lean(bloom, more);
+		const base = vec3(bloom.x, 0, bloom.z) as Vec3;
+		const heart = vec3(bloom.x.add(sway.x), bloom.y.sub(0.01), bloom.z.add(sway.y)) as Vec3;
+		const bow = vec2(sin(more.y.mul(7)), cos(more.y.mul(5))).mul(0.03) as Vec2;
+		const width = size.mul(0.05).clamp(0.003, 0.0075).mul(smoothstep(0, 0.3, shown));
+		const { position, normal, t, side } = stemAt(base, mix(base, heart, shown) as Vec3, bow, width);
+		material.positionNode = position;
+		const vT = varying(t);
+		const vSide = varying(side);
+		const vNormal = varying(normal);
+		material.fragmentNode = Fn(() =>
+			output(stemColor(vT, vSide, positionWorld as Vec3, normalize(vNormal) as Vec3, dapple(positionWorld)))
+		)();
+		return material;
 	}
 
 	private material() {
@@ -825,14 +887,7 @@ class Beds {
 		const foot = bloom.xz as Vec2;
 		const size = bloom.w.mul(smoothstep(0.2, 0.03, snowAt(foot, seasonShare(foot)))).mul(lawnAt(foot)) as Float;
 		const local = flat.mul(size);
-		const tiltX = more.w.div(1000).floor().div(100).sub(0.5).mul(0.6);
-		const tiltZ = more.w.mod(1000).div(100).sub(0.5).mul(0.6);
-		const trail = this.trailNode.sample(fieldUV(bloom.xz as Vec2)) as unknown as Vec4;
-		const nod = u.windDirection
-			.mul(sin(u.time.mul(1.6).add(more.y.mul(3))).mul(0.1).add(0.06).mul(u.windStrength))
-			.add(vec2(tiltX, tiltZ))
-			.add(trail.xy.mul(0.9));
-		const sway = trail.xy.mul(0.18);
+		const { tiltX, tiltZ, nod, sway } = this.lean(bloom, more);
 		const shape = attribute('bloomShape', 'vec2');
 		const relief = flowerRelief(ring, angle, float(0), shape.x as Float, shape.y as Float, float(0));
 		const stand = attribute('bloomStand', 'float') as Float;
@@ -844,10 +899,15 @@ class Beds {
 			size,
 			nod.sub(vec2(tiltX, tiltZ).mul(0.6)) as Vec2
 		);
+		// Never stiff : its petals bend toward their tips the way it nods, more than its heart (as smooth as the nod)
+		const flex = dot(flat, nod.sub(vec2(tiltX, tiltZ)) as Vec2)
+			.mul(ring)
+			.mul(0.5)
+			.mul(size);
 		const world = mix(
 			vec3(
 				bloom.x.add(sway.x).add(local.x),
-				bloom.y.add(local.x.mul(nod.x)).add(local.y.mul(nod.y)).add(relief.rise.mul(size)),
+				bloom.y.add(local.x.mul(nod.x)).add(local.y.mul(nod.y)).add(relief.rise.mul(size)).add(flex),
 				bloom.z.add(sway.y).add(local.y)
 			),
 			stood.position,
@@ -1075,8 +1135,8 @@ export class Fauna {
 	private resting = false;
 	private presence = 1;
 
-	constructor(season: Season, trail: () => Texture) {
-		this.beds = new Beds(trail);
+	constructor(season: Season, trail: () => Texture, wind: Wind) {
+		this.beds = new Beds(trail, wind);
 		this.life = SEASON_LIFE[season];
 		this.pollen = new Pollen(this.viewRight, this.viewUp);
 		this.fliers = [new Insect(SEASON_INSECTS[season].fliers[0], 0.2), new Insect(SEASON_INSECTS[season].fliers[0], 0.7)];

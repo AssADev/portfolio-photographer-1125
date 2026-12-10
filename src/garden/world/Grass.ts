@@ -50,6 +50,7 @@ import {
 	Vector2
 } from 'three/webgpu';
 
+import type { Wind } from './Wind';
 import { GRASS, WIND } from '../config';
 import {
 	type Float,
@@ -105,6 +106,8 @@ export type GroundInputs = {
 	press: RenderTarget;
 	trail: () => Texture;
 	track: () => Texture;
+	/** The gusts : how the grass is bent at a point */
+	wind: Wind;
 };
 
 /** The lawn : a blade per cell of a grid fixed on the ground (the blades stay where they grow). A compute pass keeps those worth drawing, per level of detail, drawn indirectly. */
@@ -322,19 +325,22 @@ export class Grass {
 		const leanAmount = mix(float(GRASS.leanMin), float(GRASS.leanMax), random(5)).add(flat.mul(2.2));
 		const lean = vec2(cos(combAngle), sin(combAngle)).mul(leanAmount);
 
-		const along = dot(root, u.windDirection);
-		const across = root.x.mul(u.windDirection.y).sub(root.y.mul(u.windDirection.x));
-		const waveCoord = vec2(along.sub(u.windTravel), across.mul(0.45)).div(WIND.waveScale * 3);
-		const wave = smoothstep(0.25, 0.85, sampleNoise(waveCoord).r);
+		// The gusts : the grass bent down the wind as one passes, rising back after it (a spring, computed for the
+		// lawn) ; each blade quivers a little in it, never flapping to and fro
+		const gusted = this.inputs.wind.bendAt(root);
+		const gustAmount = length(gusted);
 		const phase = random(6).mul(Math.PI * 2);
-		const flutter = sin(u.time.mul(mix(float(2.2), float(3.6), random(7))).add(phase)).mul(WIND.flutter);
-		const windBend = wave
-			.mul(WIND.waveBend)
-			.add(0.1)
-			.mul(u.windStrength)
-			.add(flutter.mul(u.windStrength.add(0.3)));
+		const quiver = sin(u.time.mul(mix(float(2.2), float(3.6), random(7))).add(phase))
+			.mul(0.5)
+			.add(0.5)
+			.mul(WIND.flutter)
+			.mul(gustAmount.add(0.15));
+		const windVector = gusted
+			.mul(WIND.waveBend * 1.1)
+			.add(u.windDirection.mul(quiver.add(float(0.03).mul(u.windStrength)))) as Vec2;
+		const windBend = length(windVector);
 		const bend2 = lean
-			.add(u.windDirection.mul(windBend))
+			.add(windVector)
 			.add(trail.xy.mul(1.7))
 			.add(press.ba.mul(0.9));
 		// Never leaning over a print's edge : what bends toward it turns away ; between two (their pushes cancel), it

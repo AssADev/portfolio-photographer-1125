@@ -79,8 +79,8 @@ const DRIFT: Wave[] = [
 /** How deep a drift lies (0..1 of its height) : well inside the ice, where the waves heap up */
 export function driftAt(x: number, z: number, threshold: number) {
 	const inside = iceFieldAt(x, z) - threshold;
-	return MathUtils.smoothstep(inside, 0.1, 0.24) * MathUtils.smoothstep(0.5 + sum(DRIFT, x, z), 0.55, 0.95);
+	return MathUtils.smoothstep(inside, 0.05, 0.36) * MathUtils.smoothstep(0.5 + sum(DRIFT, x, z), 0.55, 0.95);
 }
 
 export const driftNode = (p: Vec2, field: Float, threshold: Float) =>
-	smoothstep(0.1, 0.24, field.sub(threshold)).mul(smoothstep(0.55, 0.95, sumNode(DRIFT, p).add(0.5))) as Float;
+	smoothstep(0.05, 0.36, field.sub(threshold)).mul(smoothstep(0.55, 0.95, sumNode(DRIFT, p).add(0.5))) as Float;

@@ -1,0 +1,58 @@
+import { attribute, cameraPosition, cross, float, mix, normalize, pow, smoothstep, vec3 } from 'three/tsl';
+import { BufferAttribute, InstancedBufferGeometry } from 'three/webgpu';
+
+import { type Float, type Vec2, type Vec3, foliageLight } from '../shared';
+
+/** A stem's ribbon : `segments` pairs of vertices from its foot (t 0) to its head (t 1), one on each side */
+export function createStem(segments = 6) {
+	const along: number[] = [];
+	const side: number[] = [];
+	const index: number[] = [];
+	for (let i = 0; i <= segments; i++) {
+		along.push(i / segments, i / segments);
+		side.push(-1, 1);
+		if (i < segments) {
+			const k = i * 2;
+			index.push(k, k + 1, k + 3, k, k + 3, k + 2);
+		}
+	}
+	const geometry = new InstancedBufferGeometry();
+	geometry.setAttribute('position', new BufferAttribute(new Float32Array(along.length * 3), 3));
+	geometry.setAttribute('stemT', new BufferAttribute(new Float32Array(along), 1));
+	geometry.setAttribute('stemSide', new BufferAttribute(new Float32Array(side), 1));
+	geometry.setIndex(index);
+	return geometry;
+}
+
+/**
+ * Where a stem's vertex lies : out of the ground upright, then bending over to its flower's heart (a curve, never a
+ * straight stick), its ribbon turned to the eye. `bow` leans its middle a little aside ; `width` its half width at the
+ * foot (it thins to the head)
+ */
+export const stemAt = (foot: Vec3, head: Vec3, bow: Vec2, width: Float) => {
+	const t = attribute('stemT', 'float') as Float;
+	const side = attribute('stemSide', 'float') as Float;
+	const control = vec3(foot.x.add(bow.x), mix(foot.y, head.y, 0.6), foot.z.add(bow.y)) as Vec3;
+	const rest = float(1).sub(t);
+	const point = foot
+		.mul(rest.mul(rest))
+		.add(control.mul(rest.mul(t).mul(2)))
+		.add(head.mul(t.mul(t))) as Vec3;
+	const tangent = normalize(control.sub(foot).mul(rest).add(head.sub(control).mul(t)).add(vec3(0, 1e-4, 0))) as Vec3;
+	const toEye = normalize(cameraPosition.sub(point));
+	const sideways = normalize(cross(tangent, toEye)) as Vec3;
+	const position = point.add(sideways.mul(side.mul(width).mul(mix(float(1), float(0.55), t)))) as Vec3;
+	// (round : its normal turns from one edge to the other, facing the eye in the middle)
+	const facing = normalize(cross(sideways, tangent)) as Vec3;
+	const normal = normalize(facing.add(sideways.mul(side.mul(0.8)))) as Vec3;
+	return { position, normal, t, side };
+};
+
+/** A stem's colour, lit : darker and in the shade of the blades low down, paler and warmer up to the flower */
+export const stemColor = (t: Float, side: Float, world: Vec3, normal: Vec3, sunlit: Float) => {
+	const albedo = mix(vec3(0.07, 0.13, 0.035), vec3(0.2, 0.3, 0.07), smoothstep(0, 1, t)) as Vec3;
+	// (the blades close round its foot : little sky reaches it there)
+	const occlusion = mix(float(0.35), float(1), pow(t, 0.7)).mul(float(1).sub(side.mul(side).mul(0.25)));
+	const toEye = normalize(cameraPosition.sub(world)) as Vec3;
+	return foliageLight(albedo, normal, toEye, world, occlusion, sunlit.mul(smoothstep(0.1, 0.7, t)), float(0.5)) as Vec3;
+};

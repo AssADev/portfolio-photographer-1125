@@ -12,6 +12,7 @@ import StructuredData from '#components/widgets/Head/StructuredData.astro';
 import Head from '#components/widgets/Head/Head.astro';
 import Interloader from '#components/widgets/Interloader.vue';
 import Loader from '#components/widgets/Loader.vue';
+import Pond from '#components/widgets/Pond.vue';
 import TrackingScripts from '#components/scripts/TrackingScripts.astro';
 
 import Header from '#components/widgets/Header.vue';
@@ -193,6 +194,7 @@ setState('url', Astro.url);
 	<body>
 		<Grainient client:only="vue" />
 		<Garden client:only="vue" />
+		<Pond client:only="vue" />
 		<Loader client:only="vue" identity={siteConfig.identity} />
 		<Interloader client:only="vue" />
 		<div id="app">

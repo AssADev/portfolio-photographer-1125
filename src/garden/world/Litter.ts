@@ -2,6 +2,7 @@ import {
 	Discard,
 	Fn,
 	If,
+	length,
 	attribute,
 	cameraPosition,
 	cameraProjectionMatrix,
@@ -52,6 +53,7 @@ import {
 	output,
 	sampleNoise,
 	seasonFall,
+	bloomShare,
 	seasonShare,
 	seasonValue,
 	snowAt,
@@ -62,6 +64,7 @@ import { WIND } from '../config';
 import type { GroundInputs } from './Grass';
 import { LITTER_GRID, MEADOW_GRID, atlases, cellUV, insideCell } from './atlases';
 import { createFan } from './fan';
+import { createStem, stemAt, stemColor } from './stem';
 
 export type LitterKind = 'leaves' | 'flowers';
 
@@ -123,7 +126,10 @@ export const standing = (foot: Vec3, sheet: Vec2, size: Float, lean: Vec2) => {
 	return { position, normal: normalize(toEye.add(vec3(0, 0.8, 0))) as Vec3 };
 };
 
-/** A flower's relief from above : its outer whorl a fluted bowl, its inner one held up above it (cupped, or domed for florets) */
+/** Where a meadow flower is drawn at all : the same for itself and for its neighbours keeping clear of it */
+const FLOWER_THRESHOLD = 0.1;
+
+/** A flower's relief from above : its outer whorl a fluted bowl, its inner one lying in it (domed for florets) */
 export const flowerRelief = (ring: Float, angle: Float, layer: Float, cup: Float, petals: Float, inner: Float) => {
 	const radius = ring.mul(mix(float(1), inner, layer));
 	const fluted = cos(angle.mul(petals))
@@ -132,10 +138,11 @@ export const flowerRelief = (ring: Float, angle: Float, layer: Float, cup: Float
 		.mul(0.085);
 	const outer = radius.mul(radius).mul(cup).add(fluted);
 	const heart = step(petals, 0.5);
-	const held = inner
-		.mul(0.3)
-		.add(ring.mul(ring).mul(inner).mul(mix(float(0.55), float(-0.5), heart)))
-		.add(heart.mul(inner).mul(0.22));
+	// (petals : its inner whorl lies in the bowl of the outer one, just over it, a little domed : held up as a cup over
+	// it, it read as a second flower ; florets : a dome raised in the middle)
+	const nestled = radius.mul(radius).mul(cup).add(inner.mul(0.05)).add(float(1).sub(ring.mul(ring)).mul(inner).mul(0.1));
+	const domed = inner.mul(0.52).sub(ring.mul(ring).mul(inner).mul(0.5));
+	const held = mix(nestled, domed, heart);
 	const rise = mix(outer, held, layer) as Float;
 	const under = smoothstep(inner.mul(0.45), inner.mul(1.2), radius);
 	const shade = mix(mix(float(1), under.mul(0.42).add(0.58), step(0.01, inner)), float(1.06), layer) as Float;
@@ -165,10 +172,16 @@ export const paintedFlower = (
 	const slopeY = dot(atlases.meadow.sample(uv.add(vec2(0, step_))).rgb, grey).sub(here);
 	const n = normalize(normal.sub(across.mul(slopeX.mul(3.4))).sub(along.mul(slopeY.mul(3.4)))) as Vec3;
 	const toEye = normalize(cameraPosition.sub(world));
-	const lit = foliageLight(painted.rgb.mul(shade), n, toEye, world, float(0.92), sunlit, float(0.6));
+	// (its heart deep among the petals' bases, in their shade ; their tips thin, the sun through them)
+	const out = length(inCell.sub(0.5)).mul(2);
+	const occlusion = mix(float(0.55), float(1), smoothstep(0.04, 0.55, out)).mul(0.95);
+	const albedo = painted.rgb.mul(shade).mul(mix(float(0.84), float(1), smoothstep(0.04, 0.45, out))) as Vec3;
+	const thin = smoothstep(0.35, 0.95, out);
+	const lit = foliageLight(albedo, n, toEye, world, occlusion, sunlit, thin.mul(0.6).add(0.35));
+	const through = albedo.mul(albedo).mul(u.sunColor).mul(sunlit.mul(thin).mul(0.2));
 	const half = normalize(u.sunDirection.add(toEye));
 	const sheen = pow(saturate(dot(n, half)), 22).mul(0.07).mul(sunlit);
-	return lit.add(u.sunColor.mul(sheen)) as Vec3;
+	return lit.add(through).add(u.sunColor.mul(sheen)) as Vec3;
 };
 
 const cellOf = (name: Flower) => MEADOW.names.indexOf(name);
@@ -264,6 +277,8 @@ export class Litter {
 	public readonly shadows: Mesh | null = null;
 	private readonly settings: (typeof SETTINGS)[LitterKind];
 	private readonly geometry;
+	/** The flowers' stems (none for the leaves) */
+	private readonly stemGeometry = createStem();
 	private readonly columns = uniform(1);
 	private readonly originCell = uniform(new Vector2());
 	private readonly trailNode;
@@ -288,6 +303,17 @@ export class Litter {
 		this.mesh.frustumCulled = false;
 		this.mesh.name = kind === 'leaves' ? 'Leaves' : 'Flowers';
 		this.mesh.renderOrder = 1;
+		if (kind === 'flowers') {
+			const stemMaterial = new NodeMaterial();
+			stemMaterial.side = DoubleSide;
+			this.buildStems(stemMaterial);
+			const stems = new Mesh(this.stemGeometry, stemMaterial);
+			stems.frustumCulled = false;
+			stems.name = 'Stems';
+			stems.renderOrder = 1;
+			// (its child : shown and hidden with it)
+			this.mesh.add(stems);
+		}
 		if (shadows) {
 			// Its shadow on the blades just under it : neither leaf nor flower floats
 			const shade = new NodeMaterial();
@@ -319,6 +345,7 @@ export class Litter {
 		this.originCell.value.set(Math.floor(origin.x / this.cell), Math.floor(origin.y / this.cell));
 		// (a flower is two sheets : its outer whorl, and its inner one held up above it)
 		this.geometry.instanceCount = columns * rows * (this.kind === 'flowers' ? 2 : 1);
+		this.stemGeometry.instanceCount = this.kind === 'flowers' ? this.geometry.instanceCount : 0;
 	}
 
 	/** After `Field.update`, which turns the fields' buffers over */
@@ -329,6 +356,8 @@ export class Litter {
 
 	public dispose() {
 		this.geometry.dispose();
+		this.stemGeometry.dispose();
+		this.mesh.children.forEach((child) => ((child as Mesh).material as NodeMaterial).dispose());
 		(this.mesh.material as NodeMaterial).dispose();
 		(this.shadows?.material as NodeMaterial | undefined)?.dispose();
 	}
@@ -357,7 +386,7 @@ export class Litter {
 	private buildLeaves(material: NodeMaterial, shadow = false) {
 		const angle = attribute('angle', 'float') as Float;
 		const ring = attribute('ring', 'float') as Float;
-		const { random, root, seed, press, swept, inside, share } = this.place(400);
+		const { random, root, seed, press, swept, inside, share, trail } = this.place(400);
 
 		const drift = smoothstep(0.35, 0.8, sampleNoise(seed.mul(0.07)).g);
 		// A new season's leaves never appear where they lie : the old ones wither, then each new one falls, in its own
@@ -424,7 +453,31 @@ export class Litter {
 		const c = cos(yaw);
 		const s = sin(yaw);
 		const turned = vec2(local.x.mul(c).sub(local.y.mul(s)), local.x.mul(s).add(local.y.mul(c)));
+		// Never stiff on the ground : a gust gets under its edge on the wind's side and lifts it a little, letting it down
+		// as it passes (the lawn's spring : smooth, never a flutter) ; the pointer passing curls its edges up
+		const gusted = this.inputs.wind.bendAt(root);
+		const blown = smoothstep(0.1, 0.9, length(gusted)).mul(fallen);
+		const windward = saturate(dot(turned, u.windDirection).div(size.max(1e-4)).negate());
+		const stirred = smoothstep(0.05, 0.6, length(trail.xy)).mul(fallen);
+		const edgeward = flat.y.mul(flat.y).add(flat.x.mul(flat.x));
+		// (and never a stiff plate as it moves : pushed along, its leading edge rides up and a soft wave runs through it ;
+		// a gust ripples it ; falling, it flexes about its spine, its sides beating)
+		const pushed = trail.xy.add(u.windDirection.mul(blown.mul(0.35))) as Vec2;
+		const pushing = smoothstep(0.03, 0.5, length(pushed)).mul(fallen);
+		const along = dot(turned, normalize(pushed.add(vec2(1e-4, 0)))).div(size.max(1e-4));
+		const wave = sin(along.mul(4.5).sub(u.time.mul(7)).add(random(18).mul(6.28)));
+		const flexed = smoothstep(-0.2, 1, along)
+			.mul(pushing.mul(0.2))
+			.add(wave.mul(pushing.add(blown.mul(0.5)).mul(0.045)).mul(edgeward.add(0.2)))
+			.add(flat.x.mul(flat.x).mul(sin(fallen.mul(15).add(random(19).mul(6.28)))).mul(above.mul(0.35)));
+		const lifted = windward
+			.mul(windward)
+			.mul(blown.mul(0.22))
+			.add(edgeward.mul(stirred.mul(0.18)))
+			.add(flexed)
+			.mul(size);
 		const height = mix(float(0.3), float(0.46), random(11))
+			.add(lifted)
 			.mul(mix(float(0.3), float(1), seasonValue('length', share) as Float))
 			.add(cup.add(curl).mul(size))
 			.add(turned.x.mul(tiltX))
@@ -466,6 +519,11 @@ export class Litter {
 		const vAcross = varying(vec3(c, 0, s));
 		const vAlong = varying(vec3(s.negate(), 0, c));
 		const vSunlit = varying(press.g);
+		// (how far each bit stands up off the blades : its cupped and curled edges catch more sky than its middle)
+		const vRaised = varying(saturate(cup.add(curl).mul(3)));
+		// (how marked this leaf is : most a little, a few much)
+		const vMarked = varying(pow(random(19), 1.3));
+		const vSpotSeed = varying(vec2(random(20), random(21)).mul(10));
 
 		material.fragmentNode = Fn(() => {
 			const inCell = vInCell as Vec2;
@@ -484,12 +542,22 @@ export class Litter {
 					.sub(normalize(vAlong).mul(slopeY.mul(2.2)))
 			);
 			const toEye = normalize(cameraPosition.sub(positionOf()));
-			const fallen = painted.rgb.mul(0.94);
-			const cold = mix(fallen, fallen.mul(vec3(0.7, 0.7, 0.72)), vWinter) as Vec3;
 			const around = (x: number, y: number) => atlases.litter.sample(uv.add(vec2(x, y).mul(0.0045))).a;
 			const outline = around(1, 0.4).add(around(-0.4, 1)).add(around(-1, -0.4)).add(around(0.4, -1)).mul(0.25);
 			const edge = smoothstep(0.98, 0.45, outline);
 			const veins = smoothstep(0.52, 0.8, detail.r);
+			// Its life on it : veins a little paler than the blade between them, a few spots (each a dark heart in a
+			// yellowed halo), its rim browned where it has dried first
+			let fallen = painted.rgb.mul(0.94) as Vec3;
+			fallen = mix(fallen, fallen.mul(vec3(1.16, 1.12, 0.86)).add(0.015), veins.mul(0.45)) as Vec3;
+			const blotch = sampleNoise(inCell.mul(4.2).add(vSpotSeed as Vec2)).r.add(sampleNoise(inCell.mul(11).add(vSpotSeed as Vec2)).g.mul(0.18));
+			const spotted = vMarked.mul(0.18);
+			const spot = smoothstep(float(0.8).sub(spotted), float(0.86).sub(spotted), blotch);
+			const halo = smoothstep(float(0.7).sub(spotted), float(0.8).sub(spotted), blotch).sub(spot);
+			fallen = mix(fallen, fallen.mul(vec3(1.12, 1.04, 0.62)), halo.mul(vMarked).mul(0.7)) as Vec3;
+			fallen = mix(fallen, fallen.mul(vec3(0.42, 0.3, 0.18)), spot.mul(vMarked).mul(0.85)) as Vec3;
+			fallen = mix(fallen, fallen.mul(vec3(0.72, 0.56, 0.38)), edge.mul(vMarked.mul(0.5).add(0.15))) as Vec3;
+			const cold = mix(fallen, fallen.mul(vec3(0.7, 0.7, 0.72)), vWinter) as Vec3;
 			const crystals = sampleNoise(inCell.mul(9).add(vSheet.mul(0.37)));
 			const rime = saturate(
 				edge
@@ -500,7 +568,14 @@ export class Litter {
 			).mul(vWinter);
 			const albedo = mix(cold, vec3(0.84, 0.89, 0.95), rime.mul(0.86)) as Vec3;
 			const sunlit = vSunlit.mul(dapple(positionOf()));
-			const lit = foliageLight(albedo, n, toEye, positionOf(), float(0.85), sunlit, detail.g.mul(0.6));
+			// (the sky reaches its raised edges more than its middle, its ridges more than the grooves between them)
+			const occlusion = mix(float(0.66), float(1), vRaised).mul(detail.r.mul(0.35).add(0.78)).min(1);
+			const lit = foliageLight(albedo, n, toEye, positionOf(), occlusion, sunlit, detail.g.mul(0.6));
+			// A little light through it, whatever the eye : warm in its thin blade, never through its veins
+			const through = albedo
+				.mul(albedo)
+				.mul(u.sunColor)
+				.mul(sunlit.mul(detail.g.mul(0.7).add(0.3)).mul(float(1).sub(veins.mul(0.6))).mul(float(1).sub(rime)).mul(0.22));
 			const half = normalize(u.sunDirection.add(toEye));
 			const gloss = pow(saturate(dot(n, half)), 36)
 				.mul(detail.b.mul(0.5))
@@ -512,39 +587,51 @@ export class Litter {
 				.mul(sunlit)
 				.mul(float(1).sub(u.dusk))
 				.mul(0.6);
-			return output(lit.add(u.sunColor.mul(gloss.add(glint))) as Vec3);
+			return output(lit.add(through).add(u.sunColor.mul(gloss.add(glint))) as Vec3);
 		})();
 	}
 
-	private buildFlowers(material: NodeMaterial, shadow = false) {
-		const angle = attribute('angle', 'float') as Float;
-		const ring = attribute('ring', 'float') as Float;
+	/**
+	 * A meadow flower's head : which, how large (0 : none here), where its heart is (`root`, `swayed`, `lift` above
+	 * the ground), how it nods. Shared by the flower and its stem
+	 */
+	private meadowHead() {
 		const { random, root, seed, cell, press, trail, inside, share } = this.place(900);
 
 		const patches = smoothstep(0.42, 0.72, sampleNoise(seed.mul(0.11).add(3.1)).r);
-		const chance = (seasonValue('flowers', share) as Float).mul(patches.mul(0.7).add(0.07));
-		// (closing as the season turns into the next one's)
-		const turning = smoothstep(0, 0.45, share.sub(0.5).abs().mul(2));
-		const present = saturate(chance.sub(random(3).mul(0.85)).div(0.6))
+		// (the last season's flowers, or the new one's, never a mix : the one switches to the other while both are closed,
+		// none popping in or out as the front passes)
+		const bloom = bloomShare(seed, random(23));
+		const after = step(0.5, bloom);
+		const chance = (seasonValue('flowers', after) as Float).mul(patches.mul(0.7).add(0.07));
+		// (closing slowly as the season turns, the new ones opening as slowly)
+		const turning = smoothstep(0.02, 0.9, bloom.sub(0.5).abs().mul(2));
+		// (there or not, whole : a share of chance made some flowers tiny, a peony the size of a daisy ; from the very
+		// threshold its neighbours keep clear of it at, never one sitting in another)
+		const present = smoothstep(FLOWER_THRESHOLD, FLOWER_THRESHOLD + 0.06, chance.sub(random(3).mul(0.85)))
 			.mul(smoothstep(0.72, 0.46, press.r))
 			.mul(smoothstep(0.2, 0.03, snowAt(seed, share)))
 			.mul(inside)
 			.mul(turning)
 			.mul(smoothstep(0, 0.22, u.lawnLife.mul(1.5).sub(random(19).mul(0.7))));
 
-		const drift = sampleNoise(seed.mul(0.05).add(7.7)).b;
-		const slot = int(floor(fract(drift.mul(2.6).add(random(11).mul(0.4))).mul(7.999)));
-		const species = mix(meadow.from.element(slot) as unknown as Float, meadow.to.element(slot) as unknown as Float, step(0.5, share));
-		const which = int(species.add(0.5));
 		// (winter's few are small : a little larger, they show against the snow)
-		const winter = seasonValue('snow', share) as Float;
-		const full = (meadowSize.element(which) as unknown as Float)
-			.mul(mix(float(0.8), float(1.2), random(4)))
-			.mul(winter.mul(0.7).add(1));
+		const winter = seasonValue('snow', after) as Float;
+		/** Which flower grows at `at` (its random's own `pick`), and how large */
+		const flowerAt = (at: Vec2, pick: Float, grown: Float) => {
+			const drift = sampleNoise(at.mul(0.05).add(7.7)).b;
+			const slot = int(floor(fract(drift.mul(2.6).add(pick.mul(0.4))).mul(7.999)));
+			const species = mix(meadow.from.element(slot) as unknown as Float, meadow.to.element(slot) as unknown as Float, after);
+			const which = int(species.add(0.5));
+			const full = (meadowSize.element(which) as unknown as Float).mul(mix(float(0.8), float(1.2), grown)).mul(winter.mul(0.7).add(1));
+			return { species, which, full };
+		};
+		const { species, which, full } = flowerAt(seed, random(11), random(4));
 		// No flower stands in another : of two neighbours within reach, the one drawn first keeps its place. A sprig
 		// always gives way
 		const sprig = (meadowStand.element(which) as unknown as Float).abs();
-		const room = full.mul(mix(float(1.15), float(0.45), sprig)).add(mix(float(0.085), float(0.2), sprig));
+		// (as far apart as both their sizes need : a small one never sits under a large one)
+		const roomWith = (other: Float) => full.add(other).mul(0.5).mul(mix(float(1.15), float(0.45), sprig)).add(mix(float(0.085), float(0.2), sprig));
 		const mine = random(21);
 		const steady = chance;
 		let crowded: Float = float(0);
@@ -552,16 +639,57 @@ export class Litter {
 			const other = cell.add(vec2(dx, dz));
 			const otherRandom = (n: number) => cellRandom(other, 900 + n);
 			const otherSeed = other.add(vec2(otherRandom(1), otherRandom(2))).mul(this.cell);
-			const there = step(0.1, steady.sub(otherRandom(3).mul(0.85)));
-			const near = step(otherSeed.sub(seed).length(), room);
+			const there = step(FLOWER_THRESHOLD, steady.sub(otherRandom(3).mul(0.85)));
+			const near = step(otherSeed.sub(seed).length(), roomWith(flowerAt(otherSeed, otherRandom(11), otherRandom(4)).full));
 			const first = step(mine, otherRandom(21)).max(sprig);
 			crowded = crowded.max(there.mul(near).mul(first)) as Float;
 		}
 		const size = full.mul(present).mul(float(1).sub(crowded));
-		const cup = meadowCup.element(which) as unknown as Float;
 		const stand = meadowStand.element(which) as unknown as Float;
 		const upright = stand.abs();
 		const layer = instanceIndex.toFloat().mod(2) as Float;
+		// The wind : the lawn's own gusts (as its blades bend, the flower nods with them), a slow sway of its own
+		const gusted = this.inputs.wind.bendAt(seed);
+		const wind = gusted
+			.mul(0.32)
+			.add(u.windDirection.mul(sin(u.time.mul(0.55).add(random(6).mul(6.28))).mul(0.025).mul(u.windStrength))) as Vec2;
+		const nod = wind.add(trail.xy.mul(0.9)).add(vec2(random(7).sub(0.5), random(8).sub(0.5)).mul(0.6)) as Vec2;
+		const lift = (meadowHeight.element(which) as unknown as Float)
+			.mul(mix(float(0.85), float(1.15), random(9)))
+			.mul(mix(float(0.6), float(1), seasonValue('length', share) as Float));
+		// (its head carried aside as its stem bends the way it nods : the stem and the flower lean together)
+		const swayed = nod.mul(lift).mul(0.28) as Vec2;
+		return { random, root, seed, press, trail, share, species, which, size, stand, upright, layer, wind, swayed, nod, lift };
+	}
+
+	/** Each flower's stem, out of the ground among the blades up to its heart (none for the upright sprigs, painted whole) */
+	private buildStems(material: NodeMaterial) {
+		const { random, root, seed, press, size, upright, layer, swayed, lift } = this.meadowHead();
+		// (as the flower opens, so its stem : never a bare stalk under a bud too small to see)
+		const shown = smoothstep(0.015, 0.05, size).mul(float(1).sub(layer)).mul(float(1).sub(upright));
+		const foot = vec3(seed.x, 0, seed.y) as Vec3;
+		const heart = vec3(root.x.add(swayed.x), lift.sub(0.01), root.y.add(swayed.y)) as Vec3;
+		const head = mix(foot, heart, shown) as Vec3;
+		const bow = vec2(random(31).sub(0.5), random(32).sub(0.5)).mul(0.06) as Vec2;
+		// (as thick as its flower is large : a peony's stem is no thread)
+		const width = size.mul(0.05).clamp(0.003, 0.0075).mul(smoothstep(0, 0.3, shown));
+		const { position, normal, t, side } = stemAt(foot, head, bow, width);
+		material.positionNode = position;
+		const vT = varying(t);
+		const vSide = varying(side);
+		const vNormal = varying(normal);
+		const vSunlit = varying(press.g);
+		material.fragmentNode = Fn(() =>
+			output(stemColor(vT, vSide, positionOf(), normalize(vNormal) as Vec3, vSunlit.mul(dapple(positionOf()))))
+		)();
+	}
+
+	private buildFlowers(material: NodeMaterial, shadow = false) {
+		const angle = attribute('angle', 'float') as Float;
+		const ring = attribute('ring', 'float') as Float;
+		const { random, root, press, trail, share, species, which, size, stand, upright, layer, wind, swayed, nod, lift } =
+			this.meadowHead();
+		const cup = meadowCup.element(which) as unknown as Float;
 		const inner = (meadowInner.element(which) as unknown as Float).mul(float(1).sub(upright));
 		const { radius, rise, shade } = flowerRelief(
 			ring,
@@ -577,19 +705,7 @@ export class Litter {
 		const flat = dir.mul(ring).mul(reach) as Vec2;
 		const local = flat.mul(size);
 
-		const gust = gustAt(seed);
-		const wind = u.windDirection.mul(
-			sin(u.time.mul(0.8).add(random(6).mul(6.28)))
-				.mul(0.08)
-				.add(0.1)
-				.add(gust.mul(0.5))
-				.mul(u.windStrength)
-		);
-		const swayed = u.windDirection.mul(gust.mul(0.07).mul(u.windStrength.add(0.3)));
-		const nod = wind.add(trail.xy.mul(0.9)).add(vec2(random(7).sub(0.5), random(8).sub(0.5)).mul(0.6));
-		const height = (meadowHeight.element(which) as unknown as Float)
-			.mul(mix(float(0.85), float(1.15), random(9)))
-			.mul(mix(float(0.6), float(1), seasonValue('length', share) as Float))
+		const height = lift
 			.add(local.x.mul(nod.x))
 			.add(local.y.mul(nod.y))
 			.add(rise.mul(size));

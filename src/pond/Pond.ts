@@ -27,8 +27,9 @@ import { Renderer } from '../garden/Renderer';
 import type { Season } from '../garden/seasons';
 
 import { depthNode, driftAt, iceAt, iceNode, iceThreshold } from './field';
+import { leastRatio } from '../garden/config';
 import { DUSK_TIME } from '../garden/dusk';
-import { MAX_HOLES, POND_LOOKS, TRAIL, TRAIL_LIFE, WATERS, applyLook, mixLook, nightOf, pu, styled, type PondLook, type WaterName } from './looks';
+import { MAX_HOLES, POND_LOOKS, TRAIL, TRAIL_LIFE, WATER, applyLook, mixLook, nightOf, pu, styled, type PondLook } from './looks';
 import { Ripples } from './Ripples';
 import { Shadows } from './Shadows';
 import { SnowDrifts } from './SnowDrifts';
@@ -36,13 +37,11 @@ import { createWaterMaterial, frayedIceField, type PondMaps } from './water';
 import { Flora } from './Flora';
 import { PondAir } from './PondAir';
 import { PondPost } from './PondPost';
+import { Koi } from './Koi';
 import { PondFauna } from './PondFauna';
 import type { Vec2 } from '../garden/shared';
 
 export const POND_CAMERA = {
-	fov: 30,
-	/** Degrees from the horizon */
-	pitch: 60,
 	/** Metres of water seen at the focus, at least, across and down the screen */
 	width: 1.15,
 	height: 1.7,
@@ -54,6 +53,10 @@ export const POND_CAMERA = {
 	idle: 0.03,
 	idlePace: 0.21
 } as const;
+
+/** Where the eye stands : degrees from the horizon (lower, more of the pond seen far up the screen, the sky more in its
+ * mirror), the lens's field (degrees) */
+export const POND_VIEW = { pitch: 60, fov: 30 };
 
 /**
  * Keeping its pace : a frame longer than hitch (s) is a stall, not its pace ; the GPU's share of a frame past which it
@@ -85,12 +88,14 @@ const _clear = new Color();
  */
 export class Pond {
 	public readonly scene = new Scene();
-	public readonly camera = new PerspectiveCamera(POND_CAMERA.fov, 1, 0.05, 60);
+	private readonly view = { ...POND_VIEW };
+	public readonly camera = new PerspectiveCamera(this.view.fov, 1, 0.05, 60);
 	private readonly shadows: Shadows;
 	private readonly ripples: Ripples;
 	private readonly water: Mesh;
 	/** What lies under the water's face (the stems), drawn first from the same eye : the water shows it through itself */
 	private readonly underScene = new Scene();
+	private readonly koi: Koi;
 	private readonly under = new RenderTarget(1, 1, { type: HalfFloatType, depthBuffer: true });
 	private readonly drifts: SnowDrifts;
 	private readonly flora: Flora;
@@ -120,10 +125,8 @@ export class Pond {
 	private readonly holeSizes = new Float32Array(MAX_HOLES);
 	/** The pointer's way : the last mark, the next slot */
 	private readonly lastMark = new Vector3();
-	private waterName: WaterName = 'clear';
 	/** The visitor asks for less motion : see `create` */
 	private reducedMotion = false;
-	private restyled = false;
 	/** Where the pointer rests, for how long, and whether it has bloomed there already */
 	private readonly restAt = new Vector3();
 	private restTime = 0;
@@ -166,22 +169,26 @@ export class Pond {
 		// (first : the materials built after it read its map)
 		this.shadows = new Shadows();
 		this.ripples = new Ripples((world: Vec2) => iceNode(frayedIceField(maps, world, depthNode(world)), pu.iceThreshold));
-		this.water = new Mesh(new PlaneGeometry(80, 80), createWaterMaterial(this.ripples, maps, this.under.texture));
+		this.drifts = new SnowDrifts(maps, this.shadows);
+		this.water = new Mesh(new PlaneGeometry(80, 80), createWaterMaterial(this.ripples, maps, this.under.texture, this.drifts));
 		this.water.rotation.x = -Math.PI / 2;
 		this.water.frustumCulled = false;
 		this.flora = new Flora(this.ripples, maps, this.shadows, this.underScene);
 		this.flora.castShadows();
 		this.fauna = new PondFauna(this.ripples, maps, this.flora, this.shadows);
-		this.drifts = new SnowDrifts(maps, this.shadows);
+		// (the koi under the face, drawn with the stems : the water veils them)
+		this.koi = new Koi(maps);
+		this.underScene.add(this.koi.shadow, this.koi.mesh);
 		const world = new Group();
 		world.add(this.water, this.drifts.mesh, this.flora.group, this.fauna.group, this.air.mesh);
 		this.scene.add(world);
 		this.post = new PondPost(renderer, this.scene, this.camera, maps);
 		// (they cast no shadow : too small and too quick to be seen in it)
 		this.shadows.cast(this.air.mesh, null);
-		applyLook(styled(this.look, WATERS[this.waterName]));
+		applyLook(styled(this.look, WATER));
 		this.flora.setSeason(this.season, false);
 		this.fauna.setSeason(this.season);
+		this.koi.setSeason(this.season);
 	}
 
 	/**
@@ -189,7 +196,7 @@ export class Pond {
 	 * pointer makes nothing sprout nor ripple
 	 */
 	public static async create(canvas: HTMLCanvasElement, device: GPUDevice, season: Season = 'spring', options: { reducedMotion?: boolean } = {}) {
-		const renderer = new Renderer({ canvas, device });
+		const renderer = new Renderer({ canvas, device, alpha: true });
 		await renderer.init();
 		const load = async (url: string, anisotropy: number) => {
 			const map = await new TextureLoader().loadAsync(url);
@@ -229,9 +236,9 @@ export class Pond {
 			gsap.to(this.change, { freeze: winter ? 1 : 0, duration: winter ? 5.5 : 4, delay: winter ? 0 : 1.2, ease: 'sine.inOut' });
 			gsap.to(this.change, { snow: winter ? 1 : 0, duration: winter ? 3.5 : 2.2, delay: winter ? 2.6 : 0, ease: 'sine.inOut' });
 		}
-		if (!winter) this.clearHoles();
 		this.flora.setSeason(season, animate);
 		this.fauna.setSeason(season);
+		this.koi.setSeason(season);
 	}
 
 	public get isNight() {
@@ -239,12 +246,6 @@ export class Pond {
 	}
 
 	/** Day or night : the light turns over a few seconds */
-	/** Which water : its clearness, colour and bed (the seasons go on over it) */
-	public setWater(name: WaterName) {
-		this.waterName = name;
-		this.restyled = true;
-	}
-
 	public setNight(night: boolean, animate = true) {
 		gsap.killTweensOf(this.dusk);
 		if (animate && !this.reducedMotion) gsap.to(this.dusk, { value: night ? 1 : 0, duration: DUSK_TIME, ease: 'sine.inOut' });
@@ -260,15 +261,18 @@ export class Pond {
 	public resize(width: number, height: number) {
 		this.width = Math.max(1, width);
 		this.height = Math.max(1, height);
-		this.finestRatio = Math.min(window.devicePixelRatio || 1, 1.5, Math.sqrt(4.2e6 / (this.width * this.height)));
-		const ratio = this.finestRatio * this.sharpness;
+		// (never under the screen's own pixels : under them, all of it is blurred)
+		const finest = Math.min(window.devicePixelRatio || 1, 2);
+		const least = leastRatio(finest);
+		this.finestRatio = Math.max(least, Math.min(finest, Math.sqrt(4.2e6 / (this.width * this.height))));
+		const ratio = Math.max(least, this.finestRatio * this.sharpness);
 		this.renderer.setPixelRatio(ratio);
 		this.renderer.setSize(this.width, this.height, false);
 		this.under.setSize(Math.round(this.width * ratio), Math.round(this.height * ratio));
 		this.post.setSize(this.width, this.height, ratio);
 		const aspect = this.width / this.height;
 		this.camera.aspect = aspect;
-		const tan = Math.tan(MathUtils.degToRad(POND_CAMERA.fov / 2));
+		const tan = Math.tan(MathUtils.degToRad(this.view.fov / 2));
 		// (as much water seen down the screen, unless the screen is too narrow for its width)
 		this.viewHeight = Math.max(POND_CAMERA.height, POND_CAMERA.width / aspect);
 		this.distance = this.viewHeight / (2 * tan);
@@ -301,7 +305,7 @@ export class Pond {
 	}
 
 	private place() {
-		const pitch = MathUtils.degToRad(POND_CAMERA.pitch);
+		const pitch = MathUtils.degToRad(this.view.pitch);
 		// (scrolling down, the pond slides up : the eye moves toward the screen's bottom, +z)
 		const z = this.shown * this.viewHeight;
 		// (the eye leans toward the pointer, and drifts slowly when nothing moves)
@@ -480,6 +484,46 @@ export class Pond {
 		pu.holeCount.value = 0;
 	}
 
+	/**
+	 * The way in or out (`PondPost`'s `SHORE`) : `mode` 1 shown inside the round, -1 outside, 0 all of it. Centre in CSS
+	 * px, front in screen heights
+	 */
+	public shore(mode: number, x = 0, y = 0, front = -1) {
+		this.post.shoreMode.value = mode;
+		this.post.shoreCenter.value.set(x / this.width, y / this.height);
+		this.post.shoreFront.value = front;
+	}
+
+	/** The pond coming to be (before it shows) : the water alone, nothing in it yet */
+	public hold() {
+		this.flora.hold();
+		this.koi.hold();
+		this.fauna.hold();
+	}
+
+	/**
+	 * It comes to be, as the garden does : the water first, then its plants (their stems, leaves, flowers), the koi and the
+	 * skaters coming in from past the edges
+	 */
+	public unfold() {
+		const quick = this.reducedMotion;
+		this.flora.unfold(quick ? 0 : 0.8);
+		this.koi.enter(quick ? 0 : 2.6);
+		this.fauna.enter(quick ? 0 : 3.4);
+	}
+
+	/** Its shaders made beforehand, unseen and without holding the page up : the first frame shown is not a hitch */
+	public async warm() {
+		await this.renderer.compileAsync(this.scene, this.camera);
+		await this.renderer.compileAsync(this.underScene, this.camera);
+		// (one frame drawn as on the way in, nothing of it showing : what is left to make is made now)
+		const mode = this.post.shoreMode.value;
+		this.shore(1);
+		this.last = performance.now();
+		this.frame();
+		this.shore(mode, this.post.shoreCenter.value.x * this.width, this.post.shoreCenter.value.y * this.height, this.post.shoreFront.value);
+	}
+
 	public start() {
 		if (this.running) return;
 		this.running = true;
@@ -502,12 +546,11 @@ export class Pond {
 		pu.time.value = this.time;
 
 		// The season changing, the night falling : its look, the ice setting or thawing
-		if (this.change.t < 1 || this.look !== POND_LOOKS[this.season] || this.dusk.value !== this.applied || this.restyled) {
+		if (this.change.t < 1 || this.look !== POND_LOOKS[this.season] || this.dusk.value !== this.applied) {
 			this.look = this.change.t >= 1 ? POND_LOOKS[this.season] : mixLook(this.from, POND_LOOKS[this.season], this.change.t);
 			this.applied = this.dusk.value;
-			this.restyled = false;
 			pu.night.value = this.dusk.value;
-			const look = styled(this.look, WATERS[this.waterName]);
+			const look = styled(this.look, WATER);
 			applyLook(this.dusk.value > 0 ? mixLook(look, nightOf(look), this.dusk.value) : look);
 		}
 		pu.iceThreshold.value = this.change.freeze > 0.001 ? iceThreshold(this.change.freeze) : 2;
@@ -556,6 +599,8 @@ export class Pond {
 			}
 		}
 		this.sprouting();
+		// (the holes broken in the snow stay as it melts away, forgotten only once it is gone : never filled in at once)
+		if (this.holes && this.season !== 'winter' && this.change.snow < 0.001) this.clearHoles();
 		// (the holes widen to their size, smoothly)
 		const slots = pu.holes.array as Vector4[];
 		const ease = 1 - Math.exp(-delta * 9);
@@ -564,12 +609,13 @@ export class Pond {
 		const view = this.footprint();
 		this.air.update(delta, view.x, view.z, this.season);
 		this.fauna.update(delta, this.time, this.camera);
+		this.koi.update(delta, this.time, view.x, view.z, view.extent, pu.iceThreshold.value, this.reducedMotion);
 		this.flora.update(delta, this.time);
 		this.ripples.update(this.renderer, delta, view.x, view.z);
 		// (wider than the view : seen in perspective, the far edge of the screen takes in more than its footprint)
 		this.drifts.update(this.renderer, delta, view.x, view.z, view.extent * 1.45);
 		_focus.set(view.x, 0, view.z);
-		this.shadows.update(this.renderer, this.scene, _focus, view.extent * 1.1, pu.sunDirection.value, [this.water]);
+		this.shadows.update(this.renderer, this.scene, _focus, view.extent * 1.3, pu.sunDirection.value, [this.water]);
 		this.renderUnder();
 		// (the frost creeps in with the snow, and the pointer wipes it)
 		this.post.update(delta, this.change.snow, this.pointerOn ? { x: this.pointer.x / this.width, y: this.pointer.y / this.height } : null);
@@ -616,7 +662,8 @@ export class Pond {
 			this.slowSeconds = this.spareSeconds = 0;
 			const afford = MathUtils.clamp(load !== null && load > ADAPT.busy ? ADAPT.eased / load : 0.85 / late, 0.3, 0.85);
 			this.ceiling = Math.min(this.ceiling, this.sharpness * 0.95);
-			if (this.sharpness > ADAPT.least + 0.01) this.sharpen(Math.max(ADAPT.least, this.sharpness * Math.sqrt(afford)));
+			const least = Math.max(ADAPT.least, leastRatio(Math.min(window.devicePixelRatio || 1, 2)) / this.finestRatio);
+			if (this.sharpness > least + 0.01) this.sharpen(Math.max(least, this.sharpness * Math.sqrt(afford)));
 			return;
 		}
 		if (this.spareSeconds < (load === null ? 6 : 3)) return;
@@ -672,6 +719,7 @@ export class Pond {
 		this.shadows.dispose();
 		this.flora.dispose();
 		this.fauna.dispose();
+		this.koi.dispose();
 		this.water.geometry.dispose();
 		this.renderer.dispose();
 	}

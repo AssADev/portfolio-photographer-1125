@@ -26,11 +26,6 @@ const isInternalRoute = (pathname: string) =>
 	specialApiSlugs.some((slug) => pathname === `/${slug}` || pathname.startsWith(`/${slug}/`));
 
 /**
- * Temporary test pages, outside Storyblok (src/pages) :
- */
-const TEST_ROUTES = ['/test-etang'];
-
-/**
  * 404 and 500 are known routes :
  */
 const isErrorRoute = (pathname: string) => /^\/(?:[a-z]{2}\/)?(?:404|500)\/?$/.test(pathname);
@@ -92,7 +87,7 @@ const defaultLocaleMiddleware = defineMiddleware(({ url, redirect }, next) => {
  * so unknown URLs (bots, typos...) don't trigger any Storyblok request for the story.
  */
 const validateRoute = defineMiddleware(async ({ url, locals }, next) => {
-	if (isInternalRoute(url.pathname) || isErrorRoute(url.pathname) || TEST_ROUTES.includes(url.pathname)) return next();
+	if (isInternalRoute(url.pathname) || isErrorRoute(url.pathname)) return next();
 
 	// The preview can display unpublished stories, the page itself will return a 404 if needed :
 	if (locals.isPreviewMode) return next();

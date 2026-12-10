@@ -8,7 +8,7 @@ import { frameFractions, stageLanding } from '#utils/projectStage.ts';
 import { projectWidth, resized } from '#utils/storyblokImage.ts';
 import locales from '#utils/locales.json';
 
-import { $garden, $gardenQuads } from '#stores/garden.ts';
+import { $garden, $gardenQuads, $lawnCircle } from '#stores/garden.ts';
 import { $global } from '#stores/global.ts';
 import { $seamless } from '#stores/transit.ts';
 
@@ -33,6 +33,8 @@ let sleepTimeout: ReturnType<typeof setTimeout> | undefined;
 let waits = 0;
 /** (as long as a page takes to give its scene, at most : 15 × 200 ms) */
 const MAX_WAITS = 15;
+/** The pond's page : as long as its pond takes to start (the lawn stays meanwhile, withdrawing only as it opens) */
+const MAX_POND_WAITS = 100;
 /** The prints the garden shows now */
 let shownItems: GardenItem[] | null = null;
 /** Its lawn was kept under a page, its prints sent off (`backdrop`) : coming back, they only fall on it again */
@@ -77,7 +79,12 @@ const create = () =>
 				season: $garden.get().season,
 				gpu: { vendor: gpu.vendor, architecture: gpu.architecture },
 				reducedMotion: reducedMotion(),
-				onFrame: (quads) => $gardenQuads.set(quads),
+				onFrame: (quads) => {
+					$gardenQuads.set(quads);
+					// (the pond opening or closing on the lawn's round : the same, frame by frame)
+					const seamless = $seamless.get();
+					if (seamless === 'pond' || seamless === 'shore') $lawnCircle.set(instance.value?.lawnCircle() ?? null);
+				},
 				onHover: (index) => $garden.setKey('hovered', index),
 				onGrown: (grown) => $garden.setKey('grown', grown),
 				onLost: () => {
@@ -109,7 +116,7 @@ const onScene = async () => {
 	};
 	if (!wanted()) {
 		// (left on a seamless way : the next page is coming with its own scene, however long it takes to start)
-		if ($seamless.get() && waits < MAX_WAITS) {
+		if ($seamless.get() && waits < ($seamless.get() === 'pond' ? MAX_POND_WAITS : MAX_WAITS)) {
 			waits++;
 			sleepTimeout = setTimeout(onScene, 200);
 			return;
@@ -167,6 +174,20 @@ const onScene = async () => {
 			$garden.setKey('visible', true);
 			return;
 		}
+	}
+	// Back from the pond : the lawn spreads from the middle as the pond withdraws there, its prints falling after
+	if ($seamless.get() === 'shore') {
+		shownItems = items;
+		backdropped = false;
+		created.setItems(covered(items!));
+		created.setProgress(garden.value.progress, true);
+		created.resize();
+		created.start();
+		created.emerge();
+		visible.value = true;
+		$garden.setKey('visible', true);
+		if (!garden.value.primed) $garden.setKey('primed', true);
+		return;
 	}
 	shownItems = items;
 	if ($seamless.get() === 'home') {
@@ -233,6 +254,19 @@ watch(
 	(progress) => instance.value?.setProgress(progress)
 );
 watch(visible, (shown) => $garden.setKey('covering', shown));
+// The pond is there, under its round : the lawn withdraws from the middle as it opens, then sleeps
+watch(
+	() => garden.value.pond,
+	(pond) => {
+		const created = instance.value;
+		if (!pond || $seamless.get() !== 'pond' || !created) return;
+		void created.leave(null, true).then(() => {
+			if ($seamless.get() === 'pond') $seamless.set(null);
+			$lawnCircle.set(null);
+			void onScene();
+		});
+	}
+);
 // (a page coming with its prints shows them plain until it wakes up : with the garden there, not for a moment)
 watch(
 	() => garden.value.status === 'ready',
@@ -499,6 +533,10 @@ const onBeforePreparation = (event: TransitionBeforePreparationEvent) => {
 				$seamless.set('meadow');
 				$garden.setKey('progress', Math.round($garden.get().progress));
 				await created.shrink();
+			} else if (event.newDocument?.querySelector('[data-pond]')) {
+				// (to the pond : the lawn stays until the pond is there, then withdraws as it opens : `watch` of `pond`)
+				$seamless.set('pond');
+				created.scatter();
 			} else await created.leave(null);
 		};
 		return;

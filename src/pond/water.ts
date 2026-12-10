@@ -9,6 +9,7 @@ import {
 	dot,
 	exp,
 	float,
+	fwidth,
 	floor,
 	fract,
 	length,
@@ -49,15 +50,17 @@ export const hash2 = (cell: Vec2, salt = 0) =>
 /** The sun through the trees, on the water (or under it) at `ground` : 1 in the light, `canopyShade` in the shade */
 export const shadeAt = (maps: PondMaps, ground: Vec2) => {
 	const sway = vec2(sin(pu.time.mul(0.5)), cos(pu.time.mul(0.37))).mul(0.006).mul(pu.wind.add(0.4));
-	const low = texture(maps.canopy, ground.add(sway).div(0.62));
-	const high = texture(maps.canopy, ground.sub(sway.mul(0.6)).div(1.05).add(vec2(0.37, 0.61)));
-	const leaves = smoothstep(0.12, 0.8, low.r.mul(0.62).add(high.g.mul(0.38)));
+	// (the leaves far up : their shadows soft, round-edged spots of sun between them, never a crisp crumble ; the
+	// finest of them blurred away)
+	const low = texture(maps.canopy, ground.add(sway).div(0.9)).bias(float(2.2));
+	const high = texture(maps.canopy, ground.sub(sway.mul(0.6)).div(1.6).add(vec2(0.37, 0.61))).bias(float(2.6));
+	const leaves = smoothstep(0.2, 0.72, low.r.mul(0.6).add(high.g.mul(0.4)));
 	// (the bare boughs far up : their shadows broad and soft, never a scribble of thin lines)
 	const lowBlur = texture(maps.canopy, ground.add(sway).div(0.62)).bias(float(3.5));
 	const highBlur = texture(maps.canopy, ground.sub(sway.mul(0.6)).div(1.05).add(vec2(0.37, 0.61))).bias(float(3.5));
 	const boughs = mix(lowBlur.b.mul(0.7).add(0.3).mul(highBlur.b.mul(0.35).add(0.65)), float(1), 0.35);
 	// (the trees' cover : whole stretches in their shade, others in the open)
-	const masses = smoothstep(0.42, 0.62, texture(maps.noise, ground.div(9).add(vec2(0.13, 0.71))).g.add(pu.canopyCover.mul(0.5).sub(0.25)));
+	const masses = smoothstep(0.36, 0.68, texture(maps.noise, ground.div(9).add(vec2(0.13, 0.71))).bias(float(3)).g.add(pu.canopyCover.mul(0.5).sub(0.25)));
 	const light = mix(leaves, boughs, pu.canopyBare);
 	return mix(float(1), mix(pu.canopyShade, float(1), light), masses) as Float;
 };
@@ -92,18 +95,20 @@ export const skyAt = (maps: PondMaps, dir: Vec3, from: Vec2) => {
 	const gradient = mix(pu.skyHorizon, pu.skyZenith, pow(up, 0.55));
 	// Clouds on a plane far above, drifting with the wind
 	const far = from.add(dir.xz.mul(float(380).div(up))).add(pu.windDirection.mul(pu.time.mul(1.6)));
-	const broad = texture(maps.noise, far.div(1400)).g;
-	const fine = texture(maps.noise, far.div(380).add(vec2(0.31, 0.17))).r;
-	const cloud = smoothstep(float(1.02).sub(pu.clouds), float(1.3).sub(pu.clouds), broad.mul(0.75).add(fine.mul(0.35)));
+	const broad = texture(maps.noise, far.div(1400)).bias(float(2.5)).g;
+	// (soft-edged, as the ripples blur them : a crisp fringe would crumble to grain)
+	const fine = texture(maps.noise, far.div(380).add(vec2(0.31, 0.17))).bias(float(4)).r;
+	const cloud = smoothstep(float(0.9).sub(pu.clouds), float(1.44).sub(pu.clouds), broad.mul(0.86).add(fine.mul(0.2)));
 	const lit = mix(pu.cloudColor.mul(0.78), pu.cloudColor.mul(1.08), fine);
 	const sky = mix(gradient.mul(2.3), lit.mul(2.8), cloud);
 	// The trees : masses of leaves around the pond, the sky through them ; in winter their bare boughs
 	const near = from.add(dir.xz.mul(float(8.5).div(up)));
 	// (whole crowns, their edges broken by the leaves ; the bare boughs a lace)
-	const mass = texture(maps.noise, near.div(22).add(vec2(0.52, 0.08))).g.add(pu.canopyCover.mul(0.55).sub(0.3));
-	const leaves = texture(maps.canopy, near.div(3.4));
+	const mass = texture(maps.noise, near.div(22).add(vec2(0.52, 0.08))).bias(float(2.5)).g.add(pu.canopyCover.mul(0.55).sub(0.3));
+	// (blurred : the ripples break the mirror, a crisp lace of leaves would turn to grain in it)
+	const leaves = texture(maps.canopy, near.div(5)).bias(float(3));
 	const gaps = mix(leaves.r, leaves.b, pu.canopyBare);
-	const crownCover = smoothstep(0.42, 0.56, mass.add(gaps.sub(0.5).mul(0.22)));
+	const crownCover = smoothstep(0.32, 0.68, mass.add(gaps.sub(0.5).mul(0.1)));
 	// (the bare boughs mirrored : soft, a faint lace, the ripples blur them)
 	const twigs = texture(maps.canopy, near.div(3.4)).bias(float(2.5)).b;
 	const boughs = smoothstep(0.38, 0.56, mass).mul(float(1).sub(smoothstep(0.25, 0.8, twigs))).mul(0.55);
@@ -146,14 +151,17 @@ const windSlope = (maps: PondMaps, p: Vec2) => {
 		// (slowed : true to life they flicker, too quick for the eye at this scale)
 		const phase = dot(dir, p).mul(k).sub(pu.time.mul(omega * 0.3)).add(i * 1.7);
 		const warp = texture(maps.noise, p.mul(1.3 + i * 0.4).add(i * 0.17)).b.sub(0.5).mul(2.5);
-		slope = slope.add(dir.mul(cos(phase.add(warp)).mul(steep * 0.07))) as Vec2;
+		// (faded where a wave would span too few pixels : finer than the screen shows, it turns to a moiré, a grain)
+		const perPixel = fwidth(dot(dir, p).mul(k)).div(Math.PI * 2);
+		const seen = smoothstep(0.22, 0.08, perPixel);
+		slope = slope.add(dir.mul(cos(phase.add(warp)).mul(steep * 0.07).mul(seen))) as Vec2;
 	});
 	return slope.mul(gust) as Vec2;
 };
 
 /** Where a pond skater's feet press the water : six dimples, the slope they make (x, z) and their shadow under them */
-/** A skater's feet (x right, y ahead, m ; how much each presses), a bit larger than life to be seen */
-export const STRIDER_SCALE = 1.5;
+/** A skater's feet (x right, y ahead, m ; how much each presses), life-size : small beside the pads */
+export const STRIDER_SCALE = 1;
 export const STRIDER_LEGS: [number, number, number][] = (
 	[
 		[0.008, 0.017, 0.6],
@@ -207,12 +215,68 @@ const dimpleShadows = (p: Vec2, depth: Float) => {
 };
 
 /** Caustics : the light gathered by the ripples on the bottom, a faint broken web, softer the deeper */
-const caustics = (maps: PondMaps, p: Vec2, depth: Float) => {
-	const a = texture(maps.noise, p.mul(1.3).add(pu.time.mul(vec2(0.009, 0.006)))).b;
-	const b = texture(maps.noise, p.mul(1.07).add(vec2(0.4, 0.2)).sub(pu.time.mul(vec2(0.007, -0.008)))).b;
-	const web = pow(float(1).sub(abs(a.sub(b)).mul(2.4)).max(0), mix(float(5), float(2.5), saturate(depth)));
-	const patches = smoothstep(0.3, 0.7, texture(maps.noise, p.mul(0.4).add(pu.time.mul(0.004))).g);
-	return web.mul(patches).mul(0.35) as Float;
+/**
+ * How close p lies to the edge between two cells (Worley's F2 − F1) : a net of thin lines, its points wandering slowly.
+ * A caustic's very shape : light gathered along lines by the waves' lenses, never the contours of a noise (an oily sheen)
+ */
+const cellEdges = (q: Vec2, time: Float, salt: number) => {
+	const base = floor(q);
+	const first = float(9).toVar();
+	const second = float(9).toVar();
+	for (let j = -1; j <= 1; j++) {
+		for (let i = -1; i <= 1; i++) {
+			const id = base.add(vec2(i, j));
+			const a = hash2(id, salt).mul(6.283);
+			const b = hash2(id, salt + 1).mul(6.283);
+			const point = id.add(0.5).add(vec2(sin(time.mul(0.7).add(a)), cos(time.mul(0.55).add(b))).mul(0.36));
+			const d = length(q.sub(point));
+			second.assign(mix(min(second, d), first, step(d, first)));
+			first.assign(min(first, d));
+		}
+	}
+	return second.sub(first) as Float;
+};
+
+/** The sun's light gathered on the bed by the ripples : two nets of bright lines, finer and fainter the deeper */
+export const caustics = (maps: PondMaps, p: Vec2, depth: Float) => {
+	const t = pu.time.mul(0.6);
+	const blur = saturate(depth.div(1.2)).mul(0.12).add(0.16);
+	// (its lines bent by a slow, broad warp : curves, never the straight sides of tiles)
+	const bend = (q: Vec2, salt: number) => {
+		const warp = texture(maps.noise, q.mul(0.06).add(salt).add(pu.time.mul(0.003))).bias(float(3));
+		return q.add(vec2(warp.r, warp.g).sub(0.5).mul(1.1)) as Vec2;
+	};
+	const large = smoothstep(blur, 0, cellEdges(bend(p.mul(3.2), 0.13), t, 61));
+	const small = smoothstep(blur, 0, cellEdges(bend(p.mul(5).add(vec2(3.1, 1.7)), 0.57), t.mul(1.25), 67));
+	const web = pow(large.mul(0.62).add(small.mul(0.38)), float(1.6));
+	const patches = smoothstep(0.25, 0.75, texture(maps.noise, p.mul(0.4).add(pu.time.mul(0.004))).bias(float(2)).g);
+	return web.mul(patches.mul(0.6).add(0.4)).mul(float(1).sub(saturate(depth.div(1.6)).mul(0.6))).mul(0.3) as Float;
+};
+
+/**
+ * Twigs sunk in the mud : a thin dark stroke per cell or none, bent a little (how much of one covers p)
+ */
+const twigsAt = (p: Vec2) => {
+	const twigSize = 0.32;
+	const twigBase = floor(p.div(twigSize).sub(0.5));
+	const twig = float(0).toVar();
+	for (let j = 0; j <= 1; j++) {
+		for (let i = 0; i <= 1; i++) {
+			const id = twigBase.add(vec2(i, j));
+			const center = id.add(vec2(hash2(id, 41), hash2(id, 42))).mul(twigSize);
+			const angle = hash2(id, 43).mul(6.283);
+			const d = p.sub(center);
+			const along = d.x.mul(cos(angle)).add(d.y.mul(sin(angle)));
+			const length_ = hash2(id, 44).mul(0.12).add(0.06);
+			// (bent a little)
+			const across = d.y.mul(cos(angle)).sub(d.x.mul(sin(angle))).sub(along.mul(along).mul(hash2(id, 45).sub(0.5).mul(6)));
+			const width = hash2(id, 46).mul(0.003).add(0.0025);
+			const stroke = smoothstep(width.mul(1.8), width.mul(0.2), abs(across)).mul(smoothstep(length_, length_.mul(0.85), abs(along)));
+			twig.assign(max(twig, stroke.mul(step(hash2(id, 47), pu.litter.mul(0.45).add(0.06)))));
+		}
+	}
+	// (half sunk in the silt, softened by the water over them : never drawn lines)
+	return twig.mul(0.4) as unknown as Float;
 };
 
 /** Dead leaves sunk in the mud : one per cell or none, its own size and turn */
@@ -259,7 +323,10 @@ const iceCells = (p: Vec2) => {
 export const grade = (color: Vec3) =>
 	graded(color, { exposure: pu.exposure as unknown as Float, night: pu.night as unknown as Float, saturation: 1.16, curve: 0.25, split: false });
 
-export function createWaterMaterial(ripples: Ripples, maps: PondMaps, under: Texture) {
+/** The pointer's track in the snow (the drifts keep it) : how packed at a point, how it slopes */
+type Tracks = { trackAt: (p: Vec2) => Float; trackSlope: (p: Vec2) => Vec2 };
+
+export function createWaterMaterial(ripples: Ripples, maps: PondMaps, under: Texture, tracks: Tracks) {
 	const material = new NodeMaterial();
 	material.fragmentNode = Fn(() => {
 		const world = positionWorld;
@@ -282,7 +349,8 @@ export function createWaterMaterial(ripples: Ripples, maps: PondMaps, under: Tex
 		const n = normalize(vec3(slope.x.negate(), 1, slope.y.negate()));
 		const toEye = normalize(cameraPosition.sub(world));
 		const facing = saturate(dot(n, toEye));
-		const fresnel = float(0.02).add(float(0.98).mul(pow(float(1).sub(facing), 5)));
+		// (a little above the strict law, which from this high leaves the mirror unseen : the sky grows in it up the screen)
+		const fresnel = float(0.035).add(float(0.965).mul(pow(float(1).sub(facing), 3.4)));
 
 		// Under it : the bottom through the water, lit by the sun through the leaves, the plants' shadows and the ripples
 		const ray = refract(toEye.negate(), n, 1 / 1.333);
@@ -295,22 +363,27 @@ export function createWaterMaterial(ripples: Ripples, maps: PondMaps, under: Tex
 		const castOnBottom = mix(sunlightAt(vec3(lightFoot.x, 0, lightFoot.y) as Vec3, depth.mul(0.16).add(0.02), -0.004), float(1), smoothstep(0.1, 1.4, depth).mul(0.55));
 		const sunlit = shadeAt(maps, lightFoot).mul(castOnBottom);
 		const glow = caustics(maps, bottom, depth).mul(sunlit.sub(0.3).max(0)).add(dimpleShadows(p.sub(pu.sunDirection.xz.mul(0.012)) as Vec2, depth));
-		const mud = texture(maps.noise, bottom.mul(0.8)).r;
-		const silt = texture(maps.noise, bottom.mul(3.1).add(0.3)).b;
-		// (a smooth bed : its tone wanders gently, no blotches)
+		const mud = texture(maps.noise, bottom.mul(0.8)).bias(float(2.5)).r;
+		const silt = texture(maps.noise, bottom.mul(3.1).add(0.3)).bias(float(2.5)).b;
+		// (a smooth bed : its tone wanders gently, no blotches ; paler sand in the shallows, darker silt down deep)
+		const sand = smoothstep(0.55, 0.2, depth);
 		let ground = pu.bottom.mul(mud.mul(0.22).add(0.86)).mul(silt.mul(0.08).add(0.96)) as Vec3;
-		const algae = smoothstep(0.55, 0.8, texture(maps.noise, bottom.mul(0.35).add(0.6)).g);
+		ground = mix(ground.mul(0.72), ground.mul(vec3(1.32, 1.26, 1.1)), sand) as Vec3;
+		ground = mix(ground, ground.mul(vec3(0.55, 0.5, 0.42)), twigsAt(bottom).mul(smoothstep(1.4, 0.2, depth))) as Vec3;
+		// (soft-edged patches : a crisp fringe of noise reads as grain)
+		const algae = smoothstep(0.5, 0.85, texture(maps.noise, bottom.mul(0.35).add(0.6)).bias(float(3)).g);
 		ground = mix(ground, vec3(0.16, 0.22, 0.08), algae.mul(pu.algae)) as Vec3;
 		const leaves = sunkLeaves(bottom);
 		ground = mix(ground, pu.litterColor.mul(leaves.tone.mul(0.7).add(0.55)), leaves.cover.mul(0.85)) as Vec3;
 		const fireflies = glowsAt(vec3(bottom.x, depth.negate(), bottom.y) as Vec3);
 		const onBottom = pu.sunColor
 			.mul(pu.sunDirection.y.mul(sunlit).mul(float(1).add(glow)))
-			.add(pu.skyZenith.mul(0.5).add(pu.skyHorizon.mul(0.12)))
+			.add(pu.skyZenith.mul(0.62).add(pu.skyHorizon.mul(0.18)))
 			.add(fireflies);
 		const path = depth.div(down).add(depth.div(max(sunIn.y, 0.2)));
 		const through = exp(pu.absorb.mul(path).negate());
-		const deep = float(1).sub(exp(depth.div(down).mul(-1.6)));
+		// (clear in the shallows, the bed seen sharp ; down deep the water's own colour fills it)
+		const deep = float(1).sub(exp(depth.mul(depth).div(down).mul(-2.6)));
 		// (what floats shades the water just under it, some 4 cm off along the sun : a light shadow by each pad, each
 		// leaf, as on the lawn ; the bottom's, deeper, is too soft to read under them)
 		const underFoot = p.add(sunIn.xz.mul(float(0.045).div(max(sunIn.y, 0.2))));
@@ -318,7 +391,7 @@ export function createWaterMaterial(ripples: Ripples, maps: PondMaps, under: Tex
 		const clearBody = ground
 			.mul(onBottom)
 			.mul(through)
-			.add(pu.scatter.mul(deep).mul(sunOnSurface.mul(0.9).add(1.3)))
+			.add(pu.scatter.mul(deep).mul(sunOnSurface.mul(0.8).add(1.05)))
 			.mul(underFace.mul(0.45).add(0.55));
 		// (the stems, seen through the face : bent a little by its ripples)
 		const beneath = texture(under, screenUV.add(slope.mul(vec2(-0.004, 0.004))));
@@ -326,8 +399,13 @@ export function createWaterMaterial(ripples: Ripples, maps: PondMaps, under: Tex
 
 		// Over it : the sky, the trees, a sparkle where a ripple turns the sun toward the eye
 		const mirror = reflect(toEye.negate(), n);
-		const sky = skyAt(maps, mirror, p);
-		const shine = pow(saturate(dot(mirror, pu.sunDirection)), 2400).mul(45);
+		// (the sky and the trees read along a calmer face : the ripples bend the mirror, they do not scatter it to grain)
+		const calm = normalize(vec3(slope.x.negate().mul(0.15), 1, slope.y.negate().mul(0.15)));
+		const sky = skyAt(maps, reflect(toEye.negate(), calm), p);
+		const toSun = saturate(dot(mirror, pu.sunDirection));
+		// (a wide soft sheen, the sun's path on the water, and the sparkles of the ripples turned right at it)
+		const sheen = pow(toSun, 90).mul(0.07).add(pow(toSun, 700).mul(0.9));
+		const shine = pow(toSun, 2400).mul(45).add(sheen);
 		const glints = pu.sunColor
 			.mul(shine)
 			.mul(sunOnSurface.sub(pu.canopyShade).div(float(1).sub(pu.canopyShade).max(0.01)).max(0))
@@ -341,7 +419,8 @@ export function createWaterMaterial(ripples: Ripples, maps: PondMaps, under: Tex
 		const iceTilt = vec2(texture(maps.noise, p.mul(1.4)).r.sub(0.5), texture(maps.noise, p.mul(1.4).add(0.5)).g.sub(0.5)).mul(0.05);
 		const iceNormal = normalize(vec3(iceTilt.x, 1, iceTilt.y));
 		const iceFresnel = float(0.03).add(float(0.97).mul(pow(float(1).sub(saturate(dot(iceNormal, toEye))), 5)));
-		const iceSky = skyAt(maps, reflect(toEye.negate(), iceNormal), p).color;
+		// (the sky in it dimmed, its clouds soft : bright, they read as patches of snow that took no track)
+		const iceSky = skyAt(maps, reflect(toEye.negate(), normalize(vec3(iceTilt.x.mul(0.4), 1, iceTilt.y.mul(0.4)))), p).color.mul(0.75);
 		const thin = smoothstep(0.05, 0.0, inside);
 		// (frost : fine feathers grown on it, in patches)
 		const frostPatch = smoothstep(0.45, 0.75, texture(maps.noise, p.mul(0.45).add(0.27)).g);
@@ -359,7 +438,7 @@ export function createWaterMaterial(ripples: Ripples, maps: PondMaps, under: Tex
 		const pale = pu.skyHorizon.mul(0.72).add(pu.sunColor.mul(sunOnSurface).mul(0.12));
 		// (clear : the bottom seen through it, darker and colder than through the water)
 		const dark = body.mul(vec3(0.72, 0.82, 0.92));
-		let iceColor = mix(dark, iceSky, iceFresnel.mul(0.9).add(0.03)) as Vec3;
+		let iceColor = mix(dark, iceSky, iceFresnel.mul(0.7).add(0.03)) as Vec3;
 		iceColor = mix(iceColor, pale, saturate(frost.mul(0.8).add(bubbles.mul(0.85)).add(cracks.mul(0.6)))) as Vec3;
 		// (its very edge : a thin bright lip, and a dark line on the water against it)
 		const lip = smoothstep(0.004, 0.012, inside).mul(smoothstep(0.024, 0.012, inside));
@@ -414,13 +493,19 @@ export function createWaterMaterial(ripples: Ripples, maps: PondMaps, under: Tex
 			texture(maps.noise, p.mul(1.2).add(vec2(0.02, 0))).r.sub(texture(maps.noise, p.mul(1.2).sub(vec2(0.02, 0))).r),
 			texture(maps.noise, p.mul(1.2).add(vec2(0, 0.02))).r.sub(texture(maps.noise, p.mul(1.2).sub(vec2(0, 0.02))).r)
 		).mul(1.2);
-		const snowNormal = normalize(vec3(bump.x.negate(), 1, bump.y.negate()));
+		// (the pointer's track, as on the drifts and in the garden : a soft hollow, modelled by the light, a little shaded
+		// down in it ; never a drawn line)
+		const track = tracks.trackAt(p).mul(lying);
+		const trackSlope = tracks.trackSlope(p).mul(lying.mul(-0.022));
+		const snowNormal = normalize(vec3(bump.x.negate().sub(trackSlope.x), 1, bump.y.negate().sub(trackSlope.y)));
 		const thinSnow = smoothstep(0.25, 0.9, lying);
+		// (lit as the drifts are, as the garden's snow : the sun models it, the sky fills its shade, bluer)
 		const snowLight = pu.sunColor
-			.mul(saturate(dot(snowNormal, pu.sunDirection)).mul(sunOnSurface).mul(0.32))
-			.add(pu.skyZenith.mul(0.5).add(pu.skyHorizon.mul(0.42)))
+			.mul(saturate(dot(snowNormal, pu.sunDirection).mul(0.85).add(0.15)).mul(sunOnSurface).mul(0.36))
+			.add(pu.skyZenith.mul(0.34).add(pu.skyHorizon.mul(0.22)).mul(snowNormal.y.mul(0.4).add(0.6)).mul(float(1).sub(track.mul(0.18))))
 			.add(glowHere.mul(0.3));
-		const albedo = mix(vec3(0.7, 0.78, 0.9), vec3(0.93, 0.95, 0.99), thinSnow.mul(sunOnSurface.mul(0.4).add(0.6)));
+		const packed = smoothstep(0, 1, track).mul(0.14);
+		const albedo = mix(mix(vec3(0.66, 0.76, 0.94), vec3(0.93, 0.95, 0.99), thinSnow.mul(sunOnSurface.mul(0.4).add(0.6))), vec3(0.78, 0.84, 0.94), packed);
 		const sparkle = glint(p, toEye, 31).mul(sunOnSurface).mul(float(1).sub(pu.night)).mul(1.2);
 		const snowColor = albedo.mul(snowLight).mul(float(1).add(relief.mul(0.3))).add(sparkle);
 		iceColor = iceColor.mul(float(1).sub(walled.mul(0.35))) as Vec3;

@@ -33,11 +33,17 @@ const gardenBack = (to: URL) => {
 	const toHome = path === '' || locales.slice(1).some((locale) => path === `/${locale}`);
 	return status === 'ready' && toHome && backdrop;
 };
+// From the pond to the home : the pond withdraws as the lawn spreads (`Pond`)
+const pondBack = (to: URL) => {
+	const path = to.pathname.replace(/\/$/, '');
+	const toHome = path === '' || locales.slice(1).some((locale) => path === `/${locale}`);
+	return toHome && $garden.get().pond && $garden.get().status !== 'unsupported';
+};
 
 // Composables :
 const { loading } = useRouter({
 	beforePreparation: (event) => {
-		fromGarden.value = gardenOnScreen() || gardenBack(event.to) || $seamless.get() !== null;
+		fromGarden.value = gardenOnScreen() || gardenBack(event.to) || pondBack(event.to) || $seamless.get() !== null;
 	},
 	beforeLoad: () =>
 		fromGarden.value ? Promise.resolve() : new Promise((resolve) => setTimeout(resolve, ANIMATION_DURATION))

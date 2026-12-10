@@ -2,15 +2,13 @@
 import type { StoryblokBiography } from '#types/component-types-sb.js';
 import type { SbBlokData } from '@storyblok/astro';
 import StoryblokComponent from '@storyblok/astro/StoryblokComponent.astro';
-import Pond from '#components/widgets/Pond.vue';
 
 type Props = { blok: StoryblokBiography };
 
 const { blok } = Astro.props;
 ---
 
-<Pond site client:only="vue" />
-<div class="biography-modules">
+<div class="biography-modules" data-pond>
 	{blok.body?.map((blok) => {
 		return <StoryblokComponent blok={blok as SbBlokData} id={blok._uid} data-component-name={blok.component} />;
 	})}

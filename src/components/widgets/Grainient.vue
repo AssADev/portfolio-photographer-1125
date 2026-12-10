@@ -6,6 +6,7 @@ import fragment from '#components/widgets/shaders/grainient.fs?raw';
 import vertex from '#components/widgets/shaders/grainient.vs?raw';
 
 import { $garden } from '#stores/garden.ts';
+import { $seamless } from '#stores/transit.ts';
 
 import colors from '#styles/modules/colors.module.scss';
 
@@ -156,7 +157,9 @@ let started = false;
 let unwait: (() => void) | undefined;
 let waitIdle = 0;
 const needed = () => {
-	const { status, covering, items, backdrop, meadow } = $garden.get();
+	const { status, covering, items, backdrop, meadow, pond } = $garden.get();
+	// (nor under the pond, nor while it comes : it would hold the way to it up)
+	if (pond || $seamless.get() === 'pond') return false;
 	return status === 'unsupported' || (!covering && !items?.length && !backdrop && !meadow);
 };
 const startWhenNeeded = () => {

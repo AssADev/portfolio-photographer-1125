@@ -93,7 +93,6 @@ export type PondLook = {
 
 /** The water itself, whatever the season : how clear, its colour, its bed ; how much litter, weed and trees in it */
 export type WaterStyle = {
-	label: string;
 	absorb?: [number, number, number];
 	scatter?: string;
 	bottom?: string;
@@ -102,12 +101,8 @@ export type WaterStyle = {
 	canopy: number;
 };
 
-export type WaterName = 'clear';
-
-export const WATERS: Record<WaterName, WaterStyle> = {
-	// (a third of the way from a clear water to a deep blue)
-	clear: { label: 'Nuance 1/3', absorb: [2.133, 0.763, 0.46], scatter: '#04202f', bottom: '#8a806a', algae: 0.033, litter: 0.233, canopy: 0.467 }
-};
+/** (a third of the way from a clear water to a deep blue) */
+export const WATER: WaterStyle = { absorb: [2.133, 0.763, 0.46], scatter: '#04202f', bottom: '#8a806a', algae: 0.033, litter: 0.233, canopy: 0.467 };
 
 /** A season's look in a given water */
 export function styled(look: PondLook, water: WaterStyle): PondLook {
@@ -127,7 +122,7 @@ export const POND_LOOKS: Record<Season, PondLook> = {
 		sun: '#fff2dc',
 		sunPower: 2.5,
 		sunHeight: 0.7,
-		sunTurn: 2.35,
+		sunTurn: 0.8,
 		zenith: '#5d8fcf',
 		horizon: '#c9dcec',
 		cloud: '#f4f4f2',
@@ -143,13 +138,13 @@ export const POND_LOOKS: Record<Season, PondLook> = {
 		litter: 0.18,
 		litterColor: '#4e3a1f',
 		algae: 0.45,
-		exposure: 1
+		exposure: 1.2
 	},
 	summer: {
 		sun: '#fff0d2',
 		sunPower: 2.7,
 		sunHeight: 0.78,
-		sunTurn: 2.4,
+		sunTurn: 0.85,
 		zenith: '#3f7bd0',
 		horizon: '#b8d2ea',
 		cloud: '#f7f6f2',
@@ -165,13 +160,13 @@ export const POND_LOOKS: Record<Season, PondLook> = {
 		litter: 0.1,
 		litterColor: '#4a3a1e',
 		algae: 0.45,
-		exposure: 1
+		exposure: 1.2
 	},
 	autumn: {
 		sun: '#ffd9a6',
 		sunPower: 2.3,
 		sunHeight: 0.52,
-		sunTurn: 2.45,
+		sunTurn: 0.9,
 		zenith: '#7a99c2',
 		horizon: '#dcd6c8',
 		cloud: '#efe8dc',
@@ -187,13 +182,13 @@ export const POND_LOOKS: Record<Season, PondLook> = {
 		litter: 0.72,
 		litterColor: '#7a3f17',
 		algae: 0.45,
-		exposure: 1
+		exposure: 1.2
 	},
 	winter: {
 		sun: '#e8eef6',
 		sunPower: 1.8,
 		sunHeight: 0.4,
-		sunTurn: 2.3,
+		sunTurn: 0.75,
 		zenith: '#8fa8c4',
 		horizon: '#dbe3ea',
 		cloud: '#e6eaee',
@@ -209,7 +204,7 @@ export const POND_LOOKS: Record<Season, PondLook> = {
 		litter: 0.45,
 		litterColor: '#3a2a1a',
 		algae: 0.45,
-		exposure: 1.05
+		exposure: 1.25
 	}
 };
 
@@ -217,7 +212,7 @@ const _sun = new Vector3();
 
 export function applyLook(look: PondLook) {
 	pu.sunColor.value.set(look.sun).multiplyScalar(look.sunPower);
-	// (the sun behind the eye and aside : no blinding disc in the water, the shadows cast up the screen)
+	// (the sun ahead and aside, up the screen to the right : its path on the water seen there, the shadows cast toward the eye)
 	const height = look.sunHeight;
 	_sun.set(Math.sin(look.sunTurn), 0, -Math.cos(look.sunTurn)).multiplyScalar(Math.sqrt(1 - height * height));
 	_sun.y = height;

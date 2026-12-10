@@ -6,7 +6,9 @@ import { atom } from 'nanostores';
  * - `continue` : scrolled past the end of a project, into the next one (the same pixels before and after) ;
  * - `home` : from a project back to the home : its page fades into its paper, the garden opens on it (its first print
  *   falls, the lawn bursts out from under it) ;
- * - `lawn` : from the page that does not exist to the home : the same lawn, its first print already fallen, carries on.
+ * - `lawn` : from the page that does not exist to the home : the same lawn, its first print already fallen, carries on ;
+ * - `pond` : from the home to the pond's page : the lawn withdraws from the middle as the pond opens there ;
+ * - `shore` : from the pond's page to the home : the pond withdraws from the middle as the lawn spreads there.
  * Cleared by the page that arrives.
  */
-export const $seamless = atom<null | 'flight' | 'continue' | 'home' | 'lawn' | 'meadow'>(null);
+export const $seamless = atom<null | 'flight' | 'continue' | 'home' | 'lawn' | 'meadow' | 'pond' | 'shore'>(null);

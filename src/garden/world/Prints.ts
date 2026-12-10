@@ -43,6 +43,8 @@ const _turn = new Quaternion();
 const _toCamera = new Vector3();
 const _corner = new Vector3();
 const _slid = new Vector2();
+const _shadowAt = new Vector2();
+const _toSheet = new Vector3();
 const _tagReach = new Vector2();
 const _right = new Vector3();
 const _upward = new Vector3();
@@ -806,7 +808,13 @@ export class Prints {
 			// (a note or picture still behind its print casts nothing : the print's own shadow covers it)
 			const settledOf = (still: number) => MathUtils.clamp(1 - still * 5, 0, 1);
 			if (rect + 2 + print.extras.length <= MAX_RECTS && Math.abs(distance) < 2.6) {
-				this.setRect(rect++, placement.print, placement.size, placement.yaw, lift, settledOf(fall));
+				// (falling, its shadow follows it : where the eye's ray through it meets the ground, never left waiting
+				// where it will land, far off it)
+				_toSheet.subVectors(print.print.position, this.eye);
+				const along = (PATH.rest - this.eye.y) / Math.min(_toSheet.y, -1e-3);
+				_shadowAt.set(this.eye.x + _toSheet.x * along, this.eye.z + _toSheet.z * along);
+				if (fall <= 0) _shadowAt.copy(placement.print);
+				this.setRect(rect++, _shadowAt, placement.size, placement.yaw, lift, settledOf(fall));
 				// (the grass lies down under them little by little as they slide out : a lawn pushed aside in a blink
 				// read as a bug)
 				const coming = (still: number) => still * still * (3 - 2 * still);

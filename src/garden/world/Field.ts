@@ -316,14 +316,16 @@ export class Field {
 					push.assign(away);
 				});
 
-				const height = lift.mul(1.05).add(0.12);
+				// (a short way aside only, however high it is held : seen from above, a shadow far off its sheet read as
+				// another thing's ; held higher, it spreads wider and fainter instead)
+				const height = lift.mul(0.22).add(0.1);
 				const sunward = u.shadowCast.mul(height);
 				const shadowOffset = ground.add(sunward).sub(rect.xy);
 				const shadowLocal = vec2(
 					dot(shadowOffset, vec2(more.x, more.y)),
 					dot(shadowOffset, vec2(more.y.negate(), more.x))
 				);
-				const soft = height.mul(0.32).add(0.05);
+				const soft = lift.mul(0.24).add(0.06);
 				const sx = smoothstep(soft.negate(), soft, rect.z.sub(abs(shadowLocal.x)));
 				const sz = smoothstep(soft.negate(), soft, rect.w.sub(abs(shadowLocal.y)));
 				const shade = sx.mul(sz).mul(more.w).mul(present.select(1, 0));

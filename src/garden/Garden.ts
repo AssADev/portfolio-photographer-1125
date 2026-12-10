@@ -18,9 +18,10 @@ import {
 	Vector4
 } from 'three/webgpu';
 
+import { Wind } from './world/Wind';
 import { DUSK_TIME } from './dusk';
 import { Renderer } from './Renderer';
-import { CAMERA, FIELD, PATH, QUALITY_SETTINGS, type Quality, WIND, meadowRadius } from './config';
+import { CAMERA, FIELD, PATH, QUALITY_SETTINGS, type Quality, WIND, meadowRadius, leastRatio } from './config';
 import { type GardenItem, dwell } from './layout';
 import { Post } from './post/Post';
 import { insideQuad } from './quad';
@@ -172,12 +173,15 @@ const detectQuality = (gpu?: GardenOptions['gpu']): Quality => {
 
 /** The garden : a lawn the project prints lie in, along a path the scroll follows. Adapts its resolution to keep its frame rate. */
 export class Garden {
+	/** Where the eye stands : degrees from the horizon, the lens's field */
+	private readonly view: { pitch: number; fov: number } = { pitch: CAMERA.pitch, fov: CAMERA.fov };
 	public readonly camera = new PerspectiveCamera(CAMERA.fov, 1, 0.1, 80);
 	public readonly prints: Prints;
 	public season: Season;
 	public dusk = false;
 	private readonly scene = new Scene();
 	private readonly field: Field;
+	private readonly wind: Wind;
 	private readonly grass: Grass;
 	private readonly ground: Ground;
 	private readonly leaves: Litter;
@@ -316,7 +320,8 @@ export class Garden {
 		u.windDirection.value.set(Math.cos(WIND.direction), Math.sin(WIND.direction));
 
 		this.field = new Field();
-		const inputs = { press: this.field.press, trail: () => this.field.trail, track: () => this.field.track };
+		this.wind = new Wind();
+		const inputs = { press: this.field.press, trail: () => this.field.trail, track: () => this.field.track, wind: this.wind };
 		this.ground = new Ground(this.field.press);
 		this.grass = new Grass(inputs, settings.density);
 		this.leaves = new Litter('leaves', inputs);
@@ -324,7 +329,7 @@ export class Garden {
 		this.snow = new Snow(inputs);
 		void loadAtlases(this.quality === 'high');
 		this.air = new Air(this.quality === 'high' ? 26 : 18, this.quality === 'high' ? 260 : 140, inputs);
-		this.fauna = new Fauna(this.season, inputs.trail);
+		this.fauna = new Fauna(this.season, inputs.trail, this.wind);
 		this.prints = new Prints(renderer.getMaxAnisotropy());
 		this.prints.onLanded((x, z) => {
 			this.field.impulse(x, z, 0.75, 0.45);
@@ -613,8 +618,48 @@ export class Garden {
 		});
 	}
 
-	/** `taken` : the print whose photo flies to its project page (its sheet is gone) */
-	public leave(taken: number | null = null) {
+	/**
+	 * Back from the pond : the lawn spreads from the middle as the pond withdraws (from the same round), the prints
+	 * falling once it is well out, no paper first
+	 */
+	public emerge() {
+		this.opened = true;
+		this.called = true;
+		this.meadowing = false;
+		this.meadowFrom = SPREAD.none;
+		this.lifeHeld = false;
+		gsap.killTweensOf(this.tweens, 'reveal,growth,spread,vignette,meadow');
+		this.stopSpread();
+		this.position = dwell(this.progress);
+		Object.assign(this.tweens, { reveal: 1, growth: GROWTH.full, spread: SPREAD.none, vignette: 0, band: GROWTH_BAND });
+		this.fauna.wake();
+		// (as slowly as the 404's meadow opens on the home)
+		const duration = this.reducedMotion ? 0.3 : SPREAD_DURATION;
+		gsap.to(this.tweens, { spread: SPREAD.full, duration, ease: 'power2.out' });
+		gsap.to(this.tweens, { vignette: 1, duration, ease: 'sine.inOut' });
+		this.growIn(duration);
+		this.prints.drop(this.position, this.reducedMotion ? 0 : duration * 0.3);
+	}
+
+	/** The lawn's round on screen (CSS px) : `LawnCircle` */
+	public lawnCircle() {
+		const center = u.growthCenter.value;
+		const reach = u.growthReach.value * (this.height / 2);
+		return {
+			x: ((center.x + 1) / 2) * this.width,
+			y: ((1 - center.y) / 2) * this.height,
+			// (this frame's, not the last one drawn's : its round never lags behind the lawn's)
+			inner: this.tweens.growth * reach,
+			outer: this.tweens.spread * reach,
+			band: u.growthBand.value * reach
+		};
+	}
+
+	/**
+	 * `taken` : the print whose photo flies to its project page (its sheet is gone). `slow` : to the pond, withdrawing as
+	 * slowly as the 404's meadow opens
+	 */
+	public leave(taken: number | null = null, slow = false) {
 		this.meadowing = false;
 		this.meadowFrom = SPREAD.none;
 		this.lifeHeld = false;
@@ -623,10 +668,10 @@ export class Garden {
 		gsap.killTweensOf(this.tweens, 'growth,spread,vignette,meadow');
 		this.stopSpread();
 		if (!this.reducedMotion) this.prints.dismiss(taken);
-		const duration = this.reducedMotion ? 0.3 : 1.3;
+		const duration = this.reducedMotion ? 0.3 : slow ? SPREAD_DURATION : 1.3;
 		gsap.to(this.tweens, { vignette: 0, duration, ease: 'sine.inOut' });
 		return new Promise<void>((resolve) => {
-			gsap.to(this.tweens, { growth: GROWTH.bare, duration, ease: 'power2.inOut', onComplete: resolve });
+			gsap.to(this.tweens, { growth: GROWTH.bare, duration, ease: slow ? 'power2.out' : 'power2.inOut', onComplete: resolve });
 		});
 	}
 
@@ -853,7 +898,7 @@ export class Garden {
 		if (!this.proven) {
 			const settings = QUALITY_SETTINGS[this.quality];
 			const fitting = Math.sqrt(settings.pixels / Math.max(this.width * this.height, 1));
-			this.pixelRatio = Math.min(this.maxPixelRatio, Math.max(settings.minRatio, fitting));
+			this.pixelRatio = Math.min(this.maxPixelRatio, Math.max(leastRatio(this.maxPixelRatio), fitting));
 		}
 		// (unchanged, the canvas is left as it is : setting its size again reconfigures it and reallocates its targets, at every
 		// page change)
@@ -862,7 +907,7 @@ export class Garden {
 			this.renderer.setPixelRatio(this.pixelRatio);
 			this.renderer.setSize(this.width, this.height, false);
 		}
-		this.post.setSize(this.width, this.height, this.pixelRatio);
+		this.post.setSize(this.width, this.height, this.pixelRatio, this.view.fov);
 		this.camera.aspect = this.width / this.height;
 		this.camera.updateProjectionMatrix();
 		this.prints.setScreen(this.portrait, this.unitPixels());
@@ -879,6 +924,7 @@ export class Garden {
 		this.lightTween?.kill();
 		this.prints.dispose();
 		this.field.dispose();
+		this.wind.dispose();
 		this.grass.dispose();
 		this.ground.dispose();
 		this.leaves.dispose();
@@ -1018,7 +1064,7 @@ export class Garden {
 	}
 
 	private unitPixels() {
-		const tan = Math.tan(MathUtils.degToRad(CAMERA.fov / 2));
+		const tan = Math.tan(MathUtils.degToRad(this.view.fov / 2));
 		const aspect = this.width / Math.max(this.height, 1);
 		const atFocus = this.portrait
 			? CAMERA.portraitWidth / (2 * tan * aspect)
@@ -1040,7 +1086,7 @@ export class Garden {
 	};
 
 	private computeRig() {
-		const tan = Math.tan(MathUtils.degToRad(CAMERA.fov / 2));
+		const tan = Math.tan(MathUtils.degToRad(this.view.fov / 2));
 		const atFocus = this.height / (2 * tan * this.unitPixels());
 		this.distance = atFocus + PATH.lift;
 		this.focusDistance = atFocus;
@@ -1108,7 +1154,7 @@ export class Garden {
 	}
 
 	private placeCamera(target: Vector2, parallax: Vector2, height: number) {
-		const pitch = MathUtils.degToRad(CAMERA.pitch);
+		const pitch = MathUtils.degToRad(this.view.pitch);
 		_target.set(target.x, PATH.rest + height, target.y);
 		this.camera.position.set(
 			target.x + parallax.x * CAMERA.parallax,
@@ -1169,6 +1215,7 @@ export class Garden {
 
 		try {
 			this.field.update(this.renderer, delta);
+			this.wind.update(this.renderer, delta);
 			this.readFields();
 			this.grass.compute(this.renderer);
 			this.post.render();
@@ -1542,8 +1589,9 @@ export class Garden {
 				0.85
 			);
 			this.ceiling = Math.min(this.ceiling, this.pixelRatio * 0.95);
-			if (this.pixelRatio > settings.minRatio + 0.01) {
-				this.pixelRatio = Math.max(settings.minRatio, this.pixelRatio * Math.sqrt(afford));
+			const least = leastRatio(this.maxPixelRatio);
+			if (this.pixelRatio > least + 0.01) {
+				this.pixelRatio = Math.max(least, this.pixelRatio * Math.sqrt(afford));
 				this.proven = true;
 				this.resize();
 			} else if (this.density > settings.minDensity) {
