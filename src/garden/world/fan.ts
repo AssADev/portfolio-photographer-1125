@@ -1,7 +1,4 @@
-import { abs, cos, float, pow, sin, vec2 } from 'three/tsl';
 import { BufferAttribute, InstancedBufferGeometry } from 'three/webgpu';
-
-import type { Float } from '../shared';
 
 /**
  * A flat shape around its centre : rings of `spokes` vertices (angle, ring) the vertex shader pushes out to the
@@ -39,10 +36,3 @@ export function createFan(spokes: number, rings: number[] = [0.45, 1]) {
 	geometry.setIndex(index);
 	return geometry;
 }
-
-/** A daisy's petals at `angle` : `count` long rounded petals around a small heart */
-export const flowerOutline = (angle: Float, count: number, roundness = 0.55) => {
-	const petal = pow(abs(cos(angle.mul(count / 2))), roundness);
-	return vec2(sin(angle), cos(angle)).mul(float(0.22).add(petal.mul(0.78)));
-};
-

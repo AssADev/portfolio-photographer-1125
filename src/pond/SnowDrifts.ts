@@ -79,6 +79,11 @@ export class SnowDrifts {
 	private readonly center = uniform(new Vector2());
 	private readonly targets: [StorageTexture, StorageTexture];
 	private readonly kernels: [ComputeNode, ComputeNode];
+
+	/** Its kernels compiled beforehand, off the GPU's own thread */
+	public compile(renderer: Renderer) {
+		return renderer.compileComputeAsync(this.kernels);
+	}
 	private readonly strokes = uniformArray(
 		Array.from({ length: MAX_STROKES }, () => new Vector4()),
 		'vec4'

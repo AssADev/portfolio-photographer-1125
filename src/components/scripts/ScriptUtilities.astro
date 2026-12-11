@@ -3,8 +3,14 @@
 	import { ScrollTrigger } from 'gsap/ScrollTrigger';
 	import { type TransitionBeforeSwapEvent, swapFunctions } from 'astro:transitions/client';
 
+	import { isDebug } from '#utils/debug.ts';
 	import { isWebView } from '#utils/iosWebViewDetector.ts';
 	import locales from '#utils/locales.json';
+
+	/* ----- `?debug` : Stats.js over the site (loaded only then) ----- */
+	const debug = () => isDebug() && void import('#utils/debugOverlay.ts').then(({ startDebugOverlay }) => startDebugOverlay());
+	debug();
+	document.addEventListener('astro:after-swap', debug);
 
 	/* ----- Keyboard focus ----- */
 	document.addEventListener('keydown', (e) => {

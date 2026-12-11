@@ -2,7 +2,7 @@ import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import type { Directive, DirectiveBinding } from 'vue';
 
-import { type AnimationOptions, animations } from '#utils/Animations.ts';
+import { type AnimationOptions, animations, killSplits } from '#utils/Animations.ts';
 
 import { $global } from '#stores/global.ts';
 
@@ -142,6 +142,7 @@ const vAnimate: Directive<AnimateElement, string | AnimateBinding> = {
 			el._gsapAnim.kill();
 			delete el._gsapAnim;
 		}
+		killSplits(el);
 	}
 };
 

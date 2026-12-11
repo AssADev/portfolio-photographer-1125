@@ -4,8 +4,8 @@ import { type TransitionBeforePreparationEvent, navigate } from 'astro:transitio
 import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 
 import { cancelFlight, flying, landFlightOn, rectPoints, reshape, startFlight } from '#utils/flight.ts';
-import { frameFractions, stageLanding } from '#utils/projectStage.ts';
-import { projectWidth, resized } from '#utils/storyblokImage.ts';
+import { frameFractions, stageLanding, stageSources } from '#utils/projectStage.ts';
+import { resized } from '#utils/storyblokImage.ts';
 import locales from '#utils/locales.json';
 
 import { $garden, $gardenQuads, $lawnCircle } from '#stores/garden.ts';
@@ -272,6 +272,11 @@ watch(
 	() => garden.value.status === 'ready',
 	(ready) => document.body.classList.toggle('has-garden', ready)
 );
+// (it cannot run : the home's plain list shows its pictures after all)
+watch(
+	() => garden.value.status === 'unsupported',
+	(unsupported) => unsupported && document.documentElement.classList.remove('expects-garden')
+);
 watch(
 	() => garden.value.season,
 	(season) => instance.value?.setSeason(season)
@@ -494,10 +499,10 @@ const onBeforePreparation = (event: TransitionBeforePreparationEvent) => {
 		$seamless.set('flight');
 		document.body.classList.add('is-flight-landing');
 		const toward = stageLanding(shown.width / shown.height);
-		const sharp = resized(shown.image, projectWidth(toward.width));
+		const sharp = stageSources((width) => resized(shown.image, width), shown.width / shown.height);
 		// (it leaves the look of the print as it goes, for the picture's own)
 		flown = startFlight({
-			src: created.photoUrl(index) ?? sharp,
+			src: created.photoUrl(index) ?? sharp.src,
 			sharp,
 			points: photo.points,
 			frame: photo.frame,

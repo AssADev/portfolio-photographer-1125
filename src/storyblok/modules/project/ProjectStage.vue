@@ -10,8 +10,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTem
 
 import { cancelFlight, flying, landFlight } from '#utils/flight.ts';
 import { createLean, leanToward, leanTransform } from '#utils/lean.ts';
-import { frameFractions, frameOf, pad, sizeIn, stageMetrics } from '#utils/projectStage.ts';
-import { projectWidth, storyblokImage } from '#utils/storyblokImage.ts';
+import { frameFractions, frameOf, pad, sizeIn, stageMetrics, stageSources } from '#utils/projectStage.ts';
+import { storyblokImage } from '#utils/storyblokImage.ts';
 
 import Button from '#components/utils/Button.vue';
 import ProjectStageBack from '#storyblok/modules/project/ProjectStageBack.vue';
@@ -97,11 +97,14 @@ const sizeAt = (index: number) => {
 	const picture = pictureAt(index);
 	return sizeIn(picture ? picture.width / picture.height : 1, metrics.value.main, metrics.value.widest);
 };
-/** Its file, as wide as it shows on this screen */
-const sourceOf = (index: number) => {
+/**
+ * Its files, at each width they are served at, and how wide it shows (`sizes`) : the browser takes the one this screen
+ * needs from the first paint, its density counted. (A file chosen once mounted came after the server's : two downloads)
+ */
+const sourcesOf = (index: number) => {
 	const picture = pictureAt(index);
-	if (!picture) return '';
-	return storyblokImage(picture.file, projectWidth(sizeAt(index).width));
+	if (!picture) return { src: '' };
+	return stageSources((width) => storyblokImage(picture.file, width), picture.width / picture.height);
 };
 
 // The line : where it is (an index, fractional between two pictures), where it goes
@@ -896,7 +899,7 @@ onBeforeUnmount(() => {
 						@click="onItemClick(index)"
 					>
 						<img
-							:src="sourceOf(index)"
+							v-bind="sourcesOf(index)"
 							:width="entry.picture.width"
 							:height="entry.picture.height"
 							:alt="entry.next ? '' : entry.picture.alt"

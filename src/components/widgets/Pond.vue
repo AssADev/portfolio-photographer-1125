@@ -246,12 +246,22 @@ const onLeaving = (event: TransitionBeforePreparationEvent) => {
  * Made and its shaders compiled once the lawn has grown, while nothing happens : going to its page then holds nothing
  * up (made only then, its first frames would)
  */
+/** The visitor's last move (pointer, scroll, key) */
+let stirred = 0;
+const stir = () => (stirred = performance.now());
+/** Resolves once the visitor has been still for a moment */
+const QUIET = 900;
+const whenQuiet = async () => {
+	while (performance.now() - stirred < QUIET) await new Promise((resolve) => setTimeout(resolve, QUIET - (performance.now() - stirred) + 20));
+};
+
 const warmUp = () => {
 	if (creating) return;
-	const run = () => {
+	const run = async () => {
 		if (creating) return;
+		await whenQuiet();
 		void ensure().then(async (created) => {
-			if (created && phase.value === 'off') await created.warm();
+			if (created && phase.value === 'off') await created.warm(whenQuiet);
 		});
 	};
 	if (window.requestIdleCallback) window.requestIdleCallback(run, { timeout: 4000 });
@@ -266,7 +276,10 @@ watch(
 let unlisten: (() => void) | null = null;
 let unlistenSeamless: (() => void) | null = null;
 
+const STIRS = ['pointermove', 'pointerdown', 'wheel', 'keydown', 'touchstart', 'scroll'] as const;
+
 onMounted(() => {
+	STIRS.forEach((name) => window.addEventListener(name, stir, { passive: true }));
 	window.addEventListener('scroll', onScroll, { passive: true });
 	document.addEventListener('astro:page-load', onPage);
 	document.addEventListener('astro:before-preparation', onLeaving);
@@ -287,6 +300,7 @@ onBeforeUnmount(() => {
 	document.removeEventListener('astro:page-load', onPage);
 	document.removeEventListener('astro:before-preparation', onLeaving);
 	window.removeEventListener('scroll', onScroll);
+	STIRS.forEach((name) => window.removeEventListener(name, stir));
 	window.removeEventListener('resize', onResize);
 	window.removeEventListener('pointermove', onMove);
 	window.removeEventListener('pointerdown', onDown);

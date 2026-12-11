@@ -40,18 +40,14 @@ import {
 	DataTexture,
 	DoubleSide,
 	Group,
-	ImageBitmapLoader,
 	InstancedBufferAttribute,
 	InstancedBufferGeometry,
-	LinearMipmapLinearFilter,
 	MathUtils,
 	Matrix4,
 	Mesh,
 	NodeMaterial,
 	PerspectiveCamera,
 	Quaternion,
-	SRGBColorSpace,
-	Texture,
 	Vector3,
 	Vector4
 } from 'three/webgpu';
@@ -59,6 +55,7 @@ import {
 import { fireflyGlow, restingGlow } from '../garden/dusk';
 import type { Season } from '../garden/seasons';
 import { multiplied, type Float, type Vec2, type Vec3 } from '../garden/shared';
+import { loadAtlas } from '../garden/textures';
 import { cellUV, insideCell } from '../garden/world/atlases';
 
 import { iceAt } from './field';
@@ -84,17 +81,8 @@ const insects = texture(EMPTY);
 let loading: Promise<void> | null = null;
 const loadInsects = () =>
 	(loading ??= (async () => {
-		const loader = new ImageBitmapLoader();
-		loader.setOptions({ imageOrientation: 'flipY', premultiplyAlpha: 'none' });
-		const bitmap = await loader.loadAsync('/assets/garden/insects.webp');
-		const map = new Texture(bitmap as unknown as HTMLImageElement);
-		map.flipY = false;
-		map.colorSpace = SRGBColorSpace;
-		map.generateMipmaps = true;
-		map.minFilter = LinearMipmapLinearFilter;
-		map.anisotropy = 8;
-		map.needsUpdate = true;
-		insects.value = map;
+		// (the garden's own : loaded once for both)
+		insects.value = await loadAtlas('/assets/garden/insects.webp');
 	})().catch((error) => console.warn('[Pond] insects could not be loaded', error)));
 
 /** On screen, with a margin (-1..1 inside) */

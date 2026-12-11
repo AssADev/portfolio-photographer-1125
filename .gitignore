@@ -35,3 +35,7 @@ src/assets/locales/*.json
 
 # Vercel
 .vercel
+
+# Performance reports and the phone's adb (tools/perf)
+.perf/
+tools/perf/platform-tools/

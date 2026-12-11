@@ -23,6 +23,25 @@ export interface AnimationOptions {
 	[key: string]: unknown;
 }
 
+/**
+ * The last text split made for each animated element. Until reverted, a split keeps observing its text (its size, the
+ * fonts loading) : the one before is stopped when the element is split again (its text already replaced), the last when
+ * the element goes (`killSplits`), else they would keep each page they were in
+ */
+const splits = new WeakMap<HTMLElement, SplitText>();
+const splitText = (el: HTMLElement, target: gsap.DOMTarget, vars: SplitText.Vars) => {
+	splits.get(el)?.kill();
+	const split = new SplitText(target, vars);
+	splits.set(el, split);
+	return split;
+};
+
+/** Stops the split made for an element (its text left as it is) */
+export const killSplits = (el: HTMLElement) => {
+	splits.get(el)?.kill();
+	splits.delete(el);
+};
+
 export const animations: Record<string, (el: HTMLElement, options: AnimationOptions) => gsap.core.Animation> = {
 	'fade-in': (el, options) => {
 		return gsap.fromTo(
@@ -151,7 +170,7 @@ export const animations: Record<string, (el: HTMLElement, options: AnimationOpti
 	},
 
 	'reveal-letters': (el, options) => {
-		const split = new SplitText(el, { type: 'words,chars', mask: 'chars', charsClass: 'char', autoSplit: true });
+		const split = splitText(el, el, { type: 'words,chars', mask: 'chars', charsClass: 'char', autoSplit: true });
 		const chars = split.chars;
 
 		return gsap.from(chars, {
@@ -169,7 +188,7 @@ export const animations: Record<string, (el: HTMLElement, options: AnimationOpti
 	},
 
 	'reveal-letters-speed': (el, options) => {
-		const split = new SplitText(el, { type: 'words,chars', mask: 'chars', autoSplit: true });
+		const split = splitText(el, el, { type: 'words,chars', mask: 'chars', autoSplit: true });
 		const chars = split.chars;
 
 		const tween = gsap.from(chars, {
@@ -193,7 +212,7 @@ export const animations: Record<string, (el: HTMLElement, options: AnimationOpti
 	},
 
 	'hide-letters-speed': (el, options) => {
-		const split = new SplitText(el, { type: 'words,chars', mask: 'chars', autoSplit: true });
+		const split = splitText(el, el, { type: 'words,chars', mask: 'chars', autoSplit: true });
 		const chars = split.chars;
 
 		const tween = gsap.to(chars, {
@@ -220,7 +239,7 @@ export const animations: Record<string, (el: HTMLElement, options: AnimationOpti
 		el.innerHTML = originalHTML.replace(/[ \t\n\r]*<br\s*\/?>[ \t\n\r]*/gi, '\u200B<br>\u200B');
 
 		const target = el.querySelector('p') || el;
-		const split = new SplitText(target, { type: 'lines', mask: 'lines', autoSplit: true });
+		const split = splitText(el, target, { type: 'lines', mask: 'lines', autoSplit: true });
 		const lines = split.lines;
 
 		return gsap.from(lines, {
@@ -248,7 +267,7 @@ export const animations: Record<string, (el: HTMLElement, options: AnimationOpti
 		const targets = el.querySelectorAll('p, h1, h2, h3, h4, h5, h6, li');
 		const splitTarget = targets.length > 0 ? Array.from(targets) : [el];
 
-		const split = new SplitText(splitTarget, { type: 'lines', linesClass: 'line', tag: 'span' });
+		const split = splitText(el, splitTarget, { type: 'lines', linesClass: 'line', tag: 'span' });
 		split.lines.forEach((line) => {
 			line.innerHTML = line.innerHTML.replace(/^[\s\u200B]+|[\s\u200B]+$/g, '');
 		});

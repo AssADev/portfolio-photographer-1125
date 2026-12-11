@@ -102,9 +102,6 @@ export const SEASON_LOOKS: Record<Season, SeasonLook> = {
 export const SPECIES = [
 	'cherry',
 	'rose',
-	'daisy',
-	'cosmos',
-	'forgetMeNot',
 	'poppy',
 	'lavender',
 	'samara',
@@ -117,13 +114,14 @@ export type Species = (typeof SPECIES)[number];
 export const SPECIES_INDEX = Object.fromEntries(SPECIES.map((name, index) => [name, index])) as Record<Species, number>;
 
 /**
- * How much of each falls, by season (about 2 in all : the air's whole share ; less, fewer) : spring the cherry and the
- * forget-me-nots, summer the poppies, the cosmos and the lavender, autumn the ginkgo and the samaras, winter a little
- * snow and the cold leaves of the eucalyptus
+ * How much of each falls, by season (about 2 in all : the air's whole share ; less, fewer) : spring the cherry's
+ * petals, summer the roses' and the poppies' and the lavender, autumn the ginkgo and the samaras, winter a little snow and
+ * the cold leaves of the eucalyptus. Petals, never whole flowers : a head lying flat over one of the lawn's read as a
+ * flower in a flower
  */
 export const SEASON_AIR: Record<Season, Partial<Record<Species, number>>> = {
-	spring: { cherry: 1.1, forgetMeNot: 0.45, daisy: 0.3, cosmos: 0.15 },
-	summer: { poppy: 0.22, cosmos: 0.55, daisy: 0.35, lavender: 0.5, rose: 0.3 },
+	spring: { cherry: 1.75 },
+	summer: { poppy: 0.55, lavender: 0.6, rose: 0.75 },
 	autumn: { ginkgo: 0.9, samara: 0.18, olive: 0.45, eucalyptus: 0.3, rose: 0.25 },
 	winter: { snow: 1.4, eucalyptus: 0.2, olive: 0.1 }
 };

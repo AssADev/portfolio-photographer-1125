@@ -1,7 +1,8 @@
 import { Fn, abs, exp, float, length, log, max, min, mix, pass, renderOutput, saturate, screenSize, screenUV, smoothstep, step, texture, uniform, vec2, vec3, vec4 } from 'three/tsl';
-import { type Camera, DataTexture, Vector2, LinearMipmapLinearFilter, NoColorSpace, RenderPipeline, RepeatWrapping, type Scene, TextureLoader, type WebGPURenderer } from 'three/webgpu';
+import { type Camera, DataTexture, type RenderTarget, Vector2, RenderPipeline, type Scene, type WebGPURenderer } from 'three/webgpu';
 
 import { Frost } from '../garden/post/Frost';
+import { loadTiled } from '../garden/textures';
 import type { Vec2, Vec3 } from '../garden/shared';
 
 import { pu } from './looks';
@@ -53,16 +54,14 @@ export class PondPost {
 	public readonly shoreCenter = uniform(new Vector2(0.5, 0.5));
 	public readonly shoreFront = uniform(-1);
 
+	/** The scene drawn into, when the frost or the shore's round is on */
+	public readonly target: RenderTarget;
+
 	constructor(renderer: WebGPURenderer, scene: Scene, camera: Camera, maps: PondMaps) {
-		const source = pass(scene, camera).getTextureNode();
-		new TextureLoader().load('/assets/garden/frost.webp', (map) => {
-			map.wrapS = map.wrapT = RepeatWrapping;
-			map.colorSpace = NoColorSpace;
-			map.generateMipmaps = true;
-			map.minFilter = LinearMipmapLinearFilter;
-			map.needsUpdate = true;
-			this.ice.value = map;
-		});
+		const scenePass = pass(scene, camera);
+		this.target = scenePass.renderTarget;
+		const source = scenePass.getTextureNode();
+		void loadTiled('/assets/garden/frost.webp').then((map) => (this.ice.value = map));
 
 		this.pipeline = new RenderPipeline(
 			renderer,

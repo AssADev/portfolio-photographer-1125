@@ -2,27 +2,29 @@ import gsap from 'gsap';
 import {
 	Color,
 	Group,
-	LinearMipmapLinearFilter,
+	type Line,
 	MathUtils,
 	Mesh,
-	NoColorSpace,
 	NoToneMapping,
+	type Object3D,
 	PerspectiveCamera,
 	Plane,
 	PlaneGeometry,
+	type Points,
 	Raycaster,
-	RepeatWrapping,
 	SRGBColorSpace,
 	Scene,
-	TextureLoader,
 	HalfFloatType,
 	RenderTarget,
 	Vector2,
 	Vector3,
-	Vector4,
-	TimestampQuery
+	Vector4
 } from 'three/webgpu';
 
+import { drawnInBackground } from '../garden/background';
+import { Pace } from '../garden/pace';
+import { debugScenes, type DebugInfo } from '../utils/debug';
+import { loadTiled } from '../garden/textures';
 import { Renderer } from '../garden/Renderer';
 import type { Season } from '../garden/seasons';
 
@@ -62,7 +64,8 @@ export const POND_VIEW = { pitch: 60, fov: 30 };
  * Keeping its pace : a frame longer than hitch (s) is a stall, not its pace ; the GPU's share of a frame past which it
  * is too busy, aimed at, and with room to spare ; how late the frames may come ; the least share of its resolution
  */
-const ADAPT = { hitch: 0.1, busy: 0.85, eased: 0.6, spare: 0.45, late: 1.2, onPace: 1.06, least: 0.5 };
+/** The least share of its finest it is drawn at, when the GPU can't keep up */
+const LEAST_SHARPNESS = 0.5;
 
 /** A held click : after how long a plant sprouts (s), then how often, how far apart */
 const HOLD = { delay: 0.2, every: 0.22, jitter: 0.07, step: 0.12 };
@@ -144,21 +147,11 @@ export class Pond {
 	private readonly dusk = { value: 0 };
 	private applied = -1;
 	private running = false;
-	/** Its resolution kept within what the GPU draws in time (as the garden's) : the share of the finest it draws at, the
-	 * most it may go back up to, the GPU's time per frame (ms) and the frames timed this second */
+	/** The share of its finest resolution it draws at, and that finest (pixel ratio) */
 	private sharpness = 1;
-	private ceiling = 1;
 	private finestRatio = 1;
-	private gpuTime: number | null = null;
-	private measuring = false;
-	private frameTimes = 0;
-	private frameCount = 0;
-	private hitches = 0;
-	private slowSeconds = 0;
-	private spareSeconds = 0;
-	private raisedFrom: number | null = null;
-	private trialSeconds = 0;
-	private vsync = 1 / 60;
+	/** Its frame rate kept, as the garden's : its resolution within what the GPU draws in time */
+	private readonly pace: Pace;
 
 	private constructor(
 		private readonly renderer: Renderer,
@@ -166,6 +159,12 @@ export class Pond {
 	) {
 		renderer.toneMapping = NoToneMapping;
 		renderer.outputColorSpace = SRGBColorSpace;
+		this.pace = new Pace(renderer, {
+			level: () => this.sharpness,
+			least: () => Math.max(LEAST_SHARPNESS, leastRatio(Math.min(window.devicePixelRatio || 1, 2)) / this.finestRatio),
+			finest: () => 1,
+			set: (sharpness) => this.sharpen(sharpness)
+		});
 		// (first : the materials built after it read its map)
 		this.shadows = new Shadows();
 		this.ripples = new Ripples((world: Vec2) => iceNode(frayedIceField(maps, world, depthNode(world)), pu.iceThreshold));
@@ -186,9 +185,25 @@ export class Pond {
 		// (they cast no shadow : too small and too quick to be seen in it)
 		this.shadows.cast(this.air.mesh, null);
 		applyLook(styled(this.look, WATER));
-		this.flora.setSeason(this.season, false);
-		this.fauna.setSeason(this.season);
-		this.koi.setSeason(this.season);
+		// (its plants, its creatures : grown by `create`, for its season)
+		debugScenes.add(this);
+	}
+
+	/** For `?debug` : its GPU time and resolution */
+	public debugInfo(): DebugInfo | null {
+		if (!this.running) return null;
+		const canvas = this.renderer.domElement;
+		return {
+			kind: 'pond',
+			gpu: this.gpuTime,
+			ratio: this.renderer.getPixelRatio(),
+			finest: this.finestRatio,
+			sharpness: this.sharpness,
+			text: [
+				`étang · GPU ${this.gpuTime === null ? 'non mesurable' : `${this.gpuTime.toFixed(1)} ms`}`,
+				`${canvas.width}×${canvas.height} (netteté ${(this.sharpness * 100).toFixed(0)} % de ×${this.finestRatio.toFixed(2)})`
+			].join('\n')
+		};
 	}
 
 	/**
@@ -198,18 +213,15 @@ export class Pond {
 	public static async create(canvas: HTMLCanvasElement, device: GPUDevice, season: Season = 'spring', options: { reducedMotion?: boolean } = {}) {
 		const renderer = new Renderer({ canvas, device, alpha: true });
 		await renderer.init();
-		const load = async (url: string, anisotropy: number) => {
-			const map = await new TextureLoader().loadAsync(url);
-			map.wrapS = map.wrapT = RepeatWrapping;
-			map.colorSpace = NoColorSpace;
-			map.minFilter = LinearMipmapLinearFilter;
-			map.generateMipmaps = true;
-			map.anisotropy = anisotropy;
-			return map;
-		};
-		const [noise, canopy] = await Promise.all([load('/assets/garden/noise.webp', 4), load('/assets/garden/canopy.webp', 8)]);
+		// (the garden's own : loaded once for both)
+		const [noise, canopy] = await Promise.all([loadTiled('/assets/garden/noise.webp', 4), loadTiled('/assets/garden/canopy.webp', 8)]);
 		const pond = new Pond(renderer, { noise, canopy });
 		pond.reducedMotion = options.reducedMotion ?? false;
+		// (its plants grown kind after kind, a task each : on a slow machine, a long task would hold the page)
+		const later = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+		await later();
+		const sowing = pond.flora.sowing(season);
+		while (!sowing.next().done) await later();
 		pond.setSeason(season, false);
 		return pond;
 	}
@@ -512,17 +524,87 @@ export class Pond {
 		this.fauna.enter(quick ? 0 : 3.4);
 	}
 
-	/** Its shaders made beforehand, unseen and without holding the page up : the first frame shown is not a hitch */
-	public async warm() {
-		await this.renderer.compileAsync(this.scene, this.camera);
-		await this.renderer.compileAsync(this.underScene, this.camera);
-		// (one frame drawn as on the way in, nothing of it showing : what is left to make is made now)
-		const mode = this.post.shoreMode.value;
-		this.shore(1);
-		this.last = performance.now();
-		this.frame();
-		this.shore(mode, this.post.shoreCenter.value.x * this.width, this.post.shoreCenter.value.y * this.height, this.post.shoreFront.value);
+	/**
+	 * Its shaders made beforehand, while the page is quiet : each object drawn alone where it is drawn (the scene's
+	 * target, the water's underside), then the sun's pass, the ripples, the drifts and the pass to the screen, one at a
+	 * time. Their pipelines are made off the GPU's own thread (`drawnInBackground`) : made on it, a shader compiling would
+	 * hold every frame of the garden up. The pond's first frame then makes nothing
+	 */
+	public async warm(whenQuiet?: () => Promise<void>) {
+		if (this.warming) return this.warming;
+		this.warming = (async () => {
+			const device = (this.renderer.backend as unknown as { device: GPUDevice }).device;
+			const settle = async () => {
+				await device.queue.onSubmittedWorkDone();
+				// (only while the visitor is still : a stutter as they move would be felt)
+				await whenQuiet?.();
+				await new Promise<void>((resolve) => {
+					if (window.requestIdleCallback) window.requestIdleCallback(() => resolve(), { timeout: 250 });
+					else setTimeout(resolve, 16);
+				});
+			};
+			const drawn = (root: Object3D) => {
+				const list: Object3D[] = [];
+				root.traverse((object) => {
+					if ((object as Mesh).isMesh || (object as Points).isPoints || (object as Line).isLine) list.push(object);
+				});
+				return list;
+			};
+			const places: [Scene, RenderTarget][] = [
+				[this.scene, this.post.target],
+				[this.underScene, this.under]
+			];
+			for (const [scene, target] of places) {
+				const all = drawn(scene);
+				for (const object of all) {
+					if (this.running) return;
+					const states = all.map((other) => [other, other.visible, other.frustumCulled] as const);
+					const lifted: Object3D[] = [];
+					for (let up = object.parent; up && up !== scene; up = up.parent)
+						if (!up.visible) {
+							up.visible = true;
+							lifted.push(up);
+						}
+					all.forEach((other) => (other.visible = other === object));
+					object.frustumCulled = false;
+					await drawnInBackground(this.renderer, () => {
+						const before = this.renderer.getRenderTarget();
+						this.renderer.setRenderTarget(target);
+						this.renderer.render(scene, this.camera);
+						this.renderer.setRenderTarget(before);
+					});
+					states.forEach(([other, visible, culled]) => {
+						other.visible = visible;
+						other.frustumCulled = culled;
+					});
+					lifted.forEach((up) => (up.visible = false));
+					await settle();
+				}
+			}
+			const priming = this.shadows.prime(this.renderer, this.scene, [this.water]);
+			for (let done = false; !done; ) {
+				if (this.running) return;
+				await drawnInBackground(this.renderer, () => (done = !!priming.next().done));
+				await settle();
+			}
+			const view = this.footprint();
+			_focus.set(view.x, 0, view.z);
+			const steps = [
+				() => drawnInBackground(this.renderer, () => this.shadows.update(this.renderer, this.scene, _focus, view.extent * 1.3, pu.sunDirection.value, [this.water])),
+				() => this.ripples.compile(this.renderer),
+				() => this.drifts.compile(this.renderer),
+				() => drawnInBackground(this.renderer, () => this.post.render())
+			];
+			for (const step of steps) {
+				if (this.running) return;
+				await step();
+				await settle();
+			}
+		})();
+		return this.warming;
 	}
+
+	private warming: Promise<void> | null = null;
 
 	public start() {
 		if (this.running) return;
@@ -541,7 +623,8 @@ export class Pond {
 		const elapsed = (now - this.last) / 1000;
 		const delta = Math.min(elapsed, 0.1);
 		this.last = now;
-		this.adapt(elapsed);
+		this.pace.beat(elapsed);
+		this.pace.frame(elapsed);
 		this.time += delta;
 		pu.time.value = this.time;
 
@@ -619,83 +702,20 @@ export class Pond {
 		this.renderUnder();
 		// (the frost creeps in with the snow, and the pointer wipes it)
 		this.post.update(delta, this.change.snow, this.pointerOn ? { x: this.pointer.x / this.width, y: this.pointer.y / this.height } : null);
-		if (this.post.active) this.post.render();
-		else this.renderer.render(this.scene, this.camera);
+		// (always through its pass : one set of shaders, made beforehand, whether the frost or the shore's round is on or not)
+		this.post.render();
 	};
-
-	/**
-	 * Keeps the frame rate, as the garden does : drawn smaller in one step when the GPU is too busy (by its own timings,
-	 * or the frames coming late), finer again when there is room, never back to a size it was too slow at
-	 */
-	private adapt(elapsed: number) {
-		if (elapsed > 0.002) this.vsync = Math.min(this.vsync * 1.0005, Math.max(elapsed, 1 / 250));
-		// (a lone stall, a shader compiling or the tab coming back, is let go of)
-		if (elapsed > ADAPT.hitch) {
-			if (++this.hitches < 3) return;
-		} else this.hitches = 0;
-		this.frameTimes += elapsed;
-		this.frameCount++;
-		if (this.frameCount % 20 === 0) void this.measure();
-		if (this.frameTimes < 1) return;
-		const average = this.frameTimes / this.frameCount;
-		this.frameTimes = this.frameCount = 0;
-
-		const aim = Math.max(this.vsync, 1 / 60);
-		const late = average / aim;
-		const load = this.gpuTime === null ? null : this.gpuTime / 1000 / aim;
-		const slow = late > ADAPT.late || (load !== null && load > ADAPT.busy);
-		const spare = load === null ? late < ADAPT.onPace : load < ADAPT.spare && late < ADAPT.late;
-		this.slowSeconds = slow ? this.slowSeconds + 1 : 0;
-		this.spareSeconds = spare ? this.spareSeconds + 1 : 0;
-
-		if (this.raisedFrom !== null) {
-			if (slow) {
-				this.ceiling = Math.min(this.ceiling, this.raisedFrom);
-				this.sharpen(this.raisedFrom);
-				this.raisedFrom = null;
-				this.slowSeconds = this.spareSeconds = 0;
-				return;
-			}
-			if (++this.trialSeconds >= 3) this.raisedFrom = null;
-		}
-		if (this.slowSeconds >= 2) {
-			this.slowSeconds = this.spareSeconds = 0;
-			const afford = MathUtils.clamp(load !== null && load > ADAPT.busy ? ADAPT.eased / load : 0.85 / late, 0.3, 0.85);
-			this.ceiling = Math.min(this.ceiling, this.sharpness * 0.95);
-			const least = Math.max(ADAPT.least, leastRatio(Math.min(window.devicePixelRatio || 1, 2)) / this.finestRatio);
-			if (this.sharpness > least + 0.01) this.sharpen(Math.max(least, this.sharpness * Math.sqrt(afford)));
-			return;
-		}
-		if (this.spareSeconds < (load === null ? 6 : 3)) return;
-		this.spareSeconds = 0;
-		const gain = load === null ? 1.12 : Math.min(Math.sqrt(ADAPT.eased / Math.max(load, 0.05)), 1.5);
-		const sharpness = Math.min(this.ceiling, this.sharpness * gain);
-		if (sharpness > this.sharpness + 0.02) {
-			this.raisedFrom = this.sharpness;
-			this.trialSeconds = 0;
-			this.sharpen(sharpness);
-		}
-	}
 
 	private sharpen(sharpness: number) {
 		this.sharpness = sharpness;
 		this.resize(this.width, this.height);
 	}
 
-	/** The GPU's own time over the last frames (ms), where the device can tell it */
-	private async measure() {
-		if (!this.renderer.timed || this.measuring) return;
-		this.measuring = true;
-		try {
-			const render = await this.renderer.resolveTimestampsAsync(TimestampQuery.RENDER);
-			const compute = await this.renderer.resolveTimestampsAsync(TimestampQuery.COMPUTE);
-			const total = (render ?? 0) + (compute ?? 0);
-			if (total > 0) this.gpuTime = this.gpuTime === null ? total : MathUtils.lerp(this.gpuTime, total, 0.35);
-		} catch {
-			// (the timings are a hint : without them, the frames' pace alone decides)
-		}
-		this.measuring = false;
+	/** The GPU's own time per frame (ms), where the device can tell it */
+	public get gpuTime() {
+		return this.pace.gpuTime;
 	}
+
 	private renderUnder() {
 		const before = this.renderer.getRenderTarget();
 		this.renderer.getClearColor(_clear);
@@ -710,6 +730,7 @@ export class Pond {
 
 	public dispose() {
 		this.stop();
+		debugScenes.delete(this);
 		this.post.dispose();
 		this.air.dispose();
 		gsap.killTweensOf(this.change);

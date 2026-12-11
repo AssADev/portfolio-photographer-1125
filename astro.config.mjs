@@ -4,7 +4,8 @@ import { storyblok } from '@storyblok/astro';
 import basicSsl from '@vitejs/plugin-basic-ssl';
 import { defineConfig, envField } from 'astro/config';
 import autoprefixer from 'autoprefixer';
-import { cwd, env } from 'node:process';
+import { appendFileSync, mkdirSync } from 'node:fs';
+import { argv, cwd, env } from 'node:process';
 import { loadEnv } from 'vite';
 import svgLoader from 'vite-svg-loader';
 
@@ -101,6 +102,9 @@ export default defineConfig({
 
 	// Vite configuration :
 	vite: {
+		// `astro build` and `astro check`, a Vite cache of their own : run beside the dev server, they rewrote its
+		// optimised dependencies under it, and its islands no longer hydrated
+		cacheDir: argv.slice(2).some((arg) => arg === 'build' || arg === 'check') ? 'node_modules/.vite-build' : undefined,
 		ssr: {
 			noExternal: ['gsap']
 		},
@@ -113,6 +117,39 @@ export default defineConfig({
 					// Find 'v-animate="..."' and add 'data-v-animate="..."' BEFORE it :
 					// This ensures the attribute is exported in SSR for initial CSS styling
 					return code.replace(/(v-animate(\.[\w]+)*\s*=\s*['"]([^'"]*)['"])/g, 'data-v-animate="$3" $1');
+				}
+			},
+			// In development : what `?debug` measures on a device that cannot be inspected from here (an iPhone), kept in
+			// .perf/remote/<visit>.jsonl (`node tools/perf/perf.mjs --remote` reads the last one) :
+			{
+				name: 'perf-reports',
+				apply: 'serve',
+				configureServer(server) {
+					server.middlewares.use('/__perf', (req, res) => {
+						if (req.method !== 'POST') {
+							res.statusCode = 405;
+							res.end();
+							return;
+						}
+						let body = '';
+						req.on('data', (chunk) => {
+							body += chunk;
+							if (body.length > 100000) req.destroy();
+						});
+						req.on('end', () => {
+							try {
+								const line = JSON.parse(body);
+								const visit = String(line.session).replace(/[^a-z0-9]/gi, '').slice(0, 12) || 'unknown';
+								mkdirSync('.perf/remote', { recursive: true });
+								appendFileSync(`.perf/remote/${visit}.jsonl`, `${JSON.stringify(line)}\n`);
+								if (line.device) server.config.logger.info(`[perf] mesures reçues (${visit}) : ${line.device.agent}`);
+							} catch {
+								// (not a measure)
+							}
+							res.statusCode = 204;
+							res.end();
+						});
+					});
 				}
 			},
 			// HTTPS in development (the camera, the clipboard...), but for the automated previews (DEV_HTTP=1) :

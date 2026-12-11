@@ -37,11 +37,17 @@ function visibleDelay(ms: number) {
 let probing: Promise<GPUProbe> | null = null;
 
 /**
+ * In development, Astro's router loads the next page whole in a hidden frame before each change of page (to keep its
+ * islands' styles) : nothing is drawn there, or a second garden and pond would be built on the way, holding it up
+ */
+export const inPreloadFrame = () => import.meta.env.DEV && typeof window !== 'undefined' && window.self !== window.top;
+
+/**
  * A WebGPU core device (once per visit). Compatibility-only adapters (Android on GLES) and software ones are refused :
  * no storage buffers in the vertex stage there, and the lawn would crawl.
  */
 export function probeGPU(timeout = TIMEOUT): Promise<GPUProbe> {
-	if (!('gpu' in navigator) || !navigator.gpu) return Promise.resolve({ ok: false, reason: 'no-api' });
+	if (!('gpu' in navigator) || !navigator.gpu || inPreloadFrame()) return Promise.resolve({ ok: false, reason: 'no-api' });
 
 	const probe = async (): Promise<GPUProbe> => {
 		const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null);

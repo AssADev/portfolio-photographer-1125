@@ -1,14 +1,11 @@
 import { floor, float, texture, vec2 } from 'three/tsl';
 import {
 	DataTexture,
-	ImageBitmapLoader,
-	LinearMipmapLinearFilter,
-	NoColorSpace,
-	SRGBColorSpace,
 	Texture
 } from 'three/webgpu';
 
 import type { Float, Vec2 } from '../shared';
+import { loadAtlas } from '../textures';
 
 /** A transparent placeholder until an atlas is there */
 const EMPTY = new DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1);
@@ -36,16 +33,7 @@ const loaded: Texture[] = [];
 let loading: Promise<void> | null = null;
 
 const load = async (url: string, colour: boolean) => {
-	const loader = new ImageBitmapLoader();
-	loader.setOptions({ imageOrientation: 'flipY', premultiplyAlpha: 'none' });
-	const bitmap = await loader.loadAsync(url);
-	const map = new Texture(bitmap as unknown as HTMLImageElement);
-	map.flipY = false;
-	map.colorSpace = colour ? SRGBColorSpace : NoColorSpace;
-	map.generateMipmaps = true;
-	map.minFilter = LinearMipmapLinearFilter;
-	map.anisotropy = 8;
-	map.needsUpdate = true;
+	const map = await loadAtlas(url, colour);
 	loaded.push(map);
 	return map;
 };

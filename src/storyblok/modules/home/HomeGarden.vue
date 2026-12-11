@@ -205,7 +205,7 @@ defineExpose({ goTo });
 						:src="thumbnails[index]"
 						:width="item.width"
 						:height="item.height"
-						:loading="index < 2 ? 'eager' : 'lazy'"
+						loading="lazy"
 						alt=""
 					/>
 				</a>
@@ -427,5 +427,13 @@ $blush: #d98ea4;
 // The garden there, the page just come : its plain list is hidden until it wakes up, a frame later
 body.has-garden .home-garden:not(.is-live) .home-garden-prints {
 	visibility: hidden;
+}
+
+// (the garden draws its own prints : the plain list's pictures not shown, so never loaded ; `expects-garden`, set
+// before the page is laid out where it should run, lifted if it cannot)
+html.expects-garden .home-garden-photo,
+body.has-garden .home-garden-photo,
+.home-garden.is-live .home-garden-photo {
+	display: none;
 }
 </style>

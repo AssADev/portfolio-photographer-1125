@@ -110,6 +110,53 @@ export class Shadows {
 		this.casters.push([mesh, material]);
 	}
 
+	/**
+	 * Its casters drawn into its target one at a time (each step one of them, alone) : their shaders made one by one
+	 * beforehand, never all at once in a frame
+	 */
+	public *prime(renderer: Renderer, scene: Scene, hidden: Object3D[]) {
+		for (const [mesh, material] of this.casters) {
+			if (!material) continue;
+			const restore = this.swap(hidden);
+			const others = this.casters.filter(([other]) => other !== mesh && other.visible).map(([other]) => other);
+			others.forEach((other) => (other.visible = false));
+			const was = [mesh.visible, mesh.frustumCulled] as const;
+			mesh.visible = true;
+			mesh.frustumCulled = false;
+			const before = renderer.getRenderTarget();
+			renderer.setRenderTarget(this.target);
+			renderer.render(scene, this.camera);
+			renderer.setRenderTarget(before);
+			[mesh.visible, mesh.frustumCulled] = was;
+			others.forEach((other) => (other.visible = true));
+			restore();
+			yield;
+		}
+	}
+
+	/** The casters in their own materials, the others out of the pass : returns what puts them back */
+	private swap(hidden: Object3D[]) {
+		const shown = hidden.map((object) => object.visible);
+		hidden.forEach((object) => (object.visible = false));
+		const skipped: Mesh[] = [];
+		this.swapped.length = 0;
+		this.casters.forEach(([mesh, material]) => {
+			this.swapped.push(mesh.material);
+			if (material) mesh.material = material;
+			else if (mesh.visible) {
+				mesh.visible = false;
+				skipped.push(mesh);
+			}
+		});
+		return () => {
+			this.casters.forEach(([mesh], i) => {
+				mesh.material = this.swapped[i];
+			});
+			skipped.forEach((mesh) => (mesh.visible = true));
+			hidden.forEach((object, i) => (object.visible = shown[i]));
+		};
+	}
+
 	/** The square around `focus` the sun sees (m) : what the camera sees and what casts into it */
 	public update(renderer: Renderer, scene: Scene, focus: Vector3, extent: number, sun: Vector3, hidden: Object3D[]) {
 		sunExtent.value = extent;
@@ -128,18 +175,7 @@ export class Shadows {
 		this.camera.updateProjectionMatrix();
 		sunMatrix.value.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
 
-		const shown = hidden.map((object) => object.visible);
-		hidden.forEach((object) => (object.visible = false));
-		const skipped: Mesh[] = [];
-		this.swapped.length = 0;
-		this.casters.forEach(([mesh, material]) => {
-			this.swapped.push(mesh.material);
-			if (material) mesh.material = material;
-			else if (mesh.visible) {
-				mesh.visible = false;
-				skipped.push(mesh);
-			}
-		});
+		const restore = this.swap(hidden);
 		const before = renderer.getRenderTarget();
 		renderer.getClearColor(this.clear);
 		const alpha = renderer.getClearAlpha();
@@ -149,11 +185,7 @@ export class Shadows {
 		renderer.render(scene, this.camera);
 		renderer.setRenderTarget(before);
 		renderer.setClearColor(this.clear, alpha);
-		this.casters.forEach(([mesh], i) => {
-			mesh.material = this.swapped[i];
-		});
-		skipped.forEach((mesh) => (mesh.visible = true));
-		hidden.forEach((object, i) => (object.visible = shown[i]));
+		restore();
 	}
 
 	public dispose() {

@@ -190,18 +190,18 @@ const tick = () => {
 	scroll.last = window.scrollY;
 };
 
+// Initialize mouse position
+const initMousePosition = (e: MouseEvent) => {
+	mouse.x = e.clientX;
+	mouse.y = e.clientY;
+	lastMouse.x = e.clientX;
+	lastMouse.y = e.clientY;
+	hasMouseMoved = true;
+	window.removeEventListener('mousemove', initMousePosition);
+};
+
 onMounted(() => {
 	if (isTouchDevice()) return;
-
-	// Initialize mouse position
-	const initMousePosition = (e: MouseEvent) => {
-		mouse.x = e.clientX;
-		mouse.y = e.clientY;
-		lastMouse.x = e.clientX;
-		lastMouse.y = e.clientY;
-		hasMouseMoved = true;
-		window.removeEventListener('mousemove', initMousePosition);
-	};
 
 	window.addEventListener('mousemove', initMousePosition, { once: true });
 	window.addEventListener('mousemove', handleMouseMove);
@@ -218,6 +218,8 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+	// (waiting for a first move that may never come : left there, it would keep the page this one was in)
+	window.removeEventListener('mousemove', initMousePosition);
 	window.removeEventListener('mousemove', handleMouseMove);
 	window.removeEventListener('blur', handleWindowBlur);
 	window.removeEventListener('focus', handleWindowFocus);
@@ -226,6 +228,7 @@ onUnmounted(() => {
 
 	// Ticker :
 	gsap.ticker.remove(tick);
+	currentElement = null;
 });
 </script>
 

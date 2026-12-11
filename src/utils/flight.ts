@@ -251,8 +251,11 @@ export const flying = () => !!flight;
  */
 export function startFlight(options: {
 	src: string;
-	/** The same picture, larger (the size it lands at) : it comes over the first once it is loaded */
-	sharp?: string;
+	/**
+	 * The same picture, larger (the size it lands at) : it comes over the first once it is loaded. With its `srcset` and
+	 * `sizes`, the file the page it lands on takes (`stageSources`)
+	 */
+	sharp?: string | { src: string; srcset?: string; sizes?: string };
 	points: Points;
 	frame?: Frame;
 	toward: { left: number; top: number; width: number; height: number } | Points;
@@ -302,12 +305,17 @@ export function startFlight(options: {
 	element.setAttribute('aria-hidden', 'true');
 	element.append(frame, image);
 	const images = [image];
-	if (options.sharp && options.sharp !== options.src) {
+	const sharpSource = typeof options.sharp === 'string' ? { src: options.sharp } : options.sharp;
+	if (sharpSource && sharpSource.src !== options.src) {
 		const sharp = image.cloneNode() as HTMLImageElement;
 		sharp.style.opacity = '0';
 		sharp.style.transition = 'opacity 0.3s linear';
 		sharp.decoding = 'async';
-		sharp.src = options.sharp;
+		if (sharpSource.srcset) {
+			sharp.sizes = sharpSource.sizes ?? '';
+			sharp.srcset = sharpSource.srcset;
+		}
+		sharp.src = sharpSource.src;
 		void sharp
 			.decode()
 			.then(() => (sharp.style.opacity = '1'))

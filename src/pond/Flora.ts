@@ -402,6 +402,23 @@ export class Flora {
 		});
 	}
 
+	/** As `setSeason(season, false)`, in steps (see `building`) : on a slow machine, short tasks in place of a long one */
+	public *sowing(season: Season) {
+		const old = this.generations[this.current];
+		if (old.season === season) return;
+		this.sown = 0;
+		const next = this.generations[1 - this.current];
+		gsap.killTweensOf(old.growth);
+		gsap.killTweensOf(next.growth);
+		next.clear();
+		yield* this.building(next, season);
+		this.current = 1 - this.current;
+		this.crowding = true;
+		old.clear();
+		old.setGrowth(0);
+		next.setGrowth(1);
+	}
+
 	/** The pond coming to be : its plants not there yet */
 	public hold() {
 		const generation = this.generations[this.current];
@@ -533,6 +550,12 @@ export class Flora {
 	// ---- Building a season's plants ----
 
 	private build(generation: Generation, season: Season) {
+		const steps = this.building(generation, season);
+		while (!steps.next().done);
+	}
+
+	/** Its plants grown, kind after kind, then its fallen leaves laid : a step at each `yield` */
+	private *building(generation: Generation, season: Season) {
 		seed = { spring: 11, summer: 23, autumn: 37, winter: 53 }[season];
 		this.target = generation;
 		this.born = 0;
@@ -555,7 +578,7 @@ export class Flora {
 				made++;
 			}
 		};
-		SEASON_RECIPES[season].forEach(([density, deep, recipe]) =>
+		for (const [density, deep, recipe] of SEASON_RECIPES[season]) {
 			place(density, deep, (x, z) => {
 				const room = FOOTPRINTS.get(recipe) ?? 0;
 				if (room && this.crowded(x, z, room)) return false;
@@ -564,8 +587,9 @@ export class Flora {
 				recipe(this, x, z);
 				if (room) this.target.crowns.push([x, z, room]);
 				return true;
-			})
-		);
+			});
+			yield;
+		}
 		// (the fallen leaves laid apart from the start : none lies over another or a pad, nothing drifts as it opens)
 		for (let i = 0; i < 40; i++) this.part(generation);
 		generation.loose.forEach((leaf) => generation.layers[FALLEN].move(leaf.index, leaf.x, leaf.z));

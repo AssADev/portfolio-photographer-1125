@@ -8,6 +8,8 @@ import vertex from '#components/widgets/shaders/grainient.vs?raw';
 import { $garden } from '#stores/garden.ts';
 import { $seamless } from '#stores/transit.ts';
 
+import { inPreloadFrame } from '../../garden/gpu';
+
 import colors from '#styles/modules/colors.module.scss';
 
 interface GrainientProps {
@@ -157,6 +159,7 @@ let started = false;
 let unwait: (() => void) | undefined;
 let waitIdle = 0;
 const needed = () => {
+	if (inPreloadFrame()) return false;
 	const { status, covering, items, backdrop, meadow, pond } = $garden.get();
 	// (nor under the pond, nor while it comes : it would hold the way to it up)
 	if (pond || $seamless.get() === 'pond') return false;

@@ -83,6 +83,9 @@ useIntersectionObserver(containerRef, ([entry]) => {
 // Detach :
 onUnmounted(() => {
 	rate.clean();
+	// (an endless animation stays on the document's timeline : left running, it would keep the whole page it was in)
+	animation?.cancel();
+	animation = undefined;
 });
 </script>
 

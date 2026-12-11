@@ -7,6 +7,7 @@ import {
 	exp,
 	float,
 	floor,
+	int,
 	globalId,
 	ivec2,
 	max,
@@ -52,6 +53,11 @@ export class Ripples {
 	public readonly cellSize = uniform(0.02);
 	private readonly targets: [StorageTexture, StorageTexture];
 	private readonly kernels: [ComputeNode, ComputeNode];
+
+	/** Its kernels compiled beforehand, off the GPU's own thread */
+	public compile(renderer: Renderer) {
+		return renderer.compileComputeAsync(this.kernels);
+	}
 	private readonly impulses = uniformArray(
 		Array.from({ length: MAX_IMPULSES }, () => new Vector4()),
 		'vec4'
@@ -158,14 +164,13 @@ export class Ripples {
 			const offset = mod(vec2(id).sub(floor(origin.div(cell))).add(size * 4), size).toVar();
 			const world = origin.add(offset.add(0.5).mul(cell)).toVar();
 
-			If(this.impulseCount.greaterThan(0), () => {
-				Loop(MAX_IMPULSES, ({ i }) => {
-					const impulse = this.impulses.element(i) as unknown as Vec4;
-					const d = world.sub(impulse.xy);
-					const d2 = d.dot(d).div(impulse.z.mul(impulse.z));
-					// (no water raised nor lost : a push sends rings out instead of leaving a mound)
-					next.addAssign(impulse.w.mul(exp(d2.negate()).sub(exp(d2.mul(-0.25)).mul(0.25))));
-				});
+			// (as many as were queued, a count the GPU reads : never unrolled, the kernel compiles at once)
+			Loop({ start: int(0), end: int(this.impulseCount), type: 'int', condition: '<' }, ({ i }) => {
+				const impulse = this.impulses.element(i) as unknown as Vec4;
+				const d = world.sub(impulse.xy);
+				const d2 = d.dot(d).div(impulse.z.mul(impulse.z));
+				// (no water raised nor lost : a push sends rings out instead of leaving a mound)
+				next.addAssign(impulse.w.mul(exp(d2.negate()).sub(exp(d2.mul(-0.25)).mul(0.25))));
 			});
 
 			const edge = offset.sub(size / 2).abs().div(size / 2);

@@ -1,18 +1,13 @@
 import gsap from 'gsap';
 import {
 	Color,
-	LinearMipmapLinearFilter,
 	MathUtils,
 	type Mesh,
-	NoColorSpace,
 	type NodeMaterial,
 	PerspectiveCamera,
 	Plane,
 	Raycaster,
-	RepeatWrapping,
 	Scene,
-	TextureLoader,
-	TimestampQuery,
 	Vector2,
 	Vector3,
 	Vector4
@@ -20,6 +15,9 @@ import {
 
 import { Wind } from './world/Wind';
 import { DUSK_TIME } from './dusk';
+import { debugScenes, type DebugInfo } from '../utils/debug';
+import { Pace } from './pace';
+import { loadTiled } from './textures';
 import { Renderer } from './Renderer';
 import { CAMERA, FIELD, PATH, QUALITY_SETTINGS, type Quality, WIND, meadowRadius, leastRatio } from './config';
 import { type GardenItem, dwell } from './layout';
@@ -131,8 +129,6 @@ const SEASON_TIME = 8;
 const REST_DELAY = 1.6;
 const SOW_STEP = 0.2;
 const FRONT_IDLE = -1000;
-/** GPU busy over `busy` of a frame : draw smaller, to about `eased` ; under `spare`, finer again. No GPU timings : frames `late` */
-const LOAD = { busy: 0.85, eased: 0.6, spare: 0.45, late: 1.2, onPace: 1.06 };
 const LAWN_LIFE = 16;
 const SPREAD_DURATION = 4.2;
 /** It covers nearly all the screen by then, slowing to its edges */
@@ -140,8 +136,6 @@ const GROWN_AT = 0.5;
 const LEAF_FALL = 34;
 /** A small GPU halves its pace after this long untouched (ms), to save the battery */
 const REST_AFTER = 2500;
-/** A frame this long (s) is a hitch (a shader compiled, a tab coming back), not the GPU's pace */
-const HITCH = 0.1;
 /** Until the last leaves have come down there (units) */
 const FRONT_PAST = SEASON_BAND * FALL_BAND + 1.6;
 
@@ -232,23 +226,9 @@ export class Garden {
 	private time = 0;
 	private last = 0;
 	private lastTick = 0;
-	private vsync = 1 / 60;
-	private frameTimes = 0;
-	private frameCount = 0;
-	private worstFrame = 0;
-	private slowSeconds = 0;
-	/** Frames past `HITCH` one after the other */
-	private hitches = 0;
-	/** Made finer lately, from this size : on trial for a few seconds, back to it at once if the frames slow down */
-	private raisedFrom: number | null = null;
-	private trialSeconds = 0;
-	private spareSeconds = 0;
-	private gpuTime: number | null = null;
-	private measuring = false;
-	/** The finest it was too slow at : never tried again without GPU timings */
-	private ceiling = Infinity;
+	/** Its frame rate kept : its pixel ratio, then its blades */
+	private readonly pace: Pace;
 	private proven = false;
-	private readonly meter: HTMLElement | null = null;
 	private readonly airWeights: Record<string, number> = {};
 	private calm = 0;
 	private lampPlaced = false;
@@ -301,6 +281,34 @@ export class Garden {
 		const settings = QUALITY_SETTINGS[this.quality];
 		this.maxPixelRatio = Math.min(devicePixelRatio, settings.pixelRatio);
 		this.pixelRatio = this.maxPixelRatio;
+		// (its pixel ratio first ; at its least, its blades, taken back first when there is room again)
+		this.pace = new Pace(
+			renderer,
+			{
+				level: () => this.pixelRatio,
+				least: () => leastRatio(this.maxPixelRatio),
+				finest: () => this.maxPixelRatio,
+				set: (level) => {
+					this.pixelRatio = level;
+					this.proven = true;
+					this.resize();
+				},
+				shed: (afford) => {
+					const { density, minDensity } = QUALITY_SETTINGS[this.quality];
+					if (this.density <= minDensity) return false;
+					this.density = Math.max(minDensity, this.density * Math.max(afford, 0.6));
+					this.grass.setDensity(density * this.density);
+					return true;
+				},
+				regain: () => {
+					if (this.density >= 1) return false;
+					this.density = Math.min(1, this.density * 1.25);
+					this.grass.setDensity(QUALITY_SETTINGS[this.quality].density * this.density);
+					return true;
+				}
+			},
+			() => !this.lost
+		);
 		this.season = options.season;
 		this.fromLook = SEASON_LOOKS[this.season];
 
@@ -359,38 +367,14 @@ export class Garden {
 		document.addEventListener('visibilitychange', this.onVisibility);
 		renderer.onLost = () => this.fail();
 
-		// `?perf` (kept for the visit) : frame rate, GPU time, resolution, photo memory
-		try {
-			if (new URLSearchParams(location.search).has('perf')) sessionStorage.setItem('garden-perf', '1');
-			if (sessionStorage.getItem('garden-perf')) {
-				this.meter = document.createElement('pre');
-				this.meter.style.cssText =
-					'position:fixed;left:8px;bottom:8px;z-index:99999;margin:0;padding:6px 8px;font:11px/1.45 ui-monospace,monospace;color:#fff;background:rgba(0,0,0,.72);pointer-events:none;white-space:pre';
-				document.body.append(this.meter);
-			}
-		} catch {
-		}
+		debugScenes.add(this);
 	}
 
 	public static async create(canvas: HTMLCanvasElement, device: GPUDevice, options: GardenOptions) {
 		const renderer = new Renderer({ canvas, device });
 		await renderer.init();
 
-		const map = await new TextureLoader().loadAsync('/assets/garden/noise.webp');
-		map.wrapS = map.wrapT = RepeatWrapping;
-		map.colorSpace = NoColorSpace;
-		map.minFilter = LinearMipmapLinearFilter;
-		map.generateMipmaps = true;
-		map.anisotropy = 4;
-		noise.texture = map;
-
-		const shade = await new TextureLoader().loadAsync('/assets/garden/canopy.webp');
-		shade.wrapS = shade.wrapT = RepeatWrapping;
-		shade.colorSpace = NoColorSpace;
-		shade.minFilter = LinearMipmapLinearFilter;
-		shade.generateMipmaps = true;
-		shade.anisotropy = 8;
-		canopy.texture = shade;
+		[noise.texture, canopy.texture] = await Promise.all([loadTiled('/assets/garden/noise.webp', 4), loadTiled('/assets/garden/canopy.webp', 8)]);
 
 		const garden = new Garden(renderer, options);
 		if (import.meta.env.DEV) (window as Window & { gardenShared?: unknown }).gardenShared = { u, canopy };
@@ -917,7 +901,7 @@ export class Garden {
 
 	public dispose() {
 		this.stop();
-		this.meter?.remove();
+		debugScenes.delete(this);
 		document.removeEventListener('visibilitychange', this.onVisibility);
 		gsap.killTweensOf([this, this.tweens, this.airWeights, this.duskState]);
 		this.stopSpread();
@@ -1201,16 +1185,16 @@ export class Garden {
 	private frame = (now: number) => {
 		const tick = (now - this.lastTick) / 1000;
 		this.lastTick = now;
-		if (tick > 0.002) this.vsync = Math.min(this.vsync * 1.0005, Math.max(tick, 1 / 250));
+		this.pace.beat(tick);
 		const elapsed = (now - this.last) / 1000;
-		if (this.quality === 'low' && this.vsync < 1 / 100 && elapsed < this.vsync * 1.5) return;
+		if (this.quality === 'low' && this.pace.vsync < 1 / 100 && elapsed < this.pace.vsync * 1.5) return;
 		const atRest = this.quality === 'low' && this.resting(now);
 		if (atRest && elapsed < 1 / 34) return;
 		const delta = Math.min(elapsed, 1 / 20);
 		this.last = now;
 		this.time += delta;
 		// (its pace at rest is its own choice : it says nothing of its frame rate)
-		if (!atRest) this.adapt(elapsed);
+		if (!atRest) this.pace.frame(elapsed);
 		this.update(delta);
 
 		try {
@@ -1543,106 +1527,27 @@ export class Garden {
 		return best;
 	}
 
-	/** Keeps the frame rate : smaller in one step when the GPU is too busy, fewer blades past the smallest, finer again when there is room */
-	private adapt(elapsed: number) {
-		this.worstFrame = Math.max(this.worstFrame, elapsed);
-		// (a lone stall, a shader compiling or a page loading, is let go of ; one after the other, they are its pace : at a
-		// few frames a second, every frame is one)
-		if (elapsed > HITCH) {
-			if (++this.hitches < 3) return;
-		} else this.hitches = 0;
-		this.frameTimes += elapsed;
-		this.frameCount++;
-		if (this.frameCount % 20 === 0) void this.measure();
-		if (this.frameTimes < 1) return;
-		const average = this.frameTimes / this.frameCount;
-		const worst = this.worstFrame;
-		this.frameTimes = this.frameCount = this.worstFrame = 0;
-		this.report(average, worst);
-
-		const aim = Math.max(this.vsync, 1 / 60);
-		const late = average / aim;
-		const load = this.gpuTime === null ? null : this.gpuTime / 1000 / aim;
-		const slow = late > LOAD.late || (load !== null && load > LOAD.busy);
-		const spare = load === null ? late < LOAD.onPace : load < LOAD.spare && late < LOAD.late;
-		this.slowSeconds = slow ? this.slowSeconds + 1 : 0;
-		this.spareSeconds = spare ? this.spareSeconds + 1 : 0;
-		const settings = QUALITY_SETTINGS[this.quality];
-
-		if (this.raisedFrom !== null) {
-			if (slow) {
-				this.pixelRatio = this.raisedFrom;
-				this.ceiling = Math.min(this.ceiling, this.raisedFrom);
-				this.raisedFrom = null;
-				this.slowSeconds = this.spareSeconds = 0;
-				this.resize();
-				return;
-			}
-			if (++this.trialSeconds >= 3) this.raisedFrom = null;
-		}
-
-		if (this.slowSeconds >= 2) {
-			this.slowSeconds = this.spareSeconds = 0;
-			const afford = MathUtils.clamp(
-				load !== null && load > LOAD.busy ? LOAD.eased / load : 0.85 / late,
-				0.3,
-				0.85
-			);
-			this.ceiling = Math.min(this.ceiling, this.pixelRatio * 0.95);
-			const least = leastRatio(this.maxPixelRatio);
-			if (this.pixelRatio > least + 0.01) {
-				this.pixelRatio = Math.max(least, this.pixelRatio * Math.sqrt(afford));
-				this.proven = true;
-				this.resize();
-			} else if (this.density > settings.minDensity) {
-				this.density = Math.max(settings.minDensity, this.density * Math.max(afford, 0.6));
-				this.grass.setDensity(settings.density * this.density);
-			}
-			return;
-		}
-
-		if (this.spareSeconds < (load === null ? 6 : 3)) return;
-		this.spareSeconds = 0;
-		if (this.density < 1) {
-			this.density = Math.min(1, this.density * 1.25);
-			this.grass.setDensity(settings.density * this.density);
-			return;
-		}
-		// (never back to a size it was too slow at : its GPU timings can miss what the frames pay, and it would fall again)
-		const finest = Math.min(this.maxPixelRatio, this.ceiling);
-		// (by the GPU's timings : straight to what it can afford ; without them, a small step)
-		const gain = load === null ? 1.12 : Math.min(Math.sqrt(LOAD.eased / Math.max(load, 0.05)), 1.5);
-		const ratio = Math.min(finest, this.pixelRatio * gain);
-		if (ratio > this.pixelRatio + 0.02) {
-			this.raisedFrom = this.pixelRatio;
-			this.trialSeconds = 0;
-			this.pixelRatio = ratio;
-			this.proven = true;
-			this.resize();
-		}
+	/** The GPU's own time per frame (ms), where the device can tell it */
+	public get gpuTime() {
+		return this.pace.gpuTime;
 	}
 
-	private async measure() {
-		if (!this.renderer.timed || this.measuring || this.lost) return;
-		this.measuring = true;
-		try {
-			const render = await this.renderer.resolveTimestampsAsync(TimestampQuery.RENDER);
-			const compute = await this.renderer.resolveTimestampsAsync(TimestampQuery.COMPUTE);
-			const total = (render ?? 0) + (compute ?? 0);
-			if (total > 0) this.gpuTime = this.gpuTime === null ? total : MathUtils.lerp(this.gpuTime, total, 0.35);
-		} catch {
-		}
-		this.measuring = false;
-	}
-
-	private report(average: number, worst: number) {
-		if (!this.meter) return;
+	/** For `?debug` : its GPU time, resolution, blades and photos */
+	public debugInfo(): DebugInfo | null {
+		if (!this.running) return null;
 		const canvas = this.renderer.domElement;
 		const photos = this.prints.memory;
-		this.meter.textContent = [
-			`${(1 / average).toFixed(0)} fps (worst frame ${(worst * 1000).toFixed(0)} ms) · screen ${(1 / this.vsync).toFixed(0)} Hz`,
-			`GPU ${this.gpuTime === null ? 'n/a' : `${this.gpuTime.toFixed(1)} ms`} · ${canvas.width}×${canvas.height} (×${this.pixelRatio.toFixed(2)} of ×${this.maxPixelRatio.toFixed(2)})`,
-			`${this.quality} · blades ${(this.density * 100).toFixed(0)} % · photos ${photos.count} / ${(photos.bytes / 1e6).toFixed(0)} MB`
-		].join('\n');
+		return {
+			kind: 'garden',
+			gpu: this.gpuTime,
+			ratio: this.pixelRatio,
+			finest: this.maxPixelRatio,
+			density: this.density,
+			text: [
+				`jardin · écran ${(1 / this.pace.vsync).toFixed(0)} Hz · GPU ${this.gpuTime === null ? 'non mesurable' : `${this.gpuTime.toFixed(1)} ms`}`,
+				`${canvas.width}×${canvas.height} (×${this.pixelRatio.toFixed(2)} sur ×${this.maxPixelRatio.toFixed(2)}) · qualité ${this.quality}`,
+				`brins ${(this.density * 100).toFixed(0)} % · photos ${photos.count} / ${(photos.bytes / 1e6).toFixed(0)} Mo`
+			].join('\n')
+		};
 	}
 }

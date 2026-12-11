@@ -38,12 +38,8 @@ import {
 import {
 	type Camera,
 	DataTexture,
-	LinearMipmapLinearFilter,
-	NoColorSpace,
 	RenderPipeline,
-	RepeatWrapping,
 	type Scene,
-	TextureLoader,
 	Vector2,
 	Vector3,
 	Vector4,
@@ -52,6 +48,7 @@ import {
 
 import { CAMERA, OCCLUSION } from '../config';
 import { type Float, MAX_GLOWS, type Vec2, type Vec3, sampleNoise, u } from '../shared';
+import { loadTiled } from '../textures';
 import { Frost } from './Frost';
 
 export type PostSettings = { taps: number; samples: number };
@@ -119,14 +116,7 @@ export class Post {
 	constructor(renderer: WebGPURenderer, scene: Scene, camera: Camera, { taps, samples }: PostSettings) {
 		const scenePass = pass(scene, camera, { samples });
 		const source = scenePass.getTextureNode();
-		new TextureLoader().load('/assets/garden/frost.webp', (map) => {
-			map.wrapS = map.wrapT = RepeatWrapping;
-			map.colorSpace = NoColorSpace;
-			map.generateMipmaps = true;
-			map.minFilter = LinearMipmapLinearFilter;
-			map.needsUpdate = true;
-			this.ice.value = map;
-		});
+		void loadTiled('/assets/garden/frost.webp').then((map) => (this.ice.value = map));
 
 		// Circle of confusion (px), signed : < 0 before the focus, > 0 behind it
 		const coc = (distance: Float) => {

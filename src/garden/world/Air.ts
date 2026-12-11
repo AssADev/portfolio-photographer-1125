@@ -67,7 +67,7 @@ import {
 } from '../shared';
 import type { GroundInputs } from './Grass';
 import { atlases, cellUV, insideCell } from './atlases';
-import { createFan, flowerOutline } from './fan';
+import { createFan } from './fan';
 
 /** Across (camera-relative, its middle kept clear), the fall, along the path */
 const BOX = new Vector3(7.4, 3.4, 7);
@@ -112,21 +112,21 @@ const N = SPECIES.length;
 type PerSpecies = readonly number[];
 const MOTION = {
 	/** Falling speed (units/s), sway (units) and its pace, tumbling (rad/s) */
-	speed: [0.26, 0.38, 0.2, 0.16, 0.15, 0.22, 0.05, 0.3, 0.17, 0.2, 0.19, 0.14],
-	sway: [0.35, 0.12, 0.14, 0.32, 0.18, 0.3, 0.28, 0.05, 0.42, 0.28, 0.32, 0.22],
-	swayPace: [1.3, 0.8, 0.7, 1.1, 1.4, 1, 0.6, 0.5, 0.9, 1.1, 1, 1.2],
-	tumble: [2.2, 0.8, 0.5, 1.4, 1.5, 1.8, 1, 9, 1.2, 1.6, 1.3, 1],
+	speed: [0.26, 0.38, 0.22, 0.05, 0.3, 0.17, 0.2, 0.19, 0.14],
+	sway: [0.35, 0.12, 0.3, 0.28, 0.05, 0.42, 0.28, 0.32, 0.22],
+	swayPace: [1.3, 0.8, 1, 0.6, 0.5, 0.9, 1.1, 1, 1.2],
+	tumble: [2.2, 0.8, 1.8, 1, 9, 1.2, 1.6, 1.3, 1],
 	/** Size (units), how far the pointer's wind carries it, the light through it, how cupped it is */
-	size: [0.06, 0.075, 0.07, 0.08, 0.065, 0.09, 0.011, 0.09, 0.09, 0.11, 0.085, 0.03],
-	light: [1, 0.5, 0.7, 1.8, 1.2, 0.9, 1.4, 0.4, 0.6, 0.6, 0.6, 1],
-	through: [0.85, 0.7, 0.6, 0.8, 0.6, 0.95, 0.4, 0.5, 0.6, 0.35, 0.3, 0.2],
-	cup: [0.25, 0.6, 0.05, 0.1, 0.05, 0.35, 0, 0.05, 0.1, 0.1, 0.08, 0]
+	size: [0.06, 0.075, 0.09, 0.011, 0.09, 0.09, 0.11, 0.085, 0.03],
+	light: [1, 0.5, 0.9, 1.4, 0.4, 0.6, 0.6, 0.6, 1],
+	through: [0.85, 0.7, 0.95, 0.4, 0.5, 0.6, 0.35, 0.3, 0.2],
+	cup: [0.25, 0.6, 0.35, 0, 0.05, 0.1, 0.1, 0.08, 0]
 } satisfies Record<string, PerSpecies>;
 
 /** Cells of the foliage atlas (`scripts/garden/foliage.mjs`) : first cell and count per species (-1 : drawn here) */
 const ATLAS = {
-	first: [0, 3, 7, 6, 14, 5, -1, 15, 8, 10, 12, -1],
-	count: [3, 2, 1, 1, 1, 1, 0, 1, 2, 2, 2, 0]
+	first: [0, 3, 5, -1, 15, 8, 10, 12, -1],
+	count: [3, 2, 1, 0, 1, 2, 2, 2, 0]
 } satisfies Record<string, PerSpecies>;
 
 /** Linear colours, two tones each, mixed per element */
@@ -138,18 +138,6 @@ const TONES: [number, number, number][][] = [
 	[
 		[0.88, 0.5, 0.34],
 		[0.82, 0.38, 0.28]
-	],
-	[
-		[0.9, 0.86, 0.74],
-		[0.92, 0.89, 0.8]
-	],
-	[
-		[0.8, 0.42, 0.56],
-		[0.9, 0.84, 0.82]
-	],
-	[
-		[0.47, 0.63, 0.8],
-		[0.55, 0.68, 0.84]
 	],
 	[
 		[0.68, 0.15, 0.11],
@@ -351,7 +339,7 @@ export class Air {
 		// (across : either side, the middle kept clear for the photos)
 		const side = select(random(6).lessThan(0.5), float(-1), float(1));
 		const across = side.mul(mix(float(0.95), float(BOX.x / 2), sqrt(random(7))));
-		const clusterSpread = select(is('forgetMeNot'), float(0.07), float(0.22)).mul(select(cluster, float(1), float(0)));
+		const clusterSpread = float(0.22).mul(select(cluster, float(1), float(0)));
 		const clustered = vec2(own(1).sub(0.5), own(2).sub(0.5)).mul(clusterSpread);
 		const box = float(BOX.z);
 		const alongWorld = random(8).mul(BOX.z).add(drift.y).add(sway.mul(0.4)).add(clustered.y);
@@ -384,15 +372,6 @@ export class Air {
 				float(1).sub(smoothstep(0.975, 1, cos(a)).mul(0.38))
 			) as Vec2,
 			vec2(sin(a).mul(0.92), cos(a).mul(0.78)).mul(float(1).add(sin(a.mul(5)).mul(0.035))) as Vec2,
-			flowerOutline(a, 13),
-			dir.mul(
-				float(0.18).add(
-					pow(abs(cos(a.mul(4))), 0.35)
-						.mul(0.82)
-						.mul(float(1).sub(pow(abs(sin(a.mul(12))), 6).mul(0.1)))
-				)
-			) as Vec2,
-			dir.mul(float(0.4).add(pow(abs(cos(a.mul(2.5))), 0.7).mul(0.6))) as Vec2,
 			vec2(sin(a).mul(mix(float(0.7), float(1.05), smoothstep(-0.8, 0.3, cos(a)))), cos(a).mul(0.9)).mul(
 				float(1).add(sin(a.mul(9)).mul(0.04))
 			) as Vec2,
@@ -407,13 +386,7 @@ export class Air {
 		const first = byKind(ATLAS.first);
 		const atlased = first.greaterThanEqual(0);
 		const cell = first.add(floor(random(17).mul(byKind(ATLAS.count).max(1))));
-		const hasHeart = is('daisy').or(is('cosmos')).or(is('forgetMeNot')).and(atlased.not());
-		const heart = hasHeart.and(ring.lessThan(0.3));
-		const outline = select(
-			atlased,
-			dir.mul(ring).mul(1.42),
-			select(heart, dir.mul(ring).mul(0.85), shape)
-		) as Vec2;
+		const outline = select(atlased, dir.mul(ring).mul(1.42), shape) as Vec2;
 
 		const rate = byKind(MOTION.tumble).mul(mix(float(0.7), float(1.3), random(10)));
 		const spin = time.mul(rate).add(random(11).mul(6.28));
@@ -425,7 +398,7 @@ export class Air {
 		const flatU = vec3(cos(spin), tilt.mul(0.5), sin(spin));
 		const flatV = vec3(sin(spin).negate(), tilt, cos(spin));
 		const facing = is('snow').or(is('lavender'));
-		const flat = is('daisy').or(is('samara'));
+		const flat = is('samara');
 		const right = select(facing, this.viewRight, select(flat, flatU, tumbleU)) as Vec3;
 		const up = select(facing, this.viewUp, select(flat, flatV, tumbleV)) as Vec3;
 		const normal = normalize(cross(right, up));
@@ -435,16 +408,15 @@ export class Air {
 		material.positionNode = world;
 
 		const tones = TONES.map(([first, second]) => mix(vec3(...first), vec3(...second), random(16)) as Vec3);
-		const hearts = select(is('forgetMeNot'), vec3(0.92, 0.86, 0.6), vec3(0.85, 0.6, 0.15));
 		const seedEnd = select(is('samara'), mix(float(0.6), float(1), smoothstep(0.1, 0.3, outline.y.div(size.max(1e-4)))), float(1));
-		const albedo = select(heart, hearts, byKindVec3(tones).mul(seedEnd)) as Vec3;
+		const albedo = byKindVec3(tones).mul(seedEnd) as Vec3;
 		const vAlbedo = varying(albedo);
 		const vNormal = varying(normal);
 		const vWorld = varying(world);
 		const vThrough = varying(byKind(MOTION.through));
 		const vFacing = varying(facing.select(1, 0));
 		const vRing = varying(ring);
-		const vShape = varying(select(heart, dir.mul(ring).mul(0.85), shape) as Vec2);
+		const vShape = varying(shape);
 		const vCellUV = varying(dir.mul(ring).mul(1.42).mul(0.5).add(0.5) as Vec2);
 		const vCell = varying(select(atlased, cell, float(-1)));
 		const vKind = varying(kind);
@@ -471,7 +443,7 @@ export class Air {
 			const petalStripe = abs(fract(atan(p.x, p.y.add(1)).mul(18 / Math.PI)).sub(0.5));
 			const striations = smoothstep(0.22, 0.05, petalStripe).mul(smoothstep(-1, 0.4, p.y));
 			const leafy = isKind('olive').or(isKind('eucalyptus')).or(isKind('samara'));
-			const petal = isKind('cherry').or(isKind('rose')).or(isKind('cosmos')).or(isKind('poppy'));
+			const petal = isKind('cherry').or(isKind('rose')).or(isKind('poppy'));
 			const rim = float(1).sub(smoothstep(0.78, 1, vRing).mul(0.16));
 			let drawn: Vec3 = vAlbedo.mul(rim) as Vec3;
 			drawn = select(leafy, drawn.mul(veins.mul(0.32).add(1)), drawn) as Vec3;

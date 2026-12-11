@@ -1,0 +1,143 @@
+import { MathUtils, TimestampQuery } from 'three/webgpu';
+
+import type { Renderer } from './Renderer';
+
+/**
+ * Its thresholds, as shares of a frame's time : over `busy` of it on the GPU (or frames `late` by that much), too
+ * slow ; under `spare` (frames `onPace`), room to spare ; when too slow, drawn so it takes `eased` of it. A frame over
+ * `hitch` (s) is a stall (a shader compiling, a tab coming back), not its pace. After `retry` seconds with room to
+ * spare, a level it was too slow at is tried again (it may have been slow for another reason : another tab, a stall).
+ */
+const PACE = { hitch: 0.1, busy: 0.85, eased: 0.6, spare: 0.45, late: 1.2, onPace: 1.06, retry: 30 };
+
+/** What the pace sets : how finely a scene is drawn */
+export type PaceLevel = {
+	/** Its level now (a pixel ratio, or the share of the finest it draws at) and the least and finest it may take */
+	level(): number;
+	least(): number;
+	finest(): number;
+	/** Drawn at this level from now on */
+	set(level: number): void;
+	/** At its least and still too slow : something else given up (`afford`, the share of its time it can keep) ; true if it could */
+	shed?(afford: number): boolean;
+	/** Room to spare : something given up taken back first ; true if there was */
+	regain?(): boolean;
+};
+
+/**
+ * Keeps a scene's frame rate (the garden's, the pond's) : drawn smaller in one step when the GPU is too busy (by its
+ * own timings, or the frames coming late), finer again when there is room, never back to a level it was too slow at
+ */
+export class Pace {
+	/** The screen's refresh interval (s), as the frames show it */
+	public vsync = 1 / 60;
+	/** The GPU's own time per frame (ms), where the device can tell it */
+	public gpuTime: number | null = null;
+	private frameTimes = 0;
+	private frameCount = 0;
+	/** Frames past `hitch` one after the other */
+	private hitches = 0;
+	private slowSeconds = 0;
+	private spareSeconds = 0;
+	/** Made finer lately, from this level : on trial for a few seconds, back to it at once if the frames slow down */
+	private raisedFrom: number | null = null;
+	private trialSeconds = 0;
+	/** The finest it was too slow at : not tried again for a while (`PACE.retry`) */
+	private ceiling = Infinity;
+	private calmSeconds = 0;
+	private measuring = false;
+
+	constructor(
+		private readonly renderer: Renderer,
+		private readonly scene: PaceLevel,
+		/** Whether the GPU can be asked for its timings now */
+		private readonly measurable: () => boolean = () => true
+	) {}
+
+	/** The interval between two frames shown (s) : the screen's own pace, as fast as it goes */
+	public beat(interval: number) {
+		if (interval > 0.002) this.vsync = Math.min(this.vsync * 1.0005, Math.max(interval, 1 / 250));
+	}
+
+	/** A frame drawn, `elapsed` (s) after the last */
+	public frame(elapsed: number) {
+		// (a lone stall is let go of ; one after the other, they are its pace : at a few frames a second, every frame is one)
+		if (elapsed > PACE.hitch) {
+			if (++this.hitches < 3) return;
+		} else this.hitches = 0;
+		this.frameTimes += elapsed;
+		this.frameCount++;
+		if (this.frameCount % 20 === 0) void this.measure();
+		if (this.frameTimes < 1) return;
+		const average = this.frameTimes / this.frameCount;
+		this.frameTimes = this.frameCount = 0;
+		this.judge(average);
+	}
+
+	private judge(average: number) {
+		const { scene } = this;
+		const aim = Math.max(this.vsync, 1 / 60);
+		const late = average / aim;
+		const load = this.gpuTime === null ? null : this.gpuTime / 1000 / aim;
+		// (frames late while the GPU's own timings show it idle : held up elsewhere, by the main thread or shaders being
+		// compiled ; drawn smaller, they would be no faster, only blurred)
+		const slow = (late > PACE.late && (load === null || load > PACE.spare)) || (load !== null && load > PACE.busy);
+		const spare = load === null ? late < PACE.onPace : load < PACE.spare && late < PACE.late;
+		this.slowSeconds = slow ? this.slowSeconds + 1 : 0;
+		this.spareSeconds = spare ? this.spareSeconds + 1 : 0;
+		this.calmSeconds = spare ? this.calmSeconds + 1 : 0;
+		if (this.calmSeconds >= PACE.retry) {
+			this.calmSeconds = 0;
+			this.ceiling = Infinity;
+		}
+
+		if (this.raisedFrom !== null) {
+			if (slow) {
+				this.ceiling = Math.min(this.ceiling, this.raisedFrom);
+				scene.set(this.raisedFrom);
+				this.raisedFrom = null;
+				this.slowSeconds = this.spareSeconds = 0;
+				return;
+			}
+			if (++this.trialSeconds >= 3) this.raisedFrom = null;
+		}
+
+		if (this.slowSeconds >= 2) {
+			this.slowSeconds = this.spareSeconds = 0;
+			const afford = MathUtils.clamp(load !== null && load > PACE.busy ? PACE.eased / load : 0.85 / late, 0.3, 0.85);
+			const level = scene.level();
+			const least = scene.least();
+			this.ceiling = Math.min(this.ceiling, level * 0.95);
+			if (level > least + 0.01) scene.set(Math.max(least, level * Math.sqrt(afford)));
+			else scene.shed?.(afford);
+			return;
+		}
+
+		if (this.spareSeconds < (load === null ? 6 : 3)) return;
+		this.spareSeconds = 0;
+		if (scene.regain?.()) return;
+		// (by the GPU's timings : straight to what it can afford ; without them, a small step)
+		const gain = load === null ? 1.12 : Math.min(Math.sqrt(PACE.eased / Math.max(load, 0.05)), 1.5);
+		const now = scene.level();
+		const level = Math.min(scene.finest(), this.ceiling, now * gain);
+		if (level > now + 0.02) {
+			this.raisedFrom = now;
+			this.trialSeconds = 0;
+			scene.set(level);
+		}
+	}
+
+	private async measure() {
+		if (!this.renderer.timed || this.measuring || !this.measurable()) return;
+		this.measuring = true;
+		try {
+			const render = await this.renderer.resolveTimestampsAsync(TimestampQuery.RENDER);
+			const compute = await this.renderer.resolveTimestampsAsync(TimestampQuery.COMPUTE);
+			const total = (render ?? 0) + (compute ?? 0);
+			if (total > 0) this.gpuTime = this.gpuTime === null ? total : MathUtils.lerp(this.gpuTime, total, 0.35);
+		} catch {
+			// (the timings are a hint : without them, the frames' pace alone decides)
+		}
+		this.measuring = false;
+	}
+}

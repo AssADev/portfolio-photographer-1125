@@ -9,12 +9,6 @@ export const IMAGE_QUALITY = 95;
 /** The widths a project's pictures are served at on its page (px) */
 export const PROJECT_WIDTHS = [480, 768, 1080, 1440, 1920, 2560];
 
-/** The width to serve a picture shown `shown` px wide at, on this screen */
-export const projectWidth = (shown: number) => {
-	const wanted = shown * (typeof devicePixelRatio === 'number' ? devicePixelRatio : 1);
-	return PROJECT_WIDTHS.find((width) => width >= wanted) ?? PROJECT_WIDTHS.at(-1)!;
-};
-
 /** A Storyblok image, `width` px wide, on the host that sends the CORS headers the garden's canvas needs */
 export const storyblokImage = (file: string, width: number) =>
 	`${file.replace('//a.storyblok.com/', '//a2.storyblok.com/')}/m/${width}x0/filters:quality(${IMAGE_QUALITY}):format(webp)`;

@@ -10,7 +10,7 @@
 	"scripts": {
 		"dev": "astro dev --host",
 		"build": "astro build",
-		"preview": "node --env-file .env ./dist/server/entry.mjs",
+		"preview": "node --env-file .env tools/serve.mjs",
 		"astro": "astro",
 		"eslint": "eslint './**/*.+(ts|mts|js|mjs|vue|astro)'",
 		"stylelint": "stylelint './src/**/*.+(css|scss|vue|astro)'",
@@ -18,6 +18,9 @@
 		"prettier": "prettier --write './**/*.+(ts|mts|js|mjs|vue|astro)'",
 		"format": "npx pnpm run lint && npx pnpm run prettier",
 		"check": "vue-tsc --noEmit && astro check --tsconfig ./astro.tsconfig.json",
+		"perf": "node tools/perf/perf.mjs",
+		"perf:phone": "node tools/perf/perf.mjs --phone",
+		"perf:remote": "node tools/perf/perf.mjs --remote",
 		"sb-types:pull": "node tools/with-space.mjs storyblok components pull --space {space}",
 		"sb-types:generate": "node tools/with-space.mjs storyblok types generate --strict --space {space} --type-prefix Storyblok",
 		"sb-types:resolve": "node tools/with-space.mjs npx tsx tools/resolveTypes.ts --space {space}",
