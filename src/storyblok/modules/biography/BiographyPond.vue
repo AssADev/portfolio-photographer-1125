@@ -7,14 +7,18 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } f
 
 import { smoothstep } from '#utils/math.ts';
 import { reducedMotion } from '#utils/device.ts';
-import { isHomeUrl } from '#utils/homePath.ts';
+import { cancelFlight, cornersOnScreen, startFlight } from '#utils/flight.ts';
+import { isOnLawn, isProjectUrl } from '#utils/homePath.ts';
+import { frameFractions, stageLanding, stageSources } from '#utils/projectStage.ts';
+import { storyblokImage } from '#utils/storyblokImage.ts';
 import { drawTitleInk } from '#utils/titleInk.ts';
 
 import Button from '#components/utils/Button.vue';
 
 import { $garden } from '#stores/garden.ts';
 import { $global } from '#stores/global.ts';
-import { $pondStatus, $waterTitle, type WaterTitle } from '#stores/pond.ts';
+import { $pondStatus, $waterLanding, $waterTitle, type WaterTitle } from '#stores/pond.ts';
+import { $seamless } from '#stores/transit.ts';
 import type { BiographyPageData } from '#storyblok/helpers/biographyPage.ts';
 import BiographyAfloat from '#storyblok/partials/biography/BiographyAfloat.vue';
 import BiographyFilm from '#storyblok/partials/biography/BiographyFilm.vue';
@@ -108,16 +112,20 @@ const begin = () => {
 const OFF = 0.65;
 const OFF_APART = 0.07;
 
+const sheetsOnScreen = () =>
+	[...(rootRef.value?.querySelectorAll<HTMLElement>('.biography-afloat-sheet') ?? [])]
+		.map((sheet) => ({ sheet, box: sheet.getBoundingClientRect() }))
+		.filter(({ box }) => box.bottom > 0 && box.top < innerHeight);
+/** The title on screen comes apart in the water */
+const dissolve = () => gsap.to(staying, { amount: 0, duration: 0.9, ease: 'sine.inOut', onUpdate: write });
+
 /**
  * Going home : what lies on the water goes up off the screen, the highest first (none crosses another), the title
  * coming apart meanwhile ; the lawn then spreads over an empty pond. Resolves once the last one is off
  */
 const depart = () => {
-	const sheets = [...(rootRef.value?.querySelectorAll<HTMLElement>('.biography-afloat-sheet') ?? [])]
-		.map((sheet) => ({ sheet, box: sheet.getBoundingClientRect() }))
-		.filter(({ box }) => box.bottom > 0 && box.top < innerHeight)
-		.sort((a, b) => a.box.top - b.box.top);
-	gsap.to(staying, { amount: 0, duration: 0.9, ease: 'sine.inOut', onUpdate: write });
+	const sheets = sheetsOnScreen().sort((a, b) => a.box.top - b.box.top);
+	dissolve();
 	const going = sheets.map(({ sheet, box }, index) =>
 		gsap.to(sheet, {
 			y: -(box.bottom + 80),
@@ -130,12 +138,143 @@ const depart = () => {
 	);
 	return Promise.all(going);
 };
+
+/** How long what makes way for a photo takes to go off, and how far apart they leave (s) */
+const ASIDE = 0.6;
+const ASIDE_APART = 0.04;
+
+/**
+ * To a project : all that lies on the water makes way for the photo opened (`opened`, its sheet : none by the history),
+ * each off the side of the screen it is nearest to, the farthest from the middle first (none crosses another) ; the
+ * title comes apart meanwhile. Resolves once the last one is off
+ */
+const makeWay = (opened: HTMLElement | null) => {
+	const sheets = sheetsOnScreen()
+		.filter(({ sheet }) => sheet !== opened)
+		.map(({ sheet, box }) => {
+			const across = (box.left + box.width / 2) / innerWidth - 0.5;
+			const down = (box.top + box.height / 2) / innerHeight - 0.5;
+			return { sheet, box, across, down };
+		})
+		.sort((a, b) => Math.hypot(b.across, b.down) - Math.hypot(a.across, a.down));
+	dissolve();
+	const going = sheets.map(({ sheet, box, across, down }, index) => {
+		const off =
+			Math.abs(across) >= Math.abs(down)
+				? { x: across < 0 ? -(box.right + 120) : innerWidth - box.left + 120 }
+				: { y: down < 0 ? -(box.bottom + 80) : innerHeight - box.top + 80 };
+		return gsap.to(sheet, {
+			...off,
+			rotation: across < 0 ? -7 : 7,
+			duration: ASIDE,
+			delay: index * ASIDE_APART,
+			ease: 'power2.in',
+			overwrite: true
+		});
+	});
+	return Promise.all(going);
+};
+
+/**
+ * How long after a project is opened its lawn begins to spread (s) : under the photo coming to the middle, it shows past
+ * its edges once it is there, however long the page takes to come
+ */
+const LAWN_AFTER = 0.4;
+let spreading: gsap.core.Tween | undefined;
+const spreadLawn = () => {
+	spreading = gsap.delayedCall(LAWN_AFTER, () => $garden.setKey('backdrop', true));
+};
+
+/** The paper of the prints laid on the water (`$card`) */
+const CARD = [252, 251, 247];
+
+/** A print's photo, and its white frame around it (fractions of the photo : left, top, right, bottom) */
+const photoIn = (print: HTMLElement) => {
+	const image = print.querySelector('img');
+	if (!image) return null;
+	const { offsetLeft: left, offsetTop: top, offsetWidth: width, offsetHeight: height } = image;
+	const side = left / width;
+	const frame: [number, number, number, number] = [side, top / height, side, (print.offsetHeight - top - height) / height];
+	return { image, frame, aspect: width / height };
+};
+const isOnScreen = ({ left, top, right, bottom }: DOMRect) => right > 0 && left < innerWidth && bottom > 0 && top < innerHeight;
+
+/** The print lying over `print` (laid after it, and meeting it) : its corners on screen, until it has left it */
+const lyingOver = (print: HTMLElement) => {
+	const box = print.getBoundingClientRect();
+	const over = [...(rootRef.value?.querySelectorAll<HTMLElement>('.biography-print') ?? [])].find((other) => {
+		if (!(print.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
+		const { left, top, right, bottom } = other.getBoundingClientRect();
+		return right > box.left && left < box.right && bottom > box.top && top < box.bottom;
+	});
+	const photo = over && photoIn(over);
+	if (!photo) return undefined;
+	return () => (over.isConnected && isOnScreen(over.getBoundingClientRect()) ? cornersOnScreen(photo.image, photo.frame) : null);
+};
+
+/** The print that leads to a page, on screen : the one clicked, else (through the history) the one lying there */
+const printTo = (event: TransitionBeforePreparationEvent) => {
+	const clicked = event.sourceElement?.closest<HTMLElement>('.biography-print');
+	if (clicked) return clicked;
+	const path = event.to.pathname.replace(/\/$/, '');
+	const prints = [...(rootRef.value?.querySelectorAll<HTMLElement>('.biography-print[href]') ?? [])];
+	return prints.find((print) => print.getAttribute('href') === path && isOnScreen(print.getBoundingClientRect())) ?? null;
+};
+
+/**
+ * A print opened : it is lifted off the water, rings leaving from where it lay, and flies to the middle of the screen,
+ * where it becomes the first picture of its project (`ProjectStage`), in its white frame all the way. Returns its sheet
+ */
+const takeOff = (print: HTMLElement) => {
+	const photo = photoIn(print);
+	const sheet = print.closest<HTMLElement>('.biography-afloat-sheet');
+	const cover = page.prints.find(({ href }) => href === print.getAttribute('href'));
+	if (!photo || !sheet || !cover) return null;
+	const { image, frame, aspect } = photo;
+	const ratio = cover.width / cover.height;
+	$seamless.set('shore');
+	document.body.classList.add('is-flight-landing');
+	// (its project opens on it, whichever of its pictures was looked at last there)
+	const { covers, orders } = $garden.get();
+	if (orders[cover.href] || covers[cover.href]) {
+		const without = <T,>(record: Record<string, T>) =>
+			Object.fromEntries(Object.entries(record).filter(([href]) => href !== cover.href));
+		$garden.set({ ...$garden.get(), covers: without(covers), orders: without(orders) });
+	}
+	const box = print.getBoundingClientRect();
+	$waterLanding.set({ left: box.left, top: box.top, width: box.width, height: box.height });
+	// (the print goes once its photo shows over it : never a frame without either)
+	void startFlight({
+		src: image.currentSrc || image.src,
+		sharp: stageSources((wide) => storyblokImage(cover.file, wide), ratio),
+		points: cornersOnScreen(image),
+		frame,
+		under: lyingOver(print),
+		paper: CARD,
+		frameGoal: frameFractions(cover.width, cover.height),
+		keepFrame: true,
+		toward: stageLanding(ratio),
+		aspect,
+		aspectGoal: ratio
+	}).then(() => requestAnimationFrame(() => gsap.set(sheet, { autoAlpha: 0, overwrite: true })));
+	return sheet;
+};
+
 const onLeaving = (event: TransitionBeforePreparationEvent) => {
-	// (to another page : under the panels)
-	const toHome = isHomeUrl(event.to);
+	// (another way taken while a project was coming : its photo lands nowhere, its lawn is no longer wanted)
+	if (spreading) {
+		spreading.kill();
+		cancelFlight();
+		document.body.classList.remove('is-flight-landing');
+		$garden.setKey('backdrop', false);
+	}
+	// (to a page without the lawn : under the panels)
 	const { pond, status } = $garden.get();
-	if (!toHome || !pond || status === 'unsupported' || reducedMotion()) return;
-	const gone = depart();
+	if (!isOnLawn(event.to) || !pond || status === 'unsupported' || reducedMotion()) return;
+	const toProject = isProjectUrl(event.to);
+	const print = toProject ? printTo(event) : null;
+	if (toProject) spreadLawn();
+	const gone = toProject ? makeWay(print ? takeOff(print) : null) : depart();
 	const load = event.loader;
 	event.loader = async () => {
 		await Promise.all([gone, load()]);
@@ -244,8 +383,8 @@ const STORIES: { films: (Place & { side: 1 | -1 })[]; note: Place; height: numbe
 ];
 
 const HERO_PRINTS: Place[] = [
-	{ x: -15.5, y: 9, w: 14.5, turn: -7, pace: 8 },
-	{ x: 15, y: 10, w: 13.5, turn: 8, pace: 11 }
+	{ x: -14.4, y: 7, w: 13.2, turn: -7, pace: 8 },
+	{ x: 14, y: 7.5, w: 12.4, turn: 8, pace: 11 }
 ];
 
 /** The prints that part before the last question : which side each goes off to */
@@ -294,7 +433,7 @@ const parting = computed(() => {
 				<BiographyAfloat
 					v-if="page.portrait"
 					class="biography-thing is-portrait"
-					:style="place({ x: 0, y: 5, w: 18.5, turn: -2, pace: 10 })"
+					:style="place({ x: 0, y: 3.5, w: 16.6, turn: -2, pace: 10 })"
 					:delay="0.9"
 					:ready
 				>
@@ -307,7 +446,7 @@ const parting = computed(() => {
 				</BiographyAfloat>
 				<BiographyAfloat
 					class="biography-thing is-note"
-					:style="place({ x: 18, y: 68, w: 25, turn: 2, pace: 11 })"
+					:style="place({ x: 18, y: 78.5, w: 25, turn: 2, pace: 11 })"
 					:delay="1.5"
 					:ready
 				>
@@ -366,7 +505,12 @@ const parting = computed(() => {
 			data-scene
 		>
 			<div class="biography-title-frame">
-				<h2 class="biography-title" data-title>{{ story.title }}</h2>
+				<h2 class="biography-title" data-title>
+					<template v-for="(run, rank) in story.title" :key="rank"
+						><em v-if="run.em">{{ run.text }}</em
+						><template v-else>{{ run.text }}</template></template
+					>
+				</h2>
 			</div>
 			<div class="biography-things">
 				<BiographyAfloat
@@ -476,6 +620,13 @@ const parting = computed(() => {
 	height: 100svh;
 	padding-inline: 4vw;
 	pointer-events: none;
+
+	// (his name under his portrait, whole : its first letters behind it, it could hardly be read)
+	.is-hero & {
+		@include mq($from: tablet) {
+			padding-top: 17svh;
+		}
+	}
 }
 
 .biography-title {
@@ -501,6 +652,10 @@ const parting = computed(() => {
 		letter-spacing: -0.01em;
 	}
 
+	em {
+		font-style: italic;
+	}
+
 	// (on two lines or three between the films, rather than one long one lying under both)
 	.is-story & {
 		max-width: 72vw;
@@ -523,7 +678,6 @@ const parting = computed(() => {
 
 		em {
 			display: block;
-			font-style: italic;
 		}
 	}
 

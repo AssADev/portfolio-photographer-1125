@@ -361,7 +361,9 @@ export class Beast {
 			If(seen.lessThan(0.01), () => {
 				Discard();
 			});
-			return vec4(lit.color, seen);
+			// (a thick coat, part of it out of the water : what is under it is told at once from what is not)
+			const steeped = fur ? smoothstep(0, 0.022, depth) : float(0);
+			return vec4(lit.color.mul(mix(vec3(1), vec3(0.6, 0.76, 0.84), steeped)), seen.mul(mix(float(1), float(0.84), steeped)));
 		})();
 		this.under = new Mesh(geometry, under);
 		this.under.name = name;
@@ -379,7 +381,9 @@ export class Beast {
 				Discard();
 			});
 			const { coat, n, shine } = surface();
-			return vec4(overWater(maps, coat, n, shine), 1);
+			// (its hair soaked where it leaves the water, darker)
+			const soaked = fur ? smoothstep(0.016, 0.001, vHigh).mul(0.5) : float(0);
+			return vec4(overWater(maps, coat.mul(float(1).sub(soaked)) as Vec3, n, shine), 1);
 		})();
 		this.over = new Mesh(geometry, over);
 		this.over.name = `${name}Over`;

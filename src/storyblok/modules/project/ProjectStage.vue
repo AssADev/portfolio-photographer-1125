@@ -931,7 +931,8 @@ onMounted(async () => {
 	order.value = $garden.get().orders[project.href] ?? null;
 	await nextTick();
 	collect();
-	const landing = $seamless.get() === 'flight' && flying();
+	// (a print of the home, or one laid on the pond)
+	const landing = ['flight', 'shore'].includes($seamless.get() ?? '') && flying();
 	// (the site's first page : its first picture falls on the loader, the lawn bursts out at its impact)
 	const first = !landing && !$global.get().isSiteLoaded && !$garden.get().opened;
 	gardenOwner = ownerId;
@@ -948,7 +949,7 @@ onMounted(async () => {
 		});
 	}
 	if (landing) {
-		// The home's print lands on the first picture (hidden until then : `is-flight-landing`), once its file is there
+		// The print opened lands on the first picture (hidden until then : `is-flight-landing`), once its file is there
 		const frame = frames[0];
 		const image = frame?.querySelector('img');
 		await Promise.race([image?.decode().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 2500))]);

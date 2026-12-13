@@ -123,8 +123,8 @@ export class Ripples {
 	}
 
 	/** Its slope (dh/dx, dh/dz) */
-	public slopeAt(p: Vec2, level = false) {
-		const e = this.cellSize;
+	public slopeAt(p: Vec2, level = false, reach = 1) {
+		const e = this.cellSize.mul(reach);
 		const h = (dx: number, dz: number) => this.heightAt(p.add(vec2(e.mul(dx), e.mul(dz))) as Vec2, level);
 		return vec2(h(1, 0).sub(h(-1, 0)), h(0, 1).sub(h(0, -1))).div(e.mul(2)) as Vec2;
 	}

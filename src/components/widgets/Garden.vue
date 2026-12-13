@@ -4,14 +4,16 @@ import { type TransitionBeforePreparationEvent, navigate } from 'astro:transitio
 import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 
 import { reducedMotion } from '#utils/device.ts';
-import { cancelFlight, flying, landFlightOn, rectPoints, reshape, startFlight } from '#utils/flight.ts';
+import { cancelFlight, flying, landFlightOn, rectPoints, reshape, startFlight, wearLook } from '#utils/flight.ts';
 import { leavesProjectLawn } from '#utils/leavingLawn.ts';
 import { frameFractions, stageLanding, stageSources } from '#utils/projectStage.ts';
+import { onceQuiet } from '#utils/stillness.ts';
 import { resized } from '#utils/storyblokImage.ts';
 import { isHomeUrl } from '#utils/homePath.ts';
 
 import { $garden, $gardenQuads, $lawnCircle } from '#stores/garden.ts';
 import { $global } from '#stores/global.ts';
+import { $pondWithdraws } from '#stores/pond.ts';
 import { $seamless } from '#stores/transit.ts';
 
 import type { Garden, GardenItem } from '../../garden/Garden';
@@ -45,9 +47,11 @@ let backdropped = false;
 let lawnKept = false;
 /** The project whose picture flies back to its print, back on the home (its address) */
 let returning: string | null = null;
-/** Where each project's print lay when its photo flew to its page : the way back heads there at once */
-/** The prints whose photo flew to their project : which, and of which shape (to fly back onto it) */
-const takenFrom = new Map<string, { index: number; landscape: boolean }>();
+/**
+ * The prints as last laid on the lawn (their pictures : `covered`), kept under the pages veiled over it : the way back
+ * from any project, opened from here or reached from another, heads for its print at once
+ */
+let laid: GardenItem[] = [];
 
 /** The prints, each with the picture last looked at on its project's page instead of its cover, if another */
 const covered = (items: GardenItem[]) => {
@@ -84,7 +88,7 @@ const create = () =>
 					$gardenQuads.set(quads);
 					// (the pond opening or closing on the lawn's round : the same, frame by frame)
 					const seamless = $seamless.get();
-					if (seamless === 'pond' || seamless === 'shore') $lawnCircle.set(instance.value?.lawnCircle() ?? null);
+					if (seamless === 'pond' || $pondWithdraws.get()) $lawnCircle.set(instance.value?.lawnCircle() ?? null);
 				},
 				onHover: (index) => $garden.setKey('hovered', index),
 				onGrown: (grown) => $garden.setKey('grown', grown),
@@ -101,6 +105,18 @@ const create = () =>
 			return null;
 		}
 	})());
+
+/**
+ * Arrived by the pond : made once it has opened, while nothing happens. A project or the home opened from there then
+ * finds its lawn at once (made only then, it came seconds after the page)
+ */
+const POND_OPENS = 5000;
+let warming: ReturnType<typeof setTimeout> | undefined;
+const warmUp = () => {
+	clearTimeout(warming);
+	if (creating) return;
+	warming = setTimeout(() => onceQuiet(() => $garden.get().pond && !creating && void create()), POND_OPENS);
+};
 
 /** The GPU lost (the system restarted it) : the garden is made again on another device, its scene set as a first time */
 const comeBack = async () => {
@@ -171,7 +187,7 @@ const onScene = async () => {
 		backdropped = true;
 		lawnKept = false;
 		if (visible.value && (kept || already)) return;
-		created.setItems([]);
+		created.setItems((laid = []));
 		created.resize();
 		created.bare(false);
 		created.start();
@@ -192,7 +208,7 @@ const onScene = async () => {
 	if ($seamless.get() === 'meadow') {
 		$seamless.set(null);
 		if (visible.value && garden.value.meadow) {
-			if (!sameItems(items!, shownItems)) created.setItems(covered(items!));
+			if (!sameItems(items!, shownItems)) created.setItems((laid = covered(items!)));
 			shownItems = items;
 			created.setProgress(garden.value.progress);
 			created.meadow();
@@ -204,7 +220,7 @@ const onScene = async () => {
 	if ($seamless.get() === 'shore') {
 		shownItems = items;
 		backdropped = false;
-		created.setItems(covered(items!));
+		created.setItems((laid = covered(items!)));
 		created.setProgress(garden.value.progress, true);
 		created.resize();
 		created.start();
@@ -222,10 +238,8 @@ const onScene = async () => {
 	if (backdropped) {
 		backdropped = false;
 		if (visible.value) {
-			const shown = covered(items!);
-			created.setItems(shown);
-			created.setProgress(garden.value.progress, true);
-			created.resize();
+			const shown = (laid = covered(items!));
+			created.rejoin(shown, garden.value.progress);
 			const index = returning ? items!.findIndex((item) => item.href === returning) : -1;
 			returning = null;
 			if (index >= 0 && flying()) {
@@ -234,6 +248,8 @@ const onScene = async () => {
 				created.settle(index);
 				const frame = photoOf(shown[index], index)?.frame;
 				const target = () => photoOf(shown[index], index)?.points ?? null;
+				// (its project's page come to first : what its print looks like is only known now)
+				wearLook(() => created.printLook(index, true));
 				void landFlightOn(target, frame, created.ready(index), true).then(() => {
 					created.reveal(index);
 					document.body.classList.remove('is-flight-returning');
@@ -247,7 +263,7 @@ const onScene = async () => {
 			return;
 		}
 	}
-	created.setItems(covered(items!));
+	created.setItems((laid = covered(items!)));
 	created.setProgress(garden.value.progress, true);
 	created.resize();
 	if (garden.value.meadow) {
@@ -284,6 +300,7 @@ watch(
 	() => garden.value.pond,
 	(pond) => {
 		const created = instance.value;
+		if (pond) warmUp();
 		if (!pond || $seamless.get() !== 'pond' || !created) return;
 		void created.leave(null, true).then(() => {
 			if ($seamless.get() === 'pond') $seamless.set(null);
@@ -483,30 +500,31 @@ const onBeforePreparation = (event: TransitionBeforePreparationEvent) => {
 			const rect = frame.getBoundingClientRect();
 			// (toward where its print will lie, the path resting on it ; another picture than the one taken, of another
 			// shape : in its own shape)
-			const taken = takenFrom.get(from);
-			const sheet = taken ? garden.restingSheet(taken.index) : null;
+			const index = laid.findIndex((item) => item.href === from);
+			const sheet = garden.restingSheet(index);
 			const landscape = landscapeOf(rect.width, rect.height);
 			let print: { points: [number, number][]; frame: [number, number, number, number]; aspect: number } | null =
 				null;
-			if (taken && sheet) {
-				const was = { ...photoIn(sheet.points, taken.landscape), points: sheet.photo };
+			if (sheet) {
+				const lies = landscapeOf(laid[index].width, laid[index].height);
+				const was = { ...photoIn(sheet.points, lies), points: sheet.photo };
 				const shaped = photoIn(sheet.points, landscape);
-				const points = taken.landscape === landscape ? was.points : (reshape(was.points, shaped.aspect) ?? was.points);
+				const points = lies === landscape ? was.points : (reshape(was.points, shaped.aspect) ?? was.points);
 				print = { points, frame: shaped.frame, aspect: shaped.aspect };
 			}
-			// (it takes on the look of the print as it goes : where it gives way, they are the same)
-			startFlight({
+			// (it takes on the look of the print as it goes : where it gives way, they are the same. The page's own picture
+			// goes once it shows over it : never a frame without either)
+			void startFlight({
 				src: image.currentSrc || image.src,
 				points: rectPoints(rect),
 				frame: frameFractions(rect.width, rect.height),
 				toward: print?.points ?? rect,
 				frameGoal: print?.frame,
 				keepFrame: true,
-				look: { from: null, to: garden.printLook() },
+				look: { from: null, to: garden.printLook(index, true) },
 				aspect: rect.width / rect.height,
 				aspectGoal: print?.aspect
-			});
-			document.body.classList.add('is-flight-returning');
+			}).then(() => flying() && document.body.classList.add('is-flight-returning'));
 		};
 		if (frame && image) {
 			returning = from;
@@ -564,9 +582,8 @@ const onBeforePreparation = (event: TransitionBeforePreparationEvent) => {
 			aspectGoal: shown.width / shown.height,
 			toward,
 			keepFrame: true,
-			look: { from: created.printLook(), to: null }
+			look: { from: created.printLook(index), to: null }
 		});
-		takenFrom.set(shown.href, { index, landscape: landscapeOf(shown.width, shown.height) });
 		// (back from it, the home opens on that print, in the middle : not wherever the path was when it was clicked)
 		$garden.setKey('progress', index);
 	}
@@ -628,6 +645,7 @@ onBeforeUnmount(() => {
 	removeEventListener('click', onClick);
 	removeEventListener('resize', onResize);
 	document.removeEventListener('astro:before-preparation', onBeforePreparation);
+	clearTimeout(warming);
 	instance.value?.dispose();
 });
 </script>

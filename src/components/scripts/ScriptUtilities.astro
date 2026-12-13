@@ -94,8 +94,12 @@
 		// Preserve custom CSS properties before swapping root attributes
 		const preservedLvh = document.documentElement.style.getPropertyValue('--lvh');
 		const preservedSvh = document.documentElement.style.getPropertyValue('--svh');
+		// (set once, by the first page : without it, the home's plain list of prints showed until its garden ran)
+		const expectsGarden = document.documentElement.classList.contains('expects-garden');
 
 		swapFunctions.swapRootAttributes(doc);
+
+		document.documentElement.classList.toggle('expects-garden', expectsGarden);
 
 		// Restore custom CSS properties after the swap
 		if (preservedLvh) document.documentElement.style.setProperty('--lvh', preservedLvh);

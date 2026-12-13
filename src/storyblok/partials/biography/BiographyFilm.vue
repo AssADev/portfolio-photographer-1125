@@ -6,14 +6,12 @@ import { useLean } from '#utils/lean.ts';
 import { storyblokSources } from '#utils/storyblokImage.ts';
 import { trackNavigationClick } from '#utils/tracking.ts';
 
-import Button from '#components/utils/Button.vue';
-
 import type { BiographyFilm } from '#storyblok/helpers/biographyPage.ts';
 
 /**
  * A film in a white print : it plays by itself, silent, while it is in sight. Behind it, the photo taken that day :
- * hovered (on a touch screen, come to the middle), the photo slides out, the way to its project's page with it, and the
- * print leans toward the mouse, the photo behind it a little less
+ * hovered (on a touch screen, come to the middle), the photo slides out, and the print leans toward the mouse, the photo
+ * behind it a little less. It leads to the film itself, where it was posted
  */
 const { film, side = 1 } = defineProps<{
 	film: BiographyFilm;
@@ -81,11 +79,11 @@ onBeforeUnmount(() => observers.forEach((observer) => observer.disconnect()));
 		class="biography-film"
 		:class="{ 'is-out': out }"
 		:style="{ '--side': side }"
-		:href="film.href"
+		:href="film.link.url || undefined"
 		draggable="false"
-		:target="film.external ? '_blank' : undefined"
-		:rel="film.external ? 'noopener noreferrer' : undefined"
-		:aria-label="film.title ? `${$t('biographySeeProject')} : ${film.title}` : $t('watchVideo')"
+		:target="film.link.target"
+		:rel="film.link.target ? 'noopener noreferrer' : undefined"
+		:aria-label="film.title ? `${$t('watchVideo')} : ${film.title}` : $t('watchVideo')"
 		@click="trackNavigationClick"
 		@pointermove="onMove"
 		@pointerleave="onLeave"
@@ -102,40 +100,35 @@ onBeforeUnmount(() => observers.forEach((observer) => observer.disconnect()));
 			/>
 		</span>
 		<span ref="print" class="biography-film-print">
-			<span class="biography-film-frame">
-				<span class="biography-film-screen">
-					<img
-						v-if="film.poster"
-						v-bind="storyblokSources(film.poster, 480, 768)"
-						alt=""
-						loading="lazy"
-						decoding="async"
-						draggable="false"
-					/>
-					<video
-						ref="video"
-						:class="{ 'is-playing': playing }"
-						:src="near ? film.video : undefined"
-						preload="metadata"
-						muted
-						loop
-						playsinline
-						disablepictureinpicture
-						tabindex="-1"
-						aria-hidden="true"
-						@playing="playing = true"
-					/>
-				</span>
-				<span v-if="film.title" class="biography-film-tag" aria-hidden="true">
-					<Button is="span" theme="dot-white" :text="$t('biographySeeProject')" />
-				</span>
+			<span class="biography-film-screen">
+				<img
+					v-if="film.poster"
+					v-bind="storyblokSources(film.poster, 480, 768)"
+					alt=""
+					loading="lazy"
+					decoding="async"
+					draggable="false"
+				/>
+				<video
+					ref="video"
+					:class="{ 'is-playing': playing }"
+					:src="near ? film.video : undefined"
+					preload="metadata"
+					muted
+					loop
+					playsinline
+					disablepictureinpicture
+					tabindex="-1"
+					aria-hidden="true"
+					@playing="playing = true"
+				/>
 			</span>
 		</span>
 	</a>
 </template>
 
 <style lang="scss" scoped>
-// (hovered : its photo beside it, the way to its project)
+// (hovered : its photo beside it)
 @mixin photo-out {
 	.biography-film-photo {
 		rotate: calc(var(--side) * 9deg);
@@ -145,11 +138,6 @@ onBeforeUnmount(() => observers.forEach((observer) => observer.disconnect()));
 	.biography-film-print {
 		rotate: calc(var(--side) * -1.5deg);
 		translate: calc(var(--side) * -7%) 0;
-	}
-
-	.biography-film-tag {
-		opacity: 1;
-		transform: translate3d(0, 0, 28px);
 	}
 }
 
@@ -178,17 +166,9 @@ onBeforeUnmount(() => observers.forEach((observer) => observer.disconnect()));
 
 .biography-film-print {
 	position: relative;
-	transform-style: preserve-3d;
 	transition:
 		translate 0.8s $power3Out,
 		rotate 0.8s $power3Out;
-}
-
-// (what is laid on the picture stands a little off it, as the print leans)
-.biography-film-frame {
-	position: relative;
-	display: block;
-	transform-style: preserve-3d;
 }
 
 // (their place and their turn in `translate` and `rotate` : `transform` is the mouse's)
@@ -239,19 +219,6 @@ onBeforeUnmount(() => observers.forEach((observer) => observer.disconnect()));
 	}
 }
 
-.biography-film-tag {
-	// (light, as the print : dark, it was lost on the films shot at night)
-	position: absolute;
-	bottom: 14px;
-	left: 14px;
-	display: flex;
-	opacity: 0;
-	transform: translate3d(0, 8px, 0);
-	transition:
-		opacity 0.35s linear,
-		transform 0.7s $power3Out;
-}
-
 // (on a phone, no room beside it : it comes out less)
 @include mq($until: tablet) {
 	.biography-film.is-out .biography-film-photo {
@@ -262,8 +229,7 @@ onBeforeUnmount(() => observers.forEach((observer) => observer.disconnect()));
 
 @media (prefers-reduced-motion: reduce) {
 	.biography-film-print,
-	.biography-film-photo,
-	.biography-film-tag {
+	.biography-film-photo {
 		transition-duration: 0.01s;
 	}
 }

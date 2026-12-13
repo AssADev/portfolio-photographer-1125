@@ -5,6 +5,7 @@ import {
 	ImageBitmapLoader,
 	LinearMipmapLinearFilter,
 	MathUtils,
+	Matrix4,
 	Mesh,
 	type PerspectiveCamera,
 	PlaneGeometry,
@@ -33,6 +34,7 @@ import {
 import { MAX_RECTS, u } from '../shared';
 import { drawNote, drawTag, loadNoteFonts } from './noteTexture';
 import { type PaperMaterial, createPaperMaterial, photoCrop } from './paperMaterial';
+import { printLook } from './printLook';
 
 const geometry = new PlaneGeometry(1, 1, 18, 28);
 
@@ -63,6 +65,7 @@ const _facing = new Vector3();
 const _toPrint = new Vector3();
 /** Where a note lies laid out, not slid nor leant : what its tag is pinned to */
 const _noteAtRest = new Mesh();
+const _toScreen = new Matrix4();
 const _flier = new Vector3();
 const _flierEye = new Vector3();
 /** How far round a note an insect counts as over it (units) : its wings, and the time its words take to change hands */
@@ -130,6 +133,8 @@ const RETURN_PACE = { taken: 2, around: 1.35 };
 const RETURN_FROM = 0.4;
 export const DEPARTURE = 1.15;
 const DEVELOP = 2.2;
+/** Where the lamp hangs by night, from the middle of the print in front (units) */
+export const LAMP = { x: 0.3, z: 0.55 };
 
 /** How far a stage still is (1 away, 0 laid down), easing out slowly */
 const away = (progress: number, from: number, to: number) => {
@@ -308,7 +313,7 @@ class Print {
 	public readonly extras: Extra[];
 	public placement!: Placement;
 	/** Placed again once its label's font is there */
-	private placed: [number, number] = [0, 1];
+	private placed: [number, number, Vector2] = [0, 1, new Vector2()];
 	public readonly lift: Spring = { value: 0, velocity: 0 };
 	public readonly tiltX: Spring = { value: 0, velocity: 0 };
 	public readonly tiltY: Spring = { value: 0, velocity: 0 };
@@ -378,9 +383,10 @@ class Print {
 		this.extras = (item.extras ?? []).map((picture, k) => new Extra(picture, index * 13 + k * 5));
 	}
 
-	public place(portrait: number, tagScale = 1) {
-		this.placed = [portrait, tagScale];
-		this.placement = placeItem(this.item, this.index, portrait, tagScale);
+	/** `origin` : where on the lawn the path starts */
+	public place(portrait: number, tagScale: number, origin: Vector2) {
+		this.placed = [portrait, tagScale, origin];
+		this.placement = placeItem(this.item, this.index, portrait, tagScale, origin);
 		const { size, photo } = this.placement;
 		const p = this.printPaper.uniforms;
 		p.size.value.copy(size);
@@ -546,6 +552,8 @@ export class Prints {
 	private aside: Print[] = [];
 	private portrait = 0;
 	private tagScale = 1;
+	/** Where on the lawn the path starts (`shift`) */
+	private readonly origin = new Vector2();
 	private readonly landed: ((x: number, z: number) => void)[] = [];
 	/** The sheets coming from below start under the screen */
 	private readonly eye = new Vector3();
@@ -608,9 +616,16 @@ export class Prints {
 		});
 		before.forEach((print) => !kept.has(print) && print.dispose());
 		this.prints.forEach((print) => {
-			print.place(this.portrait, this.tagScale);
+			print.place(this.portrait, this.tagScale, this.origin);
 			this.group.add(print.print, print.note, print.tag, ...print.extras.map((extra) => extra.mesh));
 		});
+	}
+
+	/** The whole path moved over the lawn, by `way` (units) */
+	public shift(way: Vector2) {
+		if (way.lengthSq() < 1e-10) return;
+		this.origin.add(way);
+		this.prints.forEach((print) => print.place(this.portrait, this.tagScale, this.origin));
 	}
 
 	/** `portrait` : 1 on a portrait screen ; `pixels` : CSS px per unit (a small screen has larger tags) */
@@ -619,7 +634,7 @@ export class Prints {
 		if (portrait === this.portrait && tagScale === this.tagScale) return;
 		this.portrait = portrait;
 		this.tagScale = tagScale;
-		this.prints.forEach((print) => print.place(portrait, tagScale));
+		this.prints.forEach((print) => print.place(portrait, tagScale, this.origin));
 	}
 
 
@@ -632,6 +647,27 @@ export class Prints {
 		this.placeSheet(print.print, placement.print, placement.yaw, PATH.rest + 0.02, 1, 0, print, camera, 1);
 		const { points, photo } = this.project(print.print, placement.size, index, 'print', camera);
 		return { points, photo: photo! };
+	}
+
+	/**
+	 * How the print `index` shows its photo, its sheet as it is now (or as `landing` has just laid it, `resting` : the
+	 * lamp over it by then) ; `vignette` : the scene's
+	 */
+	public look(index: number, camera: PerspectiveCamera, vignette: number, resting: boolean) {
+		const print = this.prints[index];
+		if (!print) return null;
+		const { print: at, size } = print.placement;
+		_toScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+		return printLook(
+			{ matrix: print.print.matrixWorld, size, paper: print.printPaper.uniforms },
+			{
+				eye: camera.position,
+				toScreen: _toScreen,
+				aspect: camera.aspect,
+				vignette,
+				lamp: resting ? { x: at.x + LAMP.x, z: at.y + LAMP.z } : u.lamp.value
+			}
+		);
 	}
 
 	/** The sheets held up now (a print and its label) : centre (x, z) and half sizes on the ground, into `out` */
@@ -673,9 +709,16 @@ export class Prints {
 		return print ? print.load(this.detail) : Promise.resolve();
 	}
 
-	/** Every sheet goes the way it came. `taken` : that print's sheet is gone at once (its photo flies to its project page) */
-	public dismiss(taken: number | null = null) {
+	/**
+	 * Every sheet goes off by the edge it lies nearest, the path resting on `position` : those before it by the top, those
+	 * after it by the bottom, none crossing the screen (the way it came is of no help : the path has moved since). `taken` :
+	 * that print's sheet is gone at once (its photo flies to its project page)
+	 */
+	public dismiss(position: number, taken: number | null = null) {
+		const front = Math.round(position);
 		this.prints.forEach((print) => {
+			// (still falling, or going already : it keeps its way, never thrown to the other side)
+			if (!print.leaving && print.drop >= STAGES.print[1]) print.from = print.index <= front ? 'top' : 'below';
 			// (sent off again while going : the one whose photo flew off stays gone)
 			print.taken = print.index === taken || (taken === null && print.leaving && print.taken);
 			print.leaving = true;
@@ -761,7 +804,8 @@ export class Prints {
 		for (const print of this.prints) {
 			const distance = print.index - position;
 			const near = Math.abs(distance) < 3.2;
-			const shown = near;
+			// (gone off the screen : not drawn, wherever the path goes then)
+			const shown = near && !(print.leaving && print.drop <= 0);
 			print.note.visible = shown;
 			print.print.visible = shown && !print.taken;
 			print.tag.visible = shown && !!print.tagPaperUniforms;

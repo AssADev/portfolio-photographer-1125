@@ -64,9 +64,10 @@ const TAG_BELOW = 0.45;
 
 /**
  * Where each print lies along the path, and its note beside it. `portrait` moves the note under the print's corner
- * (the screen is too narrow for both side by side) ; `tagScale` : how much larger its service's tag is (a small screen)
+ * (the screen is too narrow for both side by side) ; `tagScale` : how much larger its service's tag is (a small screen) ;
+ * `origin` : where on the lawn the path starts
  */
-export function placeItem(item: GardenItem, index: number, portrait: number, tagScale = 1): Placement {
+export function placeItem(item: GardenItem, index: number, portrait: number, tagScale = 1, origin = new Vector2()): Placement {
 	const landscape = item.width > item.height * 1.05;
 	const photo = new Vector2(...(landscape ? PRINT.photoLandscape : PRINT.photoPortrait));
 	const size = new Vector2(photo.x + PRINT.border * 2, photo.y + PRINT.border + PRINT.chin);
@@ -74,7 +75,7 @@ export function placeItem(item: GardenItem, index: number, portrait: number, tag
 
 	const wide = new Vector2(Math.sin(index * 2.13 + 0.6) * PATH.meander * 0.55 - side * 0.32, index * PATH.spacing);
 	const narrow = new Vector2(Math.sin(index * 2.13 + 0.6) * 0.06 - side * 0.04, index * PATH.spacing);
-	const print = wide.lerp(narrow, portrait);
+	const print = wide.lerp(narrow, portrait).add(origin);
 
 	// (the tag and the band as wide as their words, as drawn — guessed from their length until their font is there —
 	// the band never narrower than the tag laid over it)

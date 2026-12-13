@@ -61,6 +61,7 @@ const widths = [320, ...PROJECT_WIDTHS.filter((width) => width <= 1440)];
 .biography-print {
 	@include print-on-water;
 
+	position: relative;
 	display: block;
 	width: 100%;
 }

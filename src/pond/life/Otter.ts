@@ -17,13 +17,20 @@ const UP = new Vector3(0, 1, 0);
 const SPINE = 11;
 const STEP = 0.088;
 const NECK = 0.34;
-/** Its pace (m/s), how deep it swims and how near the face it comes halfway (m) ; how long before the first, between two (s) */
-const LIFE = { pace: 0.36, deep: 0.15, high: 0.072, first: [22, 40], next: [80, 150] } as const;
+/**
+ * Its pace (m/s), how deep it swims and how near the face it comes halfway (m), how high its middle lies on its back (its
+ * flanks and its tail in the water, its belly, its paws and its face out of it) ; how long before the first, between two (s)
+ */
+const LIFE = { pace: 0.36, deep: 0.15, high: 0.072, afloat: -0.037, first: [22, 40], next: [80, 150] } as const;
 /** Its roll : how long it lasts (s), how far behind its head its tail turns (shares of it) */
 const ROLL = { lasts: 2.6, lag: 0.7 };
 /** On its back : how its head's lean is shared down its neck and its chest ; the bone the rest moves about (its chest) */
 const CURL = [0.38, 0.27, 0.19, 0.11, 0.05];
 const HELD = 4;
+/** And how its loins give, its haunches and its tail sinking behind it (rad, a bone) : held level, it lay on the water */
+const SAG = 0.06;
+/** Swimming on its belly, how its tail trails lower than its back : level, each beat flicked it out of the water (rad, a bone) */
+const TRAIL = 0.03;
 /** Diving, its nose down (rad, per m/s it sinks) */
 const NOSE_DOWN = 1.5;
 const BUBBLES = 64;
@@ -359,8 +366,7 @@ export class Otter {
 		if (this.lying !== lying) this.turning = 0;
 		const crest = covered(0.22) ? 0 : ease((0.36 - Math.abs(t - 0.5)) / 0.2) * (1 - iced);
 		const bed = Math.max(0.07, depthAt(x, z) - 0.06);
-		// (floating, its belly and its face out of the water, its back in it)
-		const want = this.lying === 'over' || this.lying === 'back' ? 0.02 + Math.sin(around.time * 1.5) * 0.003 - rolling * 0.035 : -Math.min(LIFE.deep + (LIFE.high - LIFE.deep) * crest, bed);
+		const want = this.lying === 'over' || this.lying === 'back' ? LIFE.afloat + Math.sin(around.time * 1.5) * 0.003 - rolling * 0.02 : -Math.min(LIFE.deep + (LIFE.high - LIFE.deep) * crest, bed);
 		if (diving) this.at.y -= this.sink * dt;
 		else this.at.y = this.gone < 0.02 ? want : this.at.y + (want - this.at.y) * (1 - Math.exp(-dt * 2.5));
 		this.at.x = x;
@@ -372,7 +378,7 @@ export class Otter {
 		for (let i = 1; i < SPINE; i++) {
 			const back = i / (SPINE - 1);
 			// (rolling, its whole body bent to the side it turns on, its tail sweeping round)
-			body.joints[i].turn.x = Math.sin(this.wave - i * 0.62) * (0.05 + back * 0.13) * supple + rolling * 0.05;
+			body.joints[i].turn.x = Math.sin(this.wave - i * 0.62) * (0.05 + back * 0.12) * supple + rolling * 0.05 + (i > HELD && i < 9 ? SAG * over - TRAIL * (1 - over) : 0);
 			body.joints[i].turn.y = Math.sin(this.wave * 0.5 - i * 0.5) * (0.04 + back * 0.09) + rolling * this.hand * (0.05 + back * 0.07);
 			// (its head turns first, then its shoulders, its haunches, its tail : a twist running down it)
 			body.joints[i].turn.z = this.rolled(i) - this.rolled(i - 1);
@@ -427,6 +433,12 @@ export class Otter {
 			const lift = -0.0009 - near * 0.0013;
 			for (const side of [1, -1])
 				ripples.push(x + Math.sin(heading) * SIZE * 0.38 + Math.cos(heading) * side * 0.05, z + Math.cos(heading) * SIZE * 0.38 - Math.sin(heading) * side * 0.05, 0.035, lift);
+			// (afloat, the water laps at its flanks, its haunches : a line where it lies in it)
+			if (over > 0.5)
+				for (const side of [1, -1]) {
+					const along = between(-0.12, 0.28) * SIZE;
+					ripples.push(x + sx * along + sz * side * 0.062, z + sz * along - sx * side * 0.062, 0.022, between(-0.0016, 0.0012));
+				}
 			if (near > 0.5) ripples.push(x - Math.sin(heading) * SIZE * 0.3, z - Math.cos(heading) * SIZE * 0.3, 0.03, -0.0012);
 		}
 		// (each stroke a ring from its shoulders, then one from its haunches : a steady push alone drags the water along, it

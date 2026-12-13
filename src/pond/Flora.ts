@@ -12,7 +12,9 @@ import {
 	dot,
 	exp,
 	float,
+	floor,
 	fract,
+	fwidth,
 	max,
 	min,
 	mix,
@@ -22,6 +24,7 @@ import {
 	pow,
 	reflect,
 	saturate,
+	screenSize,
 	select,
 	sin,
 	smoothstep,
@@ -57,10 +60,24 @@ import { TRAIL, TRAIL_LIFE, pu } from './looks';
 import type { Ripples } from './Ripples';
 import { casterMaterial, sunlightAt, type Shadows } from './Shadows';
 import { embossed, veiled } from './life/light';
-import { glowsAt, grade, shadeAt, type PondMaps } from './water';
+import { TITLE_REACH, glowsAt, grade, shadeAt, type PondMaps } from './water';
+import type { WaterTitle } from './WaterTitle';
 
 /** Where the plants grow : across the pond, and along it as far as the page goes (metres) */
 export const STRIP = { x: [-7, 7], z: [-3, 30] } as const;
+
+/**
+ * A part's shape, out of what it is given with (ten more : afloat). Rounded : handed over to its pixels, a ten comes a
+ * hair under or over, and a lily pad's pixels flickered between a pad's (0) and another leaf's, at random
+ */
+const shapeOf = (given: Float) => floor(mod(given.add(0.5), 10)) as Float;
+
+/** The title's letters seen through a plant : how many times lighter than it, by day and by night, and a little of the sky's pale */
+const THROUGH = { day: 1.95, night: 3.4, sky: 0.06 } as const;
+/** How broad a blade or a petal is for the title's letters to show on it, from not at all to wholly (screen heights) */
+const BEARS = [0.007, 0.012] as const;
+/** How much a leaf's noise is blurred (mips) : its relief, finer than a pixel, flickered as the water rocked it */
+const GRAIN = 2;
 
 type V4 = [number, number, number, number];
 
@@ -398,7 +415,8 @@ export class Flora {
 		private readonly ripples: Ripples,
 		private readonly maps: PondMaps,
 		private readonly shadows: Shadows,
-		under: Scene
+		under: Scene,
+		private readonly title: WaterTitle
 	) {
 		const make = (grow: GrowNode) => [
 			new Layer(createFan(56, [0.45, 1]), 2800, this.leafMaterial(grow), 'Leaves'),
@@ -408,7 +426,7 @@ export class Flora {
 			new Layer(petalGeometry(4, 10), 22000, this.petalMaterial(grow), 'Petals'),
 			new Layer(dotGeometry(), 9000, this.dotMaterial(grow), 'Dots'),
 			new Layer(bladeGeometry(1), 9000, this.stemMaterial(grow), 'Stems'),
-			new Layer(createFan(48, [0.34, 0.68, 1]), FALLEN_MOST, this.leafMaterial(grow), 'Fallen')
+			new Layer(createFan(48, [0.34, 0.68, 1]), FALLEN_MOST, this.leafMaterial(grow, true), 'Fallen')
 		];
 		this.generations = [new Generation(make), new Generation(make)];
 		this.target = this.generations[0];
@@ -964,6 +982,30 @@ export class Flora {
 		return season.mul(select(born.greaterThan(0), sprouted.mul(kept), float(1))) as Float;
 	}
 
+	/**
+	 * A plant that grew with the season, where the page's title passes under it : its letters seen through it, tone on tone,
+	 * as light through a leaf (`of` : how much). What the visitor sows hides them, as the fish do
+	 */
+	private titled(lit: Vec3, of: Float) {
+		const born = attribute('born', 'float') as Float;
+		const shown = vec3(lit).toVar();
+		If(this.title.amount.greaterThan(0.002).and(born.lessThan(0.0005)).and(of.greaterThan(0.01)), () => {
+			// (where the eye meets the water through it : the letters go on from the water to the plant without a step)
+			const world = positionWorld as unknown as Vec3;
+			const ground = mix(cameraPosition, world, cameraPosition.y.div(cameraPosition.y.sub(world.y))).xz as Vec2;
+			const { cover } = this.title.at(this.maps, ground, this.ripples.slopeAt(ground, false, TITLE_REACH), vec2(0) as unknown as Vec2);
+			// (the plant's own colour, lighter : its veins still seen in the letter, and the letter never as pale as in the water)
+			const through = lit.mul(mix(float(THROUGH.day), float(THROUGH.night), pu.night)).add(pu.skyHorizon.mul(THROUGH.sky));
+			shown.assign(mix(lit, through, cover.mul(of)));
+		});
+		return shown as unknown as Vec3;
+	}
+
+	/** Whether a blade or a petal (`across` it, -1..1) is broad enough to bear a piece of a letter : thin ones, black crumbs */
+	private bearing(across: Float) {
+		return smoothstep(BEARS[0], BEARS[1], float(2).div(fwidth(across).max(1e-4)).div(screenSize.y)) as Float;
+	}
+
 	/** Lit like a leaf : the sun through the trees and past the other plants, the sky, the light through it, a gloss, the fireflies */
 	private light(albedo: Vec3, normal: Vec3, world: Vec3, through: Float, gloss: Float, open: Float = float(1), wax: Float = float(0)) {
 		const toEye = normalize(cameraPosition.sub(world));
@@ -986,16 +1028,21 @@ export class Flora {
 		return albedo.mul(lit.add(sky).add(behind).add(glowsAt(world))).add(shine).add(waxed) as Vec3;
 	}
 
-	private leafMaterial(grow: GrowNode) {
+	private leafMaterial(grow: GrowNode, loose = false) {
 		const material = new NodeMaterial();
 		material.side = DoubleSide;
+		// (a pad's rim softened over its last pixel, over what is drawn already : cut sharp, it crawled as the pad bobbed.
+		// The pads are laid from the lowest to the highest, each over those before)
+		material.transparent = true;
+		material.depthWrite = true;
+		material.forceSinglePass = true;
 		const angle = attribute('angle', 'float') as Float;
 		const ring = attribute('ring', 'float') as Float;
 		const a0 = attribute('a0', 'vec4');
 		const a1 = attribute('a1', 'vec4');
 		const a2 = attribute('a2', 'vec4');
 		const a3 = attribute('a3', 'vec4');
-		const shape = mod(a2.w, 10);
+		const shape = shapeOf(a2.w);
 		const floating = step(9.5, a2.w);
 		const is = (id: number) => step(abs(shape.sub(id)), 0.5);
 
@@ -1078,11 +1125,17 @@ export class Flora {
 			// each rib, its heart paler, its rim burnt and lifted)
 			const pad = is(0).add(is(1));
 			const turn = atan(p.x, p.y).add(sin(p.length().mul(5).add(a1.w.mul(30))).mul(0.035));
-			const main = abs(sin(turn.mul(9)));
-			const forked = abs(sin(turn.mul(18).add(Math.PI / 2)));
+			// (a rib is never thinner than the pixels can show : narrower, it glittered as the water rocked the pad)
+			const pixel = (fwidth(p) as unknown as Vec2).length().div(max(p.length(), 0.05)) as Float;
+			const ribbed = (folds: number, phase: number) => {
+				const wave = sin(turn.mul(folds).add(phase));
+				const squared = wave.mul(wave);
+				const least = pixel.mul(folds * 2);
+				return squared.div(squared.add(least.mul(least).max(0.07))) as Float;
+			};
 			const fork = smoothstep(0.45, 0.75, r);
-			const swell = main.pow(0.45).mul(mix(float(1), forked.pow(0.45), fork));
-			const skin = texture(this.maps.noise, p.mul(0.9).add(a1.w)).bias(float(1)).r;
+			const swell = ribbed(9, 0).mul(mix(float(1), ribbed(18, Math.PI / 2), fork));
+			const skin = texture(this.maps.noise, p.mul(0.9).add(a1.w)).bias(float(GRAIN)).r;
 			const height = swell.mul(0.00055).mul(smoothstep(0.03, 0.4, r)).add(skin.mul(0.0005)).mul(pad);
 			const ribs = smoothstep(0.5, 0.97, float(1).sub(swell)).mul(smoothstep(0.05, 0.2, r)).mul(pad);
 			color = mix(color, mix(base, vein, 0.55).mul(1.12), ribs.mul(0.4)) as Vec3;
@@ -1094,14 +1147,14 @@ export class Flora {
 			const fleshy = float(1).sub(pad).sub(is(6)) as Float;
 			const dry = floating.mul(is(2).add(is(5))) as Float;
 			const own = a1.w as unknown as Float;
-			const ragged = texture(this.maps.noise, p.mul(0.42).add(own.mul(5))).rgb;
+			const ragged = texture(this.maps.noise, p.mul(0.42).add(own.mul(5))).bias(float(GRAIN - 1)).rgb;
 			const feathered = p.y.sub(abs(p.x).mul(0.75)).mul(mix(float(8.5), float(6), dry)).add(ragged.x.mul(0.7));
 			const arching = atan(abs(p.x), p.y.add(0.42)).mul(15).add(ragged.x.mul(0.5));
 			const row = mix(arching, feathered, is(5).max(dry));
 			const ridge = abs(sin(row.mul(1.5708)));
 			const trough = float(1).sub(smoothstep(0, 0.34, ridge)).mul(smoothstep(0.01, 0.08, abs(p.x)));
 			const keel = smoothstep(0.055, 0.008, abs(p.x));
-			const creases = texture(this.maps.noise, p.mul(1.7).add(own.mul(9))).g;
+			const creases = texture(this.maps.noise, p.mul(1.7).add(own.mul(9))).bias(float(GRAIN)).g;
 			const flesh = ridge
 				.pow(0.6)
 				.mul(0.00042)
@@ -1132,7 +1185,8 @@ export class Flora {
 			// (waxed, the pads ; the others barely, the fallen not at all)
 			const waxed = float(1).sub(stone).mul(mix(float(1), float(0.45), fleshy)).mul(float(1).sub(dry)) as Float;
 			const lit = this.light(color, n, positionWorld as unknown as Vec3, mix(float(0.25), float(0.5), fleshy).mul(float(1).sub(stone)), gloss.mul(mix(float(1), float(0.3), fleshy)) as Float, float(1), waxed);
-			return vec4(grade(lit), 1);
+			const rimmed = saturate(float(1).sub(r).div(fwidth(r).max(1e-4)));
+			return vec4(grade(loose ? lit : this.titled(lit, float(1).sub(stone) as Float)), mix(float(1), rimmed, pad.mul(floating)));
 		})();
 		return material;
 	}
@@ -1146,7 +1200,7 @@ export class Flora {
 		const a1 = attribute('a1', 'vec4');
 		const a2 = attribute('a2', 'vec4');
 		const a3 = attribute('a3', 'vec4');
-		const shape = mod(a2.w, 10);
+		const shape = shapeOf(a2.w);
 		const floating = step(9.5, a2.w);
 		const is = (id: number) => step(abs(shape.sub(id)), 0.5);
 		const grown = this.growOf(grow, 0);
@@ -1217,7 +1271,7 @@ export class Flora {
 			// (a round stem standing alone not so : where it leaves the water, as dark as it is just under it)
 			const open = mix(mix(float(BASE_SHADE), float(1), smoothstep(0, 0.6, tt)), float(1), round.mul(smoothstep(0, 0.3, tt).mul(0.5).add(0.5)));
 			const lit = this.light(color, normalize(ribbed) as Vec3, positionWorld as unknown as Vec3, float(0.5), float(0.035), open);
-			return vec4(grade(lit), 1);
+			return vec4(grade(this.titled(lit, this.bearing(uu))), 1);
 		})();
 		return material;
 	}
@@ -1231,7 +1285,7 @@ export class Flora {
 		const a1 = attribute('a1', 'vec4');
 		const a2 = attribute('a2', 'vec4');
 		const a3 = attribute('a3', 'vec4');
-		const shape = mod(a2.w, 10);
+		const shape = shapeOf(a2.w);
 		const floating = step(9.5, a2.w);
 		const is = (id: number) => step(abs(shape.sub(id)), 0.5);
 		const grown = this.growOf(grow, 1);
@@ -1310,7 +1364,7 @@ export class Flora {
 			// (the lotus' broad petals let the light down to its heart)
 			const open = mix(float(1), deep.mul(0.68).add(0.32), plain.mul(is(3).mul(-0.55).add(1))) as Float;
 			const lit = this.light(color.mul(open.mul(0.45).add(0.55)) as Vec3, normalize(bowed) as Vec3, positionWorld as unknown as Vec3, mix(float(0.85), float(1.2), is(4)), mix(float(0.03), float(0.3), is(4)), open);
-			return vec4(grade(lit), 1);
+			return vec4(grade(this.titled(lit, this.bearing(uu))), 1);
 		})();
 		return material;
 	}
@@ -1323,7 +1377,7 @@ export class Flora {
 		const a1 = attribute('a1', 'vec4');
 		const a2 = attribute('a2', 'vec4');
 		const a3 = attribute('a3', 'vec4');
-		const shape = mod(a1.w, 10);
+		const shape = shapeOf(a1.w);
 		const floating = step(9.5, a1.w);
 		const is = (id: number) => step(abs(shape.sub(id)), 0.5);
 		const grown = this.growOf(grow, 1);

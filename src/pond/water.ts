@@ -434,11 +434,16 @@ const depthsFrom = ([bottom, sky]: Texture[]): ReturnType<typeof depthsOf> => {
 	return { clearBody: below.rgb as Vec3, sunOnSurface: below.a as Float, sky: above.rgb as Vec3, clear: above.a as Float };
 };
 
+/** How far apart the ripples are read to bend the title (cells) : the tightest rings folded its strokes, cut them in two */
+export const TITLE_REACH = 4.5;
+/** How much lighter the title's letters are by night than the moon would have them (a share of it) */
+const TITLE_BY_NIGHT = 1;
+
 export function createWaterMaterial(ripples: Ripples, maps: PondMaps, under: Texture, underDepth: Texture, tracks: Tracks, title: WaterTitle, depths?: Texture[]) {
 	const material = new NodeMaterial();
 	material.fragmentNode = Fn(() => {
 		const face = faceOf(ripples, maps);
-		const { p, field, ice, open, surface, rings, windy, slope, n, toEye, fresnel } = face;
+		const { p, field, ice, open, surface, windy, slope, n, toEye, fresnel } = face;
 		const { clearBody, sunOnSurface, sky, clear } = depths ? depthsFrom(depths) : depthsOf(maps, face);
 		// (the fireflies' light on the surface, once : on the water and on the snow)
 		const glowHere = glowsAt(surface);
@@ -456,7 +461,7 @@ export function createWaterMaterial(ripples: Ripples, maps: PondMaps, under: Tex
 		const letter = float(0).toVar();
 		const letterShade = float(0).toVar();
 		If(title.amount.greaterThan(0.002), () => {
-			const { cover, shade } = title.at(maps, p, rings, windy);
+			const { cover, shade } = title.at(maps, p, ripples.slopeAt(p, false, TITLE_REACH), windy);
 			letter.assign(cover);
 			letterShade.assign(shade);
 			if (HIDES_TITLE) {
@@ -471,7 +476,12 @@ export function createWaterMaterial(ripples: Ripples, maps: PondMaps, under: Tex
 				letterShade.mulAssign(bare);
 			}
 		});
-		const letterLight = pu.skyZenith.mul(0.5).add(pu.skyHorizon.mul(0.5)).add(pu.sunColor.mul(sunOnSurface.mul(0.3).add(0.25))).add(glowHere.mul(0.5));
+		const letterLight = pu.skyZenith
+			.mul(0.5)
+			.add(pu.skyHorizon.mul(0.5))
+			.add(pu.sunColor.mul(sunOnSurface.mul(0.3).add(0.25)))
+			.mul(pu.night.mul(TITLE_BY_NIGHT).add(1))
+			.add(glowHere.mul(0.5));
 		const written = mix(clearBody.mul(float(1).sub(letterShade.mul(0.6))), vec3(0.76, 0.92, 0.93).mul(letterLight), letter.mul(0.84)) as Vec3;
 		// (its colours come weighed by their own alpha)
 		const body = written.mul(float(1).sub(beneath.a)).add(beneath.rgb) as Vec3;
@@ -516,9 +526,12 @@ export function createWaterMaterial(ripples: Ripples, maps: PondMaps, under: Tex
 			const bubbles = smoothstep(bubbleSize, bubbleSize.mul(0.6), length(p.mul(55).sub(bubbleAt))).mul(step(hash2(bubbleCell, 13), bubbleZone)).mul(step(0.62, hash2(bubbleCell, 15)));
 			const pale = pu.skyHorizon.mul(0.72).add(pu.sunColor.mul(sunOnSurface).mul(0.12));
 			// (clear : the bottom seen through it, darker and colder than through the water)
-			const dark = body.mul(vec3(0.72, 0.82, 0.92));
+			// (the title's letters as pale as in the water, the frost and the bubbles drawn back from them : as white as they
+			// are, they broke them up)
+			const dark = body.mul(mix(vec3(0.72, 0.82, 0.92), vec3(1.06), letter));
+			const bared = float(1).sub(max(letter, smoothstep(0, 0.45, letterShade)).mul(0.85));
 			let iceColor = mix(dark, iceSky, iceFresnel.mul(0.7).add(0.03)) as Vec3;
-			iceColor = mix(iceColor, pale, saturate(frost.mul(0.8).add(bubbles.mul(0.85)).add(cracks.mul(0.6)))) as Vec3;
+			iceColor = mix(iceColor, pale, saturate(frost.mul(0.8).add(bubbles.mul(0.85)).add(cracks.mul(0.6))).mul(bared)) as Vec3;
 			// (its very edge : a thin bright lip, and a dark line on the water against it)
 			const lip = smoothstep(0.004, 0.012, inside).mul(smoothstep(0.024, 0.012, inside));
 			iceColor = iceColor.add(pale.mul(lip.mul(0.3))) as Vec3;

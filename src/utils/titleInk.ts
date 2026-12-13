@@ -3,7 +3,7 @@ import type { TitleInk, WaterTitle } from '#stores/pond.ts';
 /** Around the words (screen heights) : the room the water needs to bend them */
 const ROOM = 0.1;
 /** The most pixels one is drawn on, across */
-const MOST = 2048;
+const MOST = 2560;
 
 /** The last titles drawn : the same words again (the page come back to) are the same ink, sent to the GPU once */
 const inks: TitleInk[] = [];

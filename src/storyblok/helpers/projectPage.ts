@@ -3,6 +3,7 @@ import type { ISbStoryData } from '@storyblok/astro';
 import { formatDateMonthYear } from '#utils/formatDate.ts';
 import { homePath } from '#utils/homePath.ts';
 import locales from '#utils/locales.json';
+import { type TextRun, richTextRuns } from '#utils/richTextRuns.ts';
 import { richTextToPlainText } from '#utils/richTextToPlainText.ts';
 import { assetSize } from '#utils/storyblokImage.ts';
 
@@ -15,7 +16,6 @@ import type {
 	StoryblokProject,
 	StoryblokProjectItemVideo,
 	StoryblokProjectTestimonial,
-	StoryblokRichtext,
 	StoryblokService
 } from '#types/component-types-sb.js';
 
@@ -34,7 +34,7 @@ export type ProjectPicture = {
 /** What a client said of a project : its paragraphs, the words put forward in the CMS (`em`) apart */
 export type ProjectQuote = {
 	id: string;
-	paragraphs: { text: string; em?: true }[][];
+	paragraphs: TextRun[][];
 	author: string;
 	/** How many pictures come before it in the line */
 	after: number;
@@ -107,14 +107,8 @@ export const picturesOf = (story: ISbStoryData<StoryblokProject>) => {
 };
 
 const toQuote = (block: StoryblokProjectTestimonial, after: number): ProjectQuote[] => {
-	const runsOf = (node: StoryblokRichtext): { text: string; em?: true }[] => {
-		if (node.type === 'hard_break') return [{ text: ' ' }];
-		if (node.type !== 'text') return (node.content ?? []).flatMap(runsOf);
-		const em = node.marks?.some(({ type }) => type === 'italic' || type === 'bold');
-		return [em ? { text: node.text ?? '', em } : { text: node.text ?? '' }];
-	};
 	const paragraphs = (block.testimonial?.content ?? [])
-		.map(runsOf)
+		.map(richTextRuns)
 		.filter((runs) => runs.some(({ text }) => text.trim()));
 	return paragraphs.length ? [{ id: block._uid, paragraphs, author: richTextToPlainText(block.author), after }] : [];
 };

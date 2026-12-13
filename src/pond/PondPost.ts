@@ -66,7 +66,10 @@ export class PondPost {
 				const size = vec2(aspect.mul(1080), 1080);
 				const p = screen.mul(size);
 				const edges = min(p, size.sub(p));
-				const reach = this.amount.mul(FROST.reach);
+				// (upright, as a phone is : it keeps to the edges there too, and bends what is behind it less. As wide as on a
+				// wide screen, it met in the middle and cut the title's letters to pieces)
+				const narrow = min(aspect, 1);
+				const reach = this.amount.mul(FROST.reach).mul(narrow);
 				const k = max(reach.mul((FROST.corners - 1) / Math.LN2), 1);
 				// (a soft minimum : lower than both where they are alike, along the corners)
 				const distance = min(edges.x, edges.y).sub(log(exp(abs(edges.x.sub(edges.y)).div(k).negate()).add(1)).mul(k));
@@ -94,7 +97,7 @@ export class PondPost {
 					slope.x.mul(Math.cos(FROST.angle)).add(slope.y.mul(Math.sin(FROST.angle))),
 					slope.y.mul(Math.cos(FROST.angle)).sub(slope.x.mul(Math.sin(FROST.angle)))
 				);
-				const shift = bend.mul(frozen.mul(thick.mul(1 - FROST.bendFilm).add(FROST.bendFilm)).mul(FROST.refraction)).div(size);
+				const shift = bend.mul(frozen.mul(thick.mul(1 - FROST.bendFilm).add(FROST.bendFilm)).mul(narrow.mul(narrow).mul(FROST.refraction))).div(size);
 				// (mirrored at the edges : a read pushed past them shows the frame continued)
 				const uv = vec2(1).sub(abs(vec2(1).sub(abs(screen.add(shift))))) as Vec2;
 				const seen = source.sample(uv).rgb;

@@ -12,3 +12,9 @@ export const barePath = (url: URL) => {
 
 /** Whether an address is a home's, whatever its language */
 export const isHomeUrl = (url: URL) => barePath(url) === '';
+
+/** Whether an address is a project's page */
+export const isProjectUrl = (url: URL) => /^\/projects\/[^/]+$/.test(barePath(url));
+
+/** Whether its page lies on the garden's lawn : a home, or a project's page, veiled over it */
+export const isOnLawn = (url: URL) => isHomeUrl(url) || isProjectUrl(url);

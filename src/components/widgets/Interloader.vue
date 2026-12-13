@@ -4,7 +4,7 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 
 import { breakPointsNoUnits } from '#utils/breakpoints.ts';
-import { isHomeUrl } from '#utils/homePath.ts';
+import { isHomeUrl, isOnLawn } from '#utils/homePath.ts';
 import { leavesProjectLawn } from '#utils/leavingLawn.ts';
 
 import { useDeferredLoading } from '#composables/useDeferredLoading.ts';
@@ -32,9 +32,9 @@ const gardenBack = (to: URL) => {
 	const { backdrop, status } = $garden.get();
 	return status === 'ready' && isHomeUrl(to) && backdrop;
 };
-// From the pond to the home : the pond withdraws as the lawn spreads (`Pond`)
-const pondBack = (to: URL) => {
-	return isHomeUrl(to) && $garden.get().pond && $garden.get().status !== 'unsupported';
+// From the pond to the home, or to a project : the pond withdraws as the lawn spreads (`Pond`)
+const pondLeft = (to: URL) => {
+	return isOnLawn(to) && $garden.get().pond && $garden.get().status !== 'unsupported';
 };
 
 // Composables :
@@ -44,7 +44,7 @@ const { loading } = useRouter({
 			gardenOnScreen() ||
 			gardenBack(event.to) ||
 			leavesProjectLawn(event.from, event.to) ||
-			pondBack(event.to) ||
+			pondLeft(event.to) ||
 			$seamless.get() !== null;
 	},
 	beforeLoad: () =>

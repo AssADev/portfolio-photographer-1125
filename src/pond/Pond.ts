@@ -202,7 +202,7 @@ export class Pond {
 		// (its bottom and its sky drawn beforehand, coarser, where the whole of it is too much)
 		if (modest) this.depths = new WaterDepths(this.ripples, maps, this.water);
 		this.water.material = createWaterMaterial(this.ripples, maps, this.under.texture, this.under.depthTexture!, this.drifts, this.title, this.depths?.target.textures);
-		this.flora = new Flora(this.ripples, maps, this.shadows, this.underScene);
+		this.flora = new Flora(this.ripples, maps, this.shadows, this.underScene, this.title);
 		this.flora.castShadows();
 		this.fauna = new PondFauna(this.ripples, maps, this.flora, this.shadows);
 		const world = new Group();

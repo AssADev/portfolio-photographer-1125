@@ -164,8 +164,8 @@ let waitIdle = 0;
 const needed = () => {
 	if (inPreloadFrame()) return false;
 	const { status, covering, items, backdrop, meadow, pond } = $garden.get();
-	// (nor under the pond, nor while it comes : it would hold the way to it up)
-	if (pond || $seamless.get() === 'pond') return false;
+	// (nor under the pond, nor while it comes or goes : it would hold the way up)
+	if (pond || $seamless.get() === 'pond' || $seamless.get() === 'shore') return false;
 	// (a page of the pond's, opened first : it is on its way)
 	if ($pondStatus.get() !== 'unsupported' && document.querySelector('#app [data-pond]')) return false;
 	return status === 'unsupported' || (!covering && !items?.length && !backdrop && !meadow);

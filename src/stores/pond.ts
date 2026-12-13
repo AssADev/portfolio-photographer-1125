@@ -19,6 +19,9 @@ export const $waterTitle = atom<{ title: WaterTitle | null; amount: number }>({ 
 /** Something is laid on the water : its box on screen (CSS px), the rings leave from its edges */
 export const $waterLanding = atom<{ left: number; top: number; width: number; height: number } | null>(null);
 
+/** The pond stays under the page left, withdrawing from the middle as the lawn spreads there (`$lawnCircle`) */
+export const $pondWithdraws = atom(false);
+
 /**
  * Whether the pond runs, or couldn't (no WebGPU : its pages are read on their paper) ; `lost` : its GPU restarted, the
  * browser not giving it back yet, its pages read over a plain water until then

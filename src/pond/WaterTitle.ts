@@ -38,7 +38,9 @@ NOTHING.needsUpdate = true;
  * and at most), the wind's short waves (per slope : barely, they would fray the thin strokes), the swell, the slow
  * wandering of the whole, the stir as a title comes
  */
-const BEND = { rings: 0.07, most: 0.028, wind: 0.002, swell: 0.0026, wander: 0.009, stir: 0.075 };
+const BEND = { rings: 0.07, most: 0.013, wind: 0.002, swell: 0.0026, wander: 0.0042, stir: 0.017 };
+/** How far its letters spread, stirred (screen heights) : soft, as seen through troubled water */
+const SPREAD = 0.013;
 /** How quickly it follows what the page asks for (per second) */
 const FOLLOW = 5;
 /**
@@ -46,6 +48,36 @@ const FOLLOW = 5;
  * the ripples' bend then, from which pace on (screens per second), and how quickly it comes back (per second)
  */
 const SCROLLED = { least: 0.12, pace: 0.5, back: 1.6 };
+
+/** Where the letters are read around a point, softened : a turned square, then a wider one (shares of `SPREAD`) */
+const AROUND = [
+	[0.38, 0.16],
+	[-0.16, 0.38],
+	[-0.38, -0.16],
+	[0.16, -0.38],
+	[0.35, 0.94],
+	[-0.94, 0.35],
+	[-0.35, -0.94],
+	[0.94, -0.35]
+] as const;
+
+/**
+ * The slow flow the letters lie in, at `p` (m), about -1..1 : smooth everywhere, so that a stroke bends and never
+ * breaks (read from a coarse noise, its squares folded the letters along straight lines)
+ */
+const wandering = (p: Vec2, t: Float = pu.time as unknown as Float) =>
+	vec2(
+		sin(p.y.mul(4.3).add(sin(p.x.mul(2.1).add(t.mul(0.11))).mul(1.1)).add(t.mul(0.17))),
+		sin(p.x.mul(3.7).add(sin(p.y.mul(2.9).sub(t.mul(0.09))).mul(1.2)).sub(t.mul(0.13)))
+	) as Vec2;
+/** The same, tighter and quicker : the water stirred, as a title comes or goes */
+const stirring = (p: Vec2) => {
+	const t = pu.time;
+	return vec2(
+		sin(p.y.mul(10.5).add(sin(p.x.mul(6.1).add(t.mul(0.5))).mul(1.1)).add(t.mul(0.9))).add(sin(p.y.mul(19).sub(p.x.mul(7)).sub(t.mul(1.3))).mul(0.3)),
+		sin(p.x.mul(9.2).add(sin(p.y.mul(6.7).sub(t.mul(0.6))).mul(1.1)).sub(t.mul(0.8))).add(sin(p.x.mul(17).add(p.y.mul(8)).add(t.mul(1.2))).mul(0.3))
+	) as Vec2;
+};
 
 /**
  * The page's titles, written in the water, a little under its face : at the screen's middle wherever the pond is
@@ -134,6 +166,12 @@ export class WaterTitle {
 		return made;
 	}
 
+	/** How much of a title is there at `p`, as it comes or goes : in wide soft patches, its letters never in crumbs */
+	private coming(maps: PondMaps, p: Vec2) {
+		const patch = texture(maps.noise, p.mul(0.9).add(0.37)).level(float(4)).g.mul(0.4);
+		return smoothstep(patch, patch.add(0.6), saturate(this.amount)) as Float;
+	}
+
 	/**
 	 * At a point of the water (`p`, the slope of its rings and its wind's) : how much of a letter there is, and the soft shade the letters
 	 * cast under them
@@ -142,7 +180,7 @@ export class WaterTitle {
 		const p = this.onScreen(ground);
 		const still = saturate(this.amount) as Float;
 		const stirred = float(1).sub(still);
-		// (a slow swell, wide as a word, always passing ; over it a wandering warp, strong as the title comes or goes)
+		// (a slow swell, wide as a word, always passing ; over it a wandering flow, strong as the title comes or goes)
 		const t = pu.time;
 		const swell = vec2(
 			sin(p.y.mul(8).add(p.x.mul(2.2)).add(t.mul(0.75))).add(
@@ -152,12 +190,13 @@ export class WaterTitle {
 		)
 			.mul(BEND.swell)
 			.mul(this.give);
-		const warp = texture(maps.noise, p.mul(0.85).add(vec2(t.mul(0.012), t.mul(-0.008))))
-			.level(float(5))
-			.rg.sub(0.5);
-		const ripple = rings.mul(BEND.rings).clamp(-BEND.most, BEND.most).add(wind.mul(BEND.wind)).mul(this.steady);
+		const pushed = rings.mul(BEND.rings);
+		// (held back little by little, never cut short : a stroke would break there)
+		const held = pushed.div(pushed.length().div(BEND.most).add(1));
+		const ripple = held.add(wind.mul(BEND.wind)).mul(this.steady);
 		const moved = swell
-			.add(warp.mul(stirred.mul(BEND.stir).add(this.give.mul(BEND.wander))))
+			.add(wandering(p).mul(this.give.mul(BEND.wander)))
+			.add(stirring(p).mul(stirred.mul(BEND.stir)))
 			.add(vec2(ripple.x.negate(), ripple.y));
 		// (screen heights to uv : as far across as down)
 		const aspect = screenSize.x.div(screenSize.y);
@@ -166,12 +205,18 @@ export class WaterTitle {
 			.add(moved.div(vec2(aspect, 1)))
 			.div(this.box.zw)
 			.add(0.5);
-		const sharp = texture(this.map, uv).bias(stirred.mul(4.5)).r;
-		const grain = texture(maps.noise, p.mul(2.1).add(0.37)).level(float(1)).g;
-		const come = smoothstep(grain.mul(0.55), grain.mul(0.55).add(0.45), still);
+		const crisp = texture(this.map, uv).bias(stirred.mul(2.5)).r;
+		// (stirred, read all around and softened : a coarser mip alone showed its own squares)
+		const letter = crisp.toVar();
+		If(this.amount.lessThan(0.998), () => {
+			const spread = vec2(SPREAD).div(vec2(aspect, 1)).div(this.box.zw).mul(stirred);
+			const around = AROUND.map(([x, y]) => texture(this.map, uv.add(spread.mul(vec2(x, y)))).bias(stirred.mul(2.5)).r as Float);
+			letter.assign(around.reduce((sum, each) => sum.add(each) as Float, crisp as unknown as Float).div(AROUND.length + 1));
+		});
+		const come = this.coming(maps, p);
 		const soft = texture(this.map, uv.sub(vec2(0.006, 0.02))).bias(stirred.mul(2).add(3.2)).r;
 		// (the shade goes in the same patches as the letters, a little ahead of them : none is left where no white is)
-		return { cover: sharp.mul(come) as Float, shade: soft.mul(come).mul(come).mul(still) as Float };
+		return { cover: letter.mul(come) as Float, shade: soft.mul(come).mul(come).mul(still) as Float };
 	}
 
 	/**
@@ -182,7 +227,7 @@ export class WaterTitle {
 		const p = this.onScreen(ground);
 		const dug = vec3(1).toVar();
 		If(this.amount.greaterThan(0.002), () => {
-			const warp = texture(maps.noise, p.mul(0.85)).level(float(5)).rg.sub(0.5).mul(this.give.mul(BEND.wander));
+			const warp = wandering(p, float(0)).mul(this.give.mul(BEND.wander));
 			// (an edge broken a little, as snow breaks)
 			const crumble = texture(maps.noise, ground.mul(9)).level(float(1)).rg.sub(0.5).mul(0.0035);
 			const aspect = screenSize.x.div(screenSize.y);
@@ -193,11 +238,14 @@ export class WaterTitle {
 				.add(0.5);
 			const letter = texture(this.map, uv).level(float(1)).r;
 			const lit = texture(this.map, uv.sub(vec2(0.004, 0.005).div(this.box.zw))).level(float(1)).r;
-			const grain = texture(maps.noise, p.mul(2.1).add(0.37)).level(float(1)).g;
-			const come = smoothstep(grain.mul(0.55), grain.mul(0.55).add(0.45), saturate(this.amount));
+			const come = this.coming(maps, p);
 			const wall = letter.sub(lit);
+			// (the snow hollowed around the words, in a soft blue shade : where a letter goes on over the bare ice, pale, it
+			// still stands out from the white beside it)
+			const around = smoothstep(0.02, 0.4, texture(this.map, uv).level(float(4)).r).mul(come);
+			const hollow = mix(vec3(1), vec3(0.6, 0.7, 0.82), around);
 			dug.assign(
-				mix(vec3(1), vec3(0.22, 0.42, 0.6), letter.mul(come).mul(0.92)).mul(
+				mix(hollow, vec3(0.03, 0.09, 0.17), letter.mul(come).mul(0.97)).mul(
 					float(1).sub(wall.mul(come).mul(0.3))
 				)
 			);

@@ -49,6 +49,7 @@ const progressOf = (scroll: number) => {
 /** Back from a project : the path stays on its print until the page is scrolled to it (the scroll restored first is not where it is) */
 let pinned: number | null = null;
 let pinnedSince = 0;
+const toPinned = () => pinned !== null && goTo(pinned, true);
 const onScroll = () => {
 	const progress = progressOf(scrollY);
 	if (pinned !== null) {
@@ -62,6 +63,9 @@ const onScroll = () => {
 const goTo = (index: number, immediate = false) => {
 	const marker = markers.value[index];
 	if (!marker) return;
+	// (lenis only measures the page a moment after its height has changed : just come back, it still took it for as short
+	// as its plain list, and stopped far above the print)
+	if (immediate) lenis.value?.resize();
 	const top = marker.getBoundingClientRect().top + scrollY;
 	if (lenis.value) lenis.value.scrollTo(top, { duration: immediate ? 0 : 1.4, immediate, force: immediate });
 	else scrollTo({ top, behavior: immediate ? 'auto' : 'smooth' });
@@ -178,6 +182,9 @@ watch(
 	}
 );
 
+// (as tall as its prints need only once live : the plain list before it is shorter)
+watch(live, toPinned, { flush: 'post' });
+
 let mounted = false;
 let unlisten: (() => void) | undefined;
 const listenLenis = (instance: Lenis) => {
@@ -195,9 +202,8 @@ onMounted(() => {
 	if (index >= 0) {
 		pinned = index;
 		pinnedSince = performance.now();
-		goTo(index, true);
-		document.addEventListener('astro:page-load', () => goTo(index, true), { once: true });
-		requestAnimationFrame(() => goTo(index, true));
+		toPinned();
+		document.addEventListener('astro:page-load', toPinned, { once: true });
 		$garden.setKey('progress', index);
 	} else $garden.setKey('progress', progressOf(scrollY));
 	$garden.setKey('items', items);
@@ -215,6 +221,7 @@ onBeforeUnmount(() => {
 	unlisten?.();
 	clearTimeout(settleTimeout);
 	removeEventListener('scroll', onScroll);
+	document.removeEventListener('astro:page-load', toPinned);
 });
 
 defineExpose({ goTo });
@@ -487,7 +494,8 @@ $blush: #d98ea4;
 </style>
 
 <style lang="scss">
-// The garden there, the page just come : its plain list is hidden until it wakes up, a frame later
+// The garden there or on its way, the page just come : its plain list is hidden until it wakes up
+html.expects-garden .home-garden:not(.is-live) .home-garden-prints,
 body.has-garden .home-garden:not(.is-live) .home-garden-prints {
 	visibility: hidden;
 }

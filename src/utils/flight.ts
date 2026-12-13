@@ -12,10 +12,15 @@ type Points = [number, number][];
 type Frame = [number, number, number, number];
 /**
  * How a print of the garden shows its photo, in linear light : each channel multiplied by `gain`, then `lift` added
- * (its gloss, the light of the lawn). The picture takes it on as it flies to a print, and leaves it flying from one :
+ * (its gloss, the light of the lawn), at each point of a grid over the photo (rows from its top, red green blue) ; and
+ * the colour of its white frame (sRGB). The picture takes it on as it flies to a print, and leaves it flying from one :
  * where it gives way, the two look the same
  */
-export type Look = { gain: [number, number, number]; lift: [number, number, number] };
+export type Look = { gain: Float32Array; lift: Float32Array; frame: [number, number, number] };
+/** Points of a look's grid, across and down */
+export const LOOK_GRID = 9;
+/** The white frame of a picture on its page (`$sheet`) */
+const SHEET = [246, 243, 236];
 
 type Flight = {
 	element: HTMLDivElement;
@@ -45,6 +50,14 @@ type Flight = {
 	keepFrame: boolean;
 	/** Its picture under the look it leaves (`from`) and the one it takes on (`to`) as it goes : none is the picture as it is */
 	toned: { from: HTMLCanvasElement | null; to: HTMLCanvasElement | null };
+	/** How far it had come when the look it takes on was drawn : it comes in from there, never at once */
+	tonedAt: number;
+	/** The colour of its white frame under each look (the sheet's own without), and how far it had come when it began to turn */
+	framed: { from: number[]; to: number[]; at: number };
+	/** What still lies over it where they meet (its corners, every frame) : it comes out from under it ; none once clear */
+	under: (() => Points | null) | null;
+	/** Takes on this look from here on (`wearLook`) */
+	wear: (look: Look) => void;
 	/**
 	 * The shape of its picture (width / height) as it leaves and as it lands : its box has it, whatever the perspective
 	 * of its corners (the picture fills its box as the print's photo fills its own, `cover`)
@@ -56,6 +69,29 @@ type Flight = {
 	span: number;
 	last: number;
 	raf: number;
+};
+
+/**
+ * The four corners of `element` on screen (`frame` around it), whatever turns it, moves it or leans it : where points
+ * laid at its corners show (its parent positioned)
+ */
+export const cornersOnScreen = (element: HTMLElement, frame: Frame = [0, 0, 0, 0]): Points => {
+	const { offsetLeft: x, offsetTop: y, offsetWidth: width, offsetHeight: height } = element;
+	const [left, top, right, bottom] = [x - frame[0] * width, y - frame[1] * height, x + (1 + frame[2]) * width, y + (1 + frame[3]) * height];
+	const corners: Points = [
+		[left, top],
+		[right, top],
+		[right, bottom],
+		[left, bottom]
+	];
+	return corners.map(([across, down]) => {
+		const probe = document.createElement('span');
+		probe.style.cssText = `position: absolute; left: ${across}px; top: ${down}px`;
+		element.offsetParent?.append(probe);
+		const box = probe.getBoundingClientRect();
+		probe.remove();
+		return [box.left, box.top];
+	});
 };
 
 /** The spring : how fast it follows (rad/s), critically damped ; how long the print's white frame takes to go (s) */
@@ -95,12 +131,16 @@ const setBorder = (element: HTMLElement, [left, top, right, bottom]: Frame) =>
 const TONED_MOST = 720;
 const toLinear = (value: number) => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
 const toSrgb = (value: number) => (value <= 0.0031308 ? value * 12.92 : 1.055 * value ** (1 / 2.4) - 0.055);
+const LINEAR = Float32Array.from({ length: 256 }, (_, value) => toLinear(value / 255));
+const SRGB_STEPS = 4096;
+const SRGB = Uint8ClampedArray.from({ length: SRGB_STEPS + 1 }, (_, step) => toSrgb(step / SRGB_STEPS) * 255);
 /**
- * `image` (there, and open to reading : `crossOrigin`) drawn once as it is under a look, into `canvas`. A filter over
+ * `image` (there, and open to reading : `crossOrigin`) drawn once as it is under a look, into `canvas`, the look lying
+ * over what shows of it in a box of shape `aspect` (the picture covers it). A filter over
  * the picture did it on the fly (SVG, the only one in linear light) : redone every frame as its box changed size, it
  * held an iPhone at 35 frames a second all the way
  */
-const drawToned = (canvas: HTMLCanvasElement, image: HTMLImageElement, look: Look) => {
+const drawToned = (canvas: HTMLCanvasElement, image: HTMLImageElement, look: Look, aspect: number) => {
 	const scale = Math.min(1, TONED_MOST / Math.max(image.naturalWidth, image.naturalHeight, 1));
 	canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
 	canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
@@ -109,22 +149,48 @@ const drawToned = (canvas: HTMLCanvasElement, image: HTMLImageElement, look: Loo
 	context.drawImage(image, 0, 0, canvas.width, canvas.height);
 	const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
 	const { data } = pixels;
-	const [red, green, blue] = look.gain.map((gain, i) =>
-		Uint8ClampedArray.from({ length: 256 }, (_, value) =>
-			toSrgb(Math.min(1, Math.max(0, toLinear(value / 255) * gain + look.lift[i]))) * 255
-		)
-	);
-	for (let i = 0; i < data.length; i += 4) {
-		data[i] = red[data[i]];
-		data[i + 1] = green[data[i + 1]];
-		data[i + 2] = blue[data[i + 2]];
+	const { width, height } = canvas;
+	const shape = width / height;
+	const shows = [Math.min(1, aspect / shape), Math.min(1, shape / aspect)];
+	const last = LOOK_GRID - 1;
+	/** Where a pixel lies on the grid : the point before it, how far past it */
+	const onGrid = (at: number, length: number, part: number): [number, number] => {
+		const along = Math.min(1, Math.max(0, ((at + 0.5) / length - (1 - part) / 2) / part)) * last;
+		const before = Math.min(last - 1, Math.floor(along));
+		return [before, along - before];
+	};
+	const columns = Array.from({ length: width }, (_, x) => onGrid(x, width, shows[0]));
+	// (its gain and its lift along the row first, then from a point of the grid to the next)
+	const rowGain = new Float32Array(LOOK_GRID * 3);
+	const rowLift = new Float32Array(LOOK_GRID * 3);
+	for (let y = 0, i = 0; y < height; y++) {
+		const [above, down] = onGrid(y, height, shows[1]);
+		for (let k = 0; k < LOOK_GRID * 3; k++) {
+			const [a, b] = [above * LOOK_GRID * 3 + k, (above + 1) * LOOK_GRID * 3 + k];
+			rowGain[k] = look.gain[a] + (look.gain[b] - look.gain[a]) * down;
+			rowLift[k] = look.lift[a] + (look.lift[b] - look.lift[a]) * down;
+		}
+		for (let x = 0; x < width; x++, i += 4) {
+			const before = columns[x][0] * 3;
+			const past = columns[x][1];
+			for (let c = 0; c < 3; c++) {
+				const k = before + c;
+				const gain = rowGain[k] + (rowGain[k + 3] - rowGain[k]) * past;
+				const lift = rowLift[k] + (rowLift[k + 3] - rowLift[k]) * past;
+				data[i + c] = SRGB[Math.min(SRGB_STEPS, ((LINEAR[data[i + c]] * gain + lift) * SRGB_STEPS + 0.5) | 0)];
+			}
+		}
 	}
 	context.putImageData(pixels, 0, 0);
 };
-/** The picture under the look it leaves fades off it, under the one it takes on fades in over it */
+/** The picture under the look it leaves fades off it, under the one it takes on fades in over it, its frame with it */
 const setLook = (current: Flight) => {
 	if (current.toned.from) current.toned.from.style.opacity = String(current.toned.to ? 1 : 1 - current.come);
-	if (current.toned.to) current.toned.to.style.opacity = String(current.come);
+	const taken = (current.come - current.tonedAt) / Math.max(1 - current.tonedAt, 1e-3);
+	if (current.toned.to) current.toned.to.style.opacity = String(current.come >= 1 ? 1 : Math.max(0, taken));
+	const { from, to, at } = current.framed;
+	const turned = (current.come - at) / Math.max(1 - at, 1e-3);
+	current.frame.style.backgroundColor = `rgb(${from.map((value, i) => Math.round(value + (to[i] - value) * turned)).join(' ')})`;
 };
 
 const render = (current: Flight, p = current.points) => {
@@ -143,6 +209,21 @@ const render = (current: Flight, p = current.points) => {
 	current.element.style.width = `${width}px`;
 	current.element.style.height = `${height}px`;
 	current.element.style.transform = transform;
+	if (!current.under) return;
+	// (cut out wherever the other is : its corners on screen, brought back into its own box)
+	const over = current.under();
+	if (!over) {
+		current.under = null;
+		current.element.style.clipPath = '';
+		return;
+	}
+	const back = new DOMMatrixReadOnly(transform).inverse();
+	const hole = over.map(([x, y]) => {
+		const point = back.transformPoint({ x, y });
+		return `${(point.x / point.w).toFixed(1)}px ${(point.y / point.w).toFixed(1)}px`;
+	});
+	const far = Math.ceil(Math.max(width, height) * 3);
+	current.element.style.clipPath = `polygon(evenodd, -${far}px -${far}px, ${far}px -${far}px, ${far}px ${far}px, -${far}px ${far}px, -${far}px -${far}px, ${hole.join(', ')}, ${hole[0]})`;
 };
 
 const end = () => {
@@ -176,7 +257,8 @@ const tick = (now: number) => {
 			current.points[i] += current.velocity[i] * delta;
 			far = Math.max(far, Math.abs(goal[i] - current.points[i]));
 		}
-		if (!current.span) current.span = Math.max(far, 1);
+		// (heading nowhere yet, its place not known : it has come no way at all, not all of it)
+		if (!current.span && far > 1) current.span = far;
 	}
 	if (!current.keepFrame)
 		current.frame.style.opacity = String(Math.max(0, 1 - (now - current.started) / 1000 / FRAME_FADE));
@@ -199,7 +281,7 @@ const tick = (now: number) => {
 			snap = ease((now - landing.snapping) / 1000 / SNAP);
 		}
 	}
-	if (current.span) current.come = Math.max(current.come, 1 - far / current.span, snap);
+	current.come = Math.max(current.come, current.span ? 1 - far / current.span : 0, snap);
 	if (snap > 0 && goal) {
 		const drawn = current.points.map((value, i) => value + (goal[i] - value) * snap);
 		if (snap >= 1) {
@@ -243,6 +325,13 @@ const tick = (now: number) => {
 
 export const flying = () => !!flight;
 
+/** The picture in flight takes on a look known only now (`look` : read only if it has none yet) */
+export const wearLook = (look: () => Look | null) => {
+	if (!flight || flight.toned.to) return;
+	const worn = look();
+	if (worn) flight.wear(worn);
+};
+
 /**
  * Takes off : `points` are the four corners of the picture on screen (top left, top right, bottom right, bottom
  * left), `frame` the white border of the print around it (fractions of the picture's size : left, top, right, bottom),
@@ -264,6 +353,10 @@ export function startFlight(options: {
 	keepFrame?: boolean;
 	/** The look it leaves and the one it takes on as it flies (a print's : `printLook`) */
 	look?: { from: Look | null; to: Look | null };
+	/** The colour of the frame it leaves in, its picture as it is (by default its page's own) */
+	paper?: number[];
+	/** What lies over it as it leaves : its corners on screen, every frame, until it is clear of it (null) */
+	under?: () => Points | null;
 	/** The shape of its picture as it leaves (by default its corners'), and as it lands (by default the same) */
 	aspect?: number;
 	aspectGoal?: number;
@@ -332,24 +425,27 @@ export function startFlight(options: {
 		return canvas;
 	};
 	const toned = { from: tonedLayer(options.look?.from), to: tonedLayer(options.look?.to) };
-	const tone = async () => {
-		const { from, to } = options.look ?? {};
+	const tone = async (from?: Look | null, to?: Look | null) => {
 		if (!from && !to) return;
 		const source = new Image();
 		source.crossOrigin = 'anonymous';
 		source.src = options.src;
 		await source.decode();
-		if (toned.from && from) drawToned(toned.from, source, from);
-		if (toned.to && to) drawToned(toned.to, source, to);
+		if (toned.from && from) drawToned(toned.from, source, from, aspect);
+		if (toned.to && to) {
+			drawToned(toned.to, source, to, flight?.element === element ? flight.aspect.to : aspectGoal);
+			if (flight?.element === element) flight.tonedAt = flight.come;
+		}
 	};
+	const [tl, tr, , bl] = options.points;
+	const aspect = options.aspect ?? Math.hypot(tr[0] - tl[0], tr[1] - tl[1]) / Math.max(1, Math.hypot(bl[0] - tl[0], bl[1] - tl[1]));
+	const aspectGoal = options.aspectGoal ?? aspect;
 	// (leaving a print, it shows with its look from the first frame ; taking one on, it has the whole way)
-	const toning = tone().catch(() => undefined);
+	const toning = tone(options.look?.from, options.look?.to).catch(() => undefined);
 	document.body.append(element);
 
 	const now = performance.now();
 	const toward = Array.isArray(options.toward) ? options.toward : rectPoints(options.toward);
-	const [tl, tr, , bl] = options.points;
-	const aspect = options.aspect ?? Math.hypot(tr[0] - tl[0], tr[1] - tl[1]) / Math.max(1, Math.hypot(bl[0] - tl[0], bl[1] - tl[1]));
 	flight = {
 		element,
 		frame,
@@ -362,8 +458,17 @@ export function startFlight(options: {
 		leaving: 0,
 		started: now,
 		keepFrame: !!options.keepFrame,
+		under: options.under ?? null,
 		toned,
-		aspect: { from: aspect, to: options.aspectGoal ?? aspect },
+		tonedAt: 0,
+		framed: { from: options.look?.from?.frame ?? options.paper ?? SHEET, to: options.look?.to?.frame ?? SHEET, at: 0 },
+		wear: (look) => {
+			toned.to = tonedLayer(look);
+			if (toned.to) toned.to.style.opacity = '0';
+			if (flight?.element === element) flight.framed = { from: SHEET, to: look.frame, at: flight.come };
+			void tone(null, look).catch(() => undefined);
+		},
+		aspect: { from: aspect, to: aspectGoal },
 		come: 0,
 		span: 0,
 		handing: 0,

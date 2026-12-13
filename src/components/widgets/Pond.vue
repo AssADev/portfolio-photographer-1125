@@ -6,11 +6,12 @@ import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from
 
 import { clamp } from '#utils/math.ts';
 import { reducedMotion } from '#utils/device.ts';
-import { isHomeUrl } from '#utils/homePath.ts';
+import { isOnLawn } from '#utils/homePath.ts';
+import { onceQuiet, whenQuiet } from '#utils/stillness.ts';
 
 import { $garden, $lawnCircle, type LawnCircle } from '#stores/garden.ts';
 import { $global } from '#stores/global.ts';
-import { $pondStatus, $waterLanding, $waterTitle } from '#stores/pond.ts';
+import { $pondStatus, $pondWithdraws, $waterLanding, $waterTitle } from '#stores/pond.ts';
 import { $seamless } from '#stores/transit.ts';
 
 import { awaitGPU, probeGPU, recoverGPU } from '../../garden/gpu';
@@ -45,6 +46,7 @@ const recovering = ref(false);
 /** The page shown is one of the pond's */
 const onWater = ref(false);
 const status = useStore($pondStatus);
+watch(phase, (now) => $pondWithdraws.set(now === 'leaving'), { flush: 'sync' });
 const turning = computed(() => phase.value === 'arriving' || phase.value === 'leaving');
 let pond: Pond | null = null;
 let creating: Promise<Pond | null> | null = null;
@@ -286,7 +288,7 @@ const LONGEST_WAIT = 8000;
 const onPage = async () => {
 	onWater.value = wanted();
 	if (!wanted()) {
-		// (to another page than the home : under the panels)
+		// (to a page without the lawn : under the panels)
 		if (phase.value !== 'leaving' && phase.value !== 'off') settle('off');
 		return;
 	}
@@ -323,11 +325,10 @@ const onPage = async () => {
 	settle('plain');
 };
 
-/** Leaving for the home : it stays, and withdraws from the middle as the lawn spreads there */
+/** Leaving for the home, or for a project : it stays, and withdraws from the middle as the lawn spreads there */
 const onLeaving = (event: TransitionBeforePreparationEvent) => {
 	if (phase.value === 'off' || phase.value === 'leaving') return;
-	const toHome = isHomeUrl(event.to);
-	if (!toHome || reducedMotion() || garden.value.status === 'unsupported') return;
+	if (!isOnLawn(event.to) || reducedMotion() || garden.value.status === 'unsupported') return;
 	$seamless.set('shore');
 	$lawnCircle.set(null);
 	gsap.killTweensOf(opening);
@@ -345,26 +346,12 @@ const onLeaving = (event: TransitionBeforePreparationEvent) => {
  * Made and its shaders compiled once the lawn has grown, while nothing happens : going to its page then holds nothing
  * up (made only then, its first frames would)
  */
-/** The visitor's last move (pointer, scroll, key) */
-let stirred = 0;
-const stir = () => (stirred = performance.now());
-/** Resolves once the visitor has been still for a moment */
-const QUIET = 900;
-const whenQuiet = async () => {
-	while (performance.now() - stirred < QUIET) await new Promise((resolve) => setTimeout(resolve, QUIET - (performance.now() - stirred) + 20));
-};
-
 const warmUp = () => {
 	if (creating) return;
-	const run = async () => {
-		if (creating) return;
-		await whenQuiet();
-		void ensure().then(async (created) => {
-			if (created && phase.value === 'off') await created.warm(whenQuiet);
-		});
-	};
-	if (window.requestIdleCallback) window.requestIdleCallback(run, { timeout: 4000 });
-	else setTimeout(run, 1200);
+	onceQuiet(async () => {
+		const created = await ensure();
+		if (created && phase.value === 'off') await created.warm(whenQuiet);
+	});
 };
 
 watch(
@@ -377,10 +364,7 @@ let unlistenSeamless: (() => void) | null = null;
 let unlistenTitle: (() => void) | null = null;
 let unlistenLanding: (() => void) | null = null;
 
-const STIRS = ['pointermove', 'pointerdown', 'wheel', 'keydown', 'touchstart', 'scroll'] as const;
-
 onMounted(() => {
-	STIRS.forEach((name) => window.addEventListener(name, stir, { passive: true }));
 	window.addEventListener('scroll', onScroll, { passive: true });
 	document.addEventListener('astro:page-load', onPage);
 	document.addEventListener('astro:before-preparation', onLeaving);
@@ -405,7 +389,6 @@ onBeforeUnmount(() => {
 	document.removeEventListener('astro:page-load', onPage);
 	document.removeEventListener('astro:before-preparation', onLeaving);
 	window.removeEventListener('scroll', onScroll);
-	STIRS.forEach((name) => window.removeEventListener(name, stir));
 	window.removeEventListener('resize', onResize);
 	window.removeEventListener('pointermove', onMove);
 	window.removeEventListener('pointerdown', onDown);

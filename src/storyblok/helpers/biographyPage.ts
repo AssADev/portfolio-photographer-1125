@@ -1,6 +1,7 @@
 import type { ISbStoryData } from '@storyblok/astro';
 
 import { t } from '#utils/i18n.ts';
+import { type TextRun, richTextRuns } from '#utils/richTextRuns.ts';
 import { richTextToPlainText } from '#utils/richTextToPlainText.ts';
 import { assetSize } from '#utils/storyblokImage.ts';
 
@@ -10,7 +11,8 @@ import type {
 	StoryblokBiographyStrangersPortraits,
 	StoryblokBiographyStrangersPortraitsVideo,
 	StoryblokLabelLink,
-	StoryblokProject
+	StoryblokProject,
+	StoryblokRichtext
 } from '#types/component-types-sb.js';
 
 import { localizedSlug, picturesOf } from './projectPage';
@@ -19,16 +21,18 @@ import { localizedSlug, picturesOf } from './projectPage';
 export type BiographyPicture = { file: string; width: number; height: number; alt: string };
 /** A print of a project, and its page */
 export type BiographyPrint = BiographyPicture & { title: string; href: string };
-/** A film : its first picture, the photo taken that day (none : the film alone), where it leads */
+/** A film : its first picture, the photo taken that day (none : the film alone), where it is watched */
 export type BiographyFilm = {
 	video: string;
 	poster: string;
 	photo: BiographyPicture | null;
+	/** That day's project, if it has one */
 	title: string;
-	href: string;
-	external: boolean;
+	/** The film itself, where it was posted */
+	link: { url: string; target?: string };
 };
-export type BiographyStory = { id: string; title: string; text: string; films: BiographyFilm[] };
+/** Its title as the CMS has it, its italics with it */
+export type BiographyStory = { id: string; title: TextRun[]; text: string; films: BiographyFilm[] };
 
 export type BiographyPageData = {
 	portrait: BiographyPicture | null;
@@ -77,6 +81,10 @@ const posterOf = (project: Project, video?: string | null) => {
 
 const firstSentence = (text: string) => text.match(/^.*?[.!?…](?=\s|$)/s)?.[0] ?? text;
 
+/** (a title in several paragraphs : their words kept apart) */
+const titleRuns = (title?: StoryblokRichtext | null) =>
+	(title?.content ?? []).flatMap((block, index) => [...(index ? [{ text: ' ' }] : []), ...richTextRuns(block)]);
+
 /** What the biography shows on the pond : its words from the locales, its pictures and films from the CMS */
 export function toBiographyPage(blok: StoryblokBiography, projects: Project[], language: string): BiographyPageData {
 	const body = blok.body ?? [];
@@ -101,8 +109,7 @@ export function toBiographyPage(blok: StoryblokBiography, projects: Project[], l
 			poster: (project && posterOf(project, each.video.filename)) ?? each.thumbnail?.filename ?? '',
 			photo: project ? photoOf(project, title) : null,
 			title,
-			href: project ? `/${localizedSlug(project.full_slug, language)}` : (each.link?.url ?? ''),
-			external: !project
+			link: { url: each.link?.url ?? '', target: each.link?.target }
 		};
 	});
 
@@ -113,7 +120,7 @@ export function toBiographyPage(blok: StoryblokBiography, projects: Project[], l
 		const text = t(key, {}, language);
 		return {
 			id: explanation._uid,
-			title: richTextToPlainText(explanation.title),
+			title: titleRuns(explanation.title),
 			text: text === key ? firstSentence(explanation.description ?? '') : text,
 			films: films.slice(index * each, (index + 1) * each)
 		};

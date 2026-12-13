@@ -34,7 +34,7 @@ import { Field } from './world/Field';
 import { Grass } from './world/Grass';
 import { Ground } from './world/Ground';
 import { Litter, setLeaves, setMeadow } from './world/Litter';
-import { DEPARTURE, Prints, SURROUNDINGS_START, type ScreenQuad } from './world/Prints';
+import { DEPARTURE, LAMP, Prints, SURROUNDINGS_START, type ScreenQuad } from './world/Prints';
 import { Snow } from './world/Snow';
 import { disposeAtlases, loadAtlases } from './world/atlases';
 
@@ -150,9 +150,6 @@ const _project = new Vector3();
 const _target = new Vector3();
 /** Scratch vectors : nothing allocated every frame */
 const _still = new Vector2();
-const _toward = new Vector3();
-/** The window in the gloss of a print held up in front : how much it lifts its photo (linear) */
-const PRINT_GLOSS = 0.03;
 const _strokeFrom = new Vector2();
 const _strokeTo = new Vector2();
 const _airWeights: number[] = [];
@@ -391,6 +388,19 @@ export class Garden {
 		this.computePathX();
 	}
 
+	/**
+	 * Back from a page the lawn was veiled under : its prints again, the path resting on `progress`, laid where the lawn
+	 * is. Gone from one project to another meanwhile, the lawn jumped to the last one's place
+	 */
+	public rejoin(items: GardenItem[], progress: number) {
+		const here = this.focusPoint();
+		this.setItems(items);
+		this.setProgress(progress, true);
+		this.resize();
+		this.prints.shift(here.sub(this.focusPoint()));
+		this.computePathX();
+	}
+
 	/** Where the print `index` lies on screen (its sheet's corners, and its photo's) once the path rests on it */
 	public restingSheet(index: number) {
 		if (index < 0 || index >= this.count) return null;
@@ -409,24 +419,12 @@ export class Garden {
 	}
 
 	/**
-	 * How the print held up in front shows its photo, in linear light (as `paperMaterial` lights it) : the warm cast of
-	 * the instant film, the light of the day (or the lamp's, by night), and the window in its gloss lifting its blacks
+	 * How the print `index` shows its photo, in linear light, as it is now or (`resting`) once the path rests on it :
+	 * none without it
 	 */
-	public printLook() {
-		const dusk = u.dusk.value;
-		const day = [
-			MathUtils.lerp(1.02, 1.03, dusk),
-			MathUtils.lerp(1.0, 0.96, dusk),
-			MathUtils.lerp(0.97, 0.86, dusk)
-		];
-		this.camera.getWorldDirection(_toward).negate();
-		const facing = MathUtils.clamp(_toward.dot(u.sunDirection.value) * 0.5 + 0.5, 0, 1);
-		const light = MathUtils.lerp(MathUtils.lerp(0.86, 1.03, facing), 1, dusk);
-		const film = [1, 0.985, 0.95];
-		return {
-			gain: day.map((value, i) => value * light * film[i]) as [number, number, number],
-			lift: day.map((value) => 0.004 + value * PRINT_GLOSS) as [number, number, number]
-		};
+	public printLook(index: number, resting = false) {
+		if (resting && !this.restingSheet(index)) return null;
+		return this.prints.look(index, this.camera, this.post.vignette.value, resting);
 	}
 
 	public photoUrl(index: number) {
@@ -573,7 +571,7 @@ export class Garden {
 		this.meadowing = true;
 		this.lifeHeld = true;
 		Object.assign(this.tweens, { reveal: 1, growth: GROWTH.full, meadow: 0 });
-		this.prints.dismiss();
+		this.prints.dismiss(this.position);
 		this.fauna.leave(this.camera);
 		gsap.to(this.tweens, { vignette: 0, duration: 1.2, ease: 'sine.inOut' });
 		gsap.to(this.tweens, { band: MEADOW_BAND, duration: 1.2, ease: 'sine.inOut' });
@@ -647,7 +645,7 @@ export class Garden {
 		this.tweens.band = GROWTH_BAND;
 		gsap.killTweensOf(this.tweens, 'growth,spread,vignette,meadow');
 		this.stopSpread();
-		if (!this.reducedMotion) this.prints.dismiss(taken);
+		if (!this.reducedMotion) this.prints.dismiss(this.position, taken);
 		const duration = this.reducedMotion ? 0.3 : slow ? SPREAD_DURATION : 1.3;
 		gsap.to(this.tweens, { vignette: 0, duration, ease: 'sine.inOut' });
 		return new Promise<void>((resolve) => {
@@ -674,7 +672,7 @@ export class Garden {
 					ease: 'sine.inOut'
 				});
 		}
-		this.prints.dismiss(taken);
+		this.prints.dismiss(toward ?? this.position, taken);
 	}
 
 	/**
@@ -682,7 +680,7 @@ export class Garden {
 	 * Resolves once the last of them is off the screen
 	 */
 	public seeOff() {
-		this.prints.dismiss();
+		this.prints.dismiss(this.position);
 		return new Promise<void>((resolve) => setTimeout(resolve, this.reducedMotion ? 0 : DEPARTURE * 930));
 	}
 
@@ -717,7 +715,7 @@ export class Garden {
 		this.meadowFrom = SPREAD.none;
 		this.lifeHeld = false;
 		this.position = dwell(this.progress);
-		this.prints.dismiss();
+		this.prints.dismiss(this.position);
 		if (!spread) {
 			gsap.killTweensOf(this.tweens, 'reveal,growth,spread,vignette,meadow');
 			this.stopSpread();
@@ -1472,7 +1470,7 @@ export class Garden {
 		// would light the new one all of a sudden)
 		if (lamped) {
 			const lamp = u.lamp.value;
-			const [x, z] = [lamped.print.x + 0.3, lamped.print.y + 0.55];
+			const [x, z] = [lamped.print.x + LAMP.x, lamped.print.y + LAMP.z];
 			const glide = this.lampPlaced ? (k: number, to: number) => MathUtils.damp(k, to, 1.8, delta) : (_: number, to: number) => to;
 			lamp.set(glide(lamp.x, x), 1.7, glide(lamp.z, z), u.dusk.value * 2.4);
 			this.lampPlaced = true;
