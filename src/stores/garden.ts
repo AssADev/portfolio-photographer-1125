@@ -86,7 +86,8 @@ export const setGardenSeason = (season: Season) => $garden.setKey('season', seas
 
 /**
  * The lawn's round on screen (CSS px), from its middle : bare inside `inner`, growing to full over `band` ; full inside
- * `outer` less `band`, none past `outer`. Kept while the pond comes or goes : it opens or closes on the same round
+ * `outer` less `band`, none past `outer` ; `whole` once it has spread as far as it goes (the screen all lawn). Kept while
+ * the pond comes or goes : it opens or closes on the same round
  */
-export type LawnCircle = { x: number; y: number; inner: number; outer: number; band: number };
+export type LawnCircle = { x: number; y: number; inner: number; outer: number; band: number; whole: boolean };
 export const $lawnCircle = atom<LawnCircle | null>(null);

@@ -21,6 +21,7 @@
 		"perf": "node tools/perf/perf.mjs",
 		"perf:phone": "node tools/perf/perf.mjs --phone",
 		"perf:remote": "node tools/perf/perf.mjs --remote",
+		"remote": "node tools/perf/remote.mjs",
 		"sb-types:pull": "node tools/with-space.mjs storyblok components pull --space {space}",
 		"sb-types:generate": "node tools/with-space.mjs storyblok types generate --strict --space {space} --type-prefix Storyblok",
 		"sb-types:resolve": "node tools/with-space.mjs npx tsx tools/resolveTypes.ts --space {space}",

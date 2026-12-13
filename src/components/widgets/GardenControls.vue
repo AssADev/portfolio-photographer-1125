@@ -318,6 +318,7 @@ onKeyStroke('Escape', () => (indexOpen.value = false));
 								alt=""
 								loading="lazy"
 								decoding="async"
+								draggable="false"
 							/>
 						</transition>
 					</div>

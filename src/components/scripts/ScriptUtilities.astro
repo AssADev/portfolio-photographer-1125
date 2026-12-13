@@ -3,7 +3,7 @@
 	import { ScrollTrigger } from 'gsap/ScrollTrigger';
 	import { type TransitionBeforeSwapEvent, swapFunctions } from 'astro:transitions/client';
 
-	import { isDebug } from '#utils/debug.ts';
+	import { isDebug, isRemote } from '#utils/debug.ts';
 	import { isWebView } from '#utils/iosWebViewDetector.ts';
 	import locales from '#utils/locales.json';
 
@@ -11,6 +11,10 @@
 	const debug = () => isDebug() && void import('#utils/debugOverlay.ts').then(({ startDebugOverlay }) => startDebugOverlay());
 	debug();
 	document.addEventListener('astro:after-swap', debug);
+
+	/* ----- `?remote`, in development : this page driven from this computer (tools/perf/remote.mjs) ----- */
+	if (import.meta.env.DEV && isRemote())
+		void import('#utils/remoteControl.ts').then(({ startRemoteControl }) => startRemoteControl());
 
 	/* ----- Keyboard focus ----- */
 	document.addEventListener('keydown', (e) => {

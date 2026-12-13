@@ -2,10 +2,13 @@
 import { Mesh, type OGLRenderingContext, Program, Renderer, Triangle } from 'ogl';
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 
+import { reducedMotion } from '#utils/device.ts';
+
 import fragment from '#components/widgets/shaders/grainient.fs?raw';
 import vertex from '#components/widgets/shaders/grainient.vs?raw';
 
 import { $garden } from '#stores/garden.ts';
+import { $pondStatus } from '#stores/pond.ts';
 import { $seamless } from '#stores/transit.ts';
 
 import { inPreloadFrame } from '../../garden/gpu';
@@ -163,6 +166,8 @@ const needed = () => {
 	const { status, covering, items, backdrop, meadow, pond } = $garden.get();
 	// (nor under the pond, nor while it comes : it would hold the way to it up)
 	if (pond || $seamless.get() === 'pond') return false;
+	// (a page of the pond's, opened first : it is on its way)
+	if ($pondStatus.get() !== 'unsupported' && document.querySelector('#app [data-pond]')) return false;
 	return status === 'unsupported' || (!covering && !items?.length && !backdrop && !meadow);
 };
 const startWhenNeeded = () => {
@@ -178,7 +183,12 @@ onMounted(() => {
 	const idle = window.requestIdleCallback ?? ((callback: () => void) => window.setTimeout(callback, 200));
 	waitIdle = idle(
 		() => {
-			unwait = $garden.subscribe(startWhenNeeded);
+			const unwaitGarden = $garden.subscribe(startWhenNeeded);
+			const unwaitPond = $pondStatus.listen(startWhenNeeded);
+			unwait = () => {
+				unwaitGarden();
+				unwaitPond();
+			};
 		},
 		{ timeout: 400 }
 	);
@@ -248,7 +258,7 @@ const start = () => {
 	}
 
 	// Reduced motion : a single (static) frame is rendered :
-	if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+	if (reducedMotion()) {
 		renderer.render({ scene: mesh });
 		return;
 	}
@@ -256,9 +266,11 @@ const start = () => {
 	const t0 = performance.now();
 	let lastRender = -Infinity;
 
-	uncover = $garden.subscribe(({ covering }) => {
+	// (under the pond as under the lawn : it went on there, the whole screen at thirty frames a second, unseen)
+	uncover = $garden.subscribe(({ covering, pond }) => {
 		clearTimeout(coverTimeout);
 		if (covering) coverTimeout = setTimeout(() => (covered.value = true), 1000);
+		else if (pond) coverTimeout = setTimeout(() => (covered.value = true), 5000);
 		else covered.value = false;
 	});
 

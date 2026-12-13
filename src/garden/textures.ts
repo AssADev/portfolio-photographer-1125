@@ -1,7 +1,7 @@
 import { ImageBitmapLoader, LinearMipmapLinearFilter, NoColorSpace, RepeatWrapping, SRGBColorSpace, Texture, TextureLoader } from 'three/webgpu';
 
 /**
- * The images the garden and the pond both draw with (the noise, the canopy, the frost, the painted atlases) : each
+ * The images the garden and the pond both draw with (the noise, the canopy, the frost) : each
  * loaded and decoded once, the same texture for both (each renderer keeps its own copy of it on the GPU)
  */
 const cache = new Map<string, Promise<Texture>>();
@@ -25,25 +25,32 @@ export const loadTiled = (url: string, anisotropy = 1) => {
 	return made;
 };
 
-/** A painted atlas (`colour` : its colours, else values), decoded off the main thread, mipmapped */
-export const loadAtlas = (url: string, colour = true) => {
-	const key = `${url}|atlas|${colour}`;
-	let made = cache.get(key);
-	if (!made) {
-		const loader = new ImageBitmapLoader();
-		loader.setOptions({ imageOrientation: 'flipY', premultiplyAlpha: 'none' });
-		made = loader.loadAsync(url).then((bitmap) => {
-			const map = new Texture(bitmap as unknown as HTMLImageElement);
-			map.flipY = false;
-			map.colorSpace = colour ? SRGBColorSpace : NoColorSpace;
-			map.generateMipmaps = true;
-			map.minFilter = LinearMipmapLinearFilter;
-			map.anisotropy = 8;
-			map.needsUpdate = true;
-			return map;
+/**
+ * A painted atlas (`colour` : its colours, else values), decoded off the main thread, mipmapped ; `halved` : half as
+ * wide, for a screen that never shows it finer. Once on the GPU its picture is let go of (both kept, five of them took
+ * a phone two hundred megabytes) : so it is its asker's alone, never shared with another renderer
+ */
+export const loadAtlas = async (url: string, colour = true, halved = false) => {
+	const loader = new ImageBitmapLoader();
+	loader.setOptions({ imageOrientation: 'flipY', premultiplyAlpha: 'none' });
+	let bitmap = (await loader.loadAsync(url)) as ImageBitmap;
+	if (halved) {
+		const full = bitmap;
+		bitmap = await createImageBitmap(full, {
+			resizeWidth: Math.round(full.width / 2),
+			resizeHeight: Math.round(full.height / 2),
+			resizeQuality: 'high',
+			premultiplyAlpha: 'none'
 		});
-		made.catch(() => cache.delete(key));
-		cache.set(key, made);
+		full.close();
 	}
-	return made;
+	const map = new Texture(bitmap as unknown as HTMLImageElement);
+	map.flipY = false;
+	map.colorSpace = colour ? SRGBColorSpace : NoColorSpace;
+	map.generateMipmaps = true;
+	map.minFilter = LinearMipmapLinearFilter;
+	map.anisotropy = 8;
+	map.needsUpdate = true;
+	map.onUpdate = () => bitmap.close();
+	return map;
 };

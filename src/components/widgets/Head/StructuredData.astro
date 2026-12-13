@@ -16,8 +16,8 @@ import type {
 import type { PageContentTypes } from '#types/utils.ts';
 
 import { getLocalizedUrl } from '#storyblok/helpers/getAlternatesForStory.ts';
-import { picturesOf } from '#storyblok/helpers/projectPage.ts';
-import { isWrittenAlt, projectPictureAlt, projectSeo, projectSummary } from '#storyblok/helpers/projectSeo.ts';
+import { picturesOf, summaryOf } from '#storyblok/helpers/projectPage.ts';
+import { isWrittenAlt, projectPictureAlt, projectSeo } from '#storyblok/helpers/projectSeo.ts';
 
 /**
  * Structured data (JSON-LD) describing the business, the photographer and the current page,
@@ -198,7 +198,7 @@ if (content?.component === 'Project') {
 		'@type': 'ImageGallery',
 		'@id': `${pageUrl}#gallery`,
 		name,
-		description: projectSummary(seo, all.length, all.filter(({ video }) => video).length),
+		description: summaryOf(story as ISbStoryData<StoryblokProject>, seo),
 		url: pageUrl,
 		inLanguage: locale,
 		dateCreated: informations?.date?.split(' ')[0] || undefined,
@@ -228,6 +228,8 @@ if (content?.component === 'Biography') {
 		inLanguage: locale,
 		mainEntity: { '@id': ids.person }
 	});
+	const biographyLink = getMenuLabel('Biography');
+	graph.push(breadcrumb([homeItem, { name: biographyLink?.label || story?.name, url: pageUrl }]));
 }
 
 if (content?.component === 'Services') {

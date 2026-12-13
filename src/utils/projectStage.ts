@@ -1,4 +1,5 @@
 import { PRINT } from '../garden/config';
+import { clamp } from './math';
 import { PROJECT_WIDTHS } from './storyblokImage';
 
 /**
@@ -45,7 +46,7 @@ export function stageMetrics(width = innerWidth, height = innerHeight) {
 	const centre = height * middle - (main * (CHIN - SIDE)) / 2;
 	return {
 		main,
-		gap: Math.min(Math.max(width * 0.005, 6), 10) + main * SIDE,
+		gap: clamp(width * 0.005, 6, 10) + main * SIDE,
 		centre,
 		widest: width * (mobile ? 0.8 : 0.6),
 		bottom: centre + main / 2 + main * CHIN + main * 0.02

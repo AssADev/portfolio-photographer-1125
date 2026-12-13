@@ -1,3 +1,9 @@
+/** Less motion asked for, in the system's settings */
+export const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** A phone or a tablet : a finger its only pointer */
+export const isHandheld = () => matchMedia('(pointer: coarse)').matches;
+
 let _isTouchDevice: boolean;
 
 export const isTouchDevice = () => {
@@ -5,7 +11,7 @@ export const isTouchDevice = () => {
 	if (_isTouchDevice !== undefined) return _isTouchDevice;
 
 	_isTouchDevice = !!(
-		window.matchMedia('(pointer: coarse)').matches ||
+		isHandheld() ||
 		typeof window.ontouchstart === 'function' ||
 		navigator.maxTouchPoints > 0 ||
 		// @ts-expect-error - non-standard property

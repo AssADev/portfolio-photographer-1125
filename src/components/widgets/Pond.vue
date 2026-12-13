@@ -4,13 +4,17 @@ import type { TransitionBeforePreparationEvent } from 'astro:transitions/client'
 import gsap from 'gsap';
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
 
-import locales from '#utils/locales.json';
+import { clamp } from '#utils/math.ts';
+import { reducedMotion } from '#utils/device.ts';
+import { isHomeUrl } from '#utils/homePath.ts';
 
 import { $garden, $lawnCircle, type LawnCircle } from '#stores/garden.ts';
 import { $global } from '#stores/global.ts';
+import { $pondStatus, $waterLanding, $waterTitle } from '#stores/pond.ts';
 import { $seamless } from '#stores/transit.ts';
 
-import { probeGPU } from '../../garden/gpu';
+import { awaitGPU, probeGPU, recoverGPU } from '../../garden/gpu';
+import { holdPaces, releasePaces } from '../../garden/paceHold';
 import type { Season } from '../../garden/seasons';
 import type { Pond } from '../../pond/Pond';
 import { SHORE } from '../../pond/shore';
@@ -22,6 +26,11 @@ import { SHORE } from '../../pond/shore';
  * middle as the lawn spreads there : on the lawn's own round (`$lawnCircle`), frame by frame.
  */
 const canvas = useTemplateRef<HTMLCanvasElement>('canvas');
+/**
+ * Its height, as the garden's : the screen's with Safari's bar at its smallest (`100lvh`), so the bar growing or
+ * shrinking never resizes it (the scene jumped by half the difference, as a page came in)
+ */
+const stageHeight = () => canvas.value?.clientHeight || window.innerHeight;
 const garden = useStore($garden);
 const season = ref<Season>($garden.get().season);
 const night = ref($garden.get().dusk);
@@ -31,26 +40,47 @@ const night = ref($garden.get().dusk);
  */
 const phase = ref<'off' | 'plain' | 'arriving' | 'shown' | 'leaving'>('off');
 const visible = computed(() => phase.value !== 'off');
+/** The GPU lost, the pond made again : the water's plain colour meanwhile, never the bare paper */
+const recovering = ref(false);
+/** The page shown is one of the pond's */
+const onWater = ref(false);
+const status = useStore($pondStatus);
 const turning = computed(() => phase.value === 'arriving' || phase.value === 'leaving');
 let pond: Pond | null = null;
 let creating: Promise<Pond | null> | null = null;
 let giveUp: ReturnType<typeof setTimeout> | undefined;
 /** Leaving : the lawn's round seen still short of the screen's corners (not the one it withdrew on, kept since) */
 let shoreSeen = false;
+/** Leaving : the lawn seen spreading again from the middle (short of the corners itself, not only the pond's round) */
+let spreadSeen = false;
 /** The round's last front and when (ms) : it is drawn a little ahead, as far as it goes until the screen shows it */
 let lastFront: { at: number; front: number } | null = null;
 
-const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const active = () => phase.value !== 'off';
 
-const onResize = () => pond?.resize(window.innerWidth, window.innerHeight);
-const onMove = (event: PointerEvent) => active() && pond?.pointerMove(event.clientX, event.clientY);
+const onResize = () => pond?.resize(window.innerWidth, stageHeight());
+// (a finger draws no wake across the water, as it combs no grass in the garden : it scrolls ; only its tap answers)
+const onMove = (event: PointerEvent) =>
+	event.pointerType !== 'touch' && active() && pond?.pointerMove(event.clientX, event.clientY);
 const onLeave = () => pond?.pointerLeave();
-const onScroll = () => active() && pond?.setScroll(window.scrollY / window.innerHeight);
+// (leaving, its page gone : the next one starts from its top, the water stays where it was rather than sweep back)
+const onScroll = () =>
+	active() && (phase.value !== 'leaving' || wanted()) && pond?.setScroll(window.scrollY / stageHeight());
+const INTERACTIVE = 'button, a, input, textarea, select, label, [data-afloat]';
+/** The last press was a finger's : it answers once it is a tap (a click), never as it starts a scroll */
+let touched = false;
 const onDown = (event: PointerEvent) => {
-	if (!active()) return;
-	if (event.target instanceof Element && event.target.closest('button, a, input, textarea, select, label')) return;
+	touched = event.pointerType === 'touch';
+	if (touched || !active()) return;
+	if (event.target instanceof Element && event.target.closest(INTERACTIVE)) return;
 	pond?.press(event.clientX, event.clientY);
+};
+const onTap = (event: MouseEvent) => {
+	if (!touched || !active()) return;
+	touched = false;
+	if (event.target instanceof Element && event.target.closest(INTERACTIVE)) return;
+	pond?.press(event.clientX, event.clientY);
+	pond?.release();
 };
 const onUp = () => pond?.release();
 
@@ -73,6 +103,7 @@ watch(
 const ensure = () =>
 	(creating ??= (async () => {
 		const gpu = await probeGPU();
+		if (!gpu.ok && $pondStatus.get() !== 'lost') $pondStatus.set('unsupported');
 		if (!gpu.ok || !canvas.value) return null;
 		const { Pond } = await import('../../pond/Pond');
 		if (!canvas.value) return null;
@@ -82,21 +113,69 @@ const ensure = () =>
 			return null;
 		}
 		pond = created;
+		created.onLost = () => void comeBack(created);
 		if (night.value) created.setNight(true, false);
 		if (import.meta.env.DEV) (window as Window & { pond?: Pond }).pond = created;
 		onResize();
-		created.setScroll(window.scrollY / window.innerHeight);
+		created.setScroll(window.scrollY / stageHeight());
+		created.write($waterTitle.get().title, $waterTitle.get().amount);
+		$pondStatus.set('ready');
 		window.addEventListener('resize', onResize);
 		window.addEventListener('pointermove', onMove, { passive: true });
 		window.addEventListener('pointerdown', onDown);
+		window.addEventListener('click', onTap);
 		window.addEventListener('pointerup', onUp);
 		window.addEventListener('pointercancel', onUp);
 		document.documentElement.addEventListener('pointerleave', onLeave);
 		return created;
-	})());
+	})().catch((error) => {
+		console.error('[Pond] It could not start', error);
+		$pondStatus.set('unsupported');
+		return null;
+	}));
 
-/** How far ahead it is drawn (ms of the round's way) */
+/**
+ * The GPU lost (the system restarted it) : the pond is made again on another device and opens over its plain water. Not
+ * to be had for now : its pages are read over that water, until it is
+ */
+const comeBack = async (lost: Pond) => {
+	recovering.value = active();
+	pond = null;
+	creating = null;
+	// (one scene giving way to the other : over)
+	if (phase.value === 'leaving') settle('off');
+	else if (phase.value === 'arriving') settle('shown');
+	try {
+		lost.dispose();
+	} catch {
+		// (its GPU is gone : nothing left to free there)
+	}
+	let gpu = await recoverGPU();
+	if (!gpu.ok) {
+		$pondStatus.set('lost');
+		gpu = await awaitGPU();
+		// (its pages stay on their plain water)
+		if (!gpu.ok) return;
+		$pondStatus.set('idle');
+	}
+	creating = null;
+	const created = active() && wanted() ? await ensure() : null;
+	if (!created || !active() || !wanted()) {
+		recovering.value = false;
+		// (another of its pages came meanwhile)
+		return void onPage();
+	}
+	created.hold();
+	created.start();
+	created.shore(1, innerWidth / 2, stageHeight() / 2, -1);
+	settle('plain');
+	unfoldOnceShown(created, true);
+	setTimeout(() => (recovering.value = false), OPEN_DURATION * 1000);
+};
+
+/** How far ahead it is drawn (ms of the round's way) ; drawn every other frame (`Pond.cross`), a frame more */
 const LEAD = 24;
+const LEAD_HALVED = 42;
 
 /**
  * The ragged round it is drawn in (`arriving`) or out of (`leaving`), on the lawn's : none yet, nothing of it, or all
@@ -107,17 +186,18 @@ const clip = (circle: LawnCircle | null) => {
 	const mode = phase.value === 'arriving' ? 1 : -1;
 	if (!circle) {
 		lastFront = null;
-		pond.shore(mode, innerWidth / 2, innerHeight / 2, -1);
+		pond.shore(mode, innerWidth / 2, stageHeight() / 2, -1);
 		return;
 	}
-	const height = Math.max(1, innerHeight);
-	const corner = Math.hypot(Math.max(circle.x, innerWidth - circle.x), Math.max(circle.y, innerHeight - circle.y)) / height;
+	const height = Math.max(1, stageHeight());
+	const corner = Math.hypot(Math.max(circle.x, innerWidth - circle.x), Math.max(circle.y, stageHeight() - circle.y)) / height;
 	// (its own round shows a frame after the lawn's : opening, ahead by as much as the lawn goes in one, never behind it
 	// on the paper ; closing, a frame late is only a little more pond)
 	const now = performance.now();
 	const lawn = phase.value === 'arriving' ? circle.inner : circle.outer;
+	const lead = pond.cross(true) ? LEAD_HALVED : LEAD;
 	const ahead =
-		lastFront && now > lastFront.at ? Math.min(Math.max(((lawn - lastFront.front) / (now - lastFront.at)) * LEAD, 0), 160) : 0;
+		lastFront && now > lastFront.at ? clamp(((lawn - lastFront.front) / (now - lastFront.at)) * lead, 0, 160) : 0;
 	lastFront = { at: now, front: lawn };
 	const reach = SHORE.ragged + SHORE.soft;
 	// (it covers wherever the lawn is not, over the ragged blades at its front : never the paper between them)
@@ -125,6 +205,13 @@ const clip = (circle: LawnCircle | null) => {
 		phase.value === 'arriving'
 			? (circle.inner + circle.band * 0.3 + ahead) / height + reach
 			: (circle.outer - circle.band * 0.6) / height - reach;
+	// Leaving : once the lawn has spread as far as it goes, the pond is all under it, unseen. Its own round, held a
+	// little inside the lawn's ragged front, never reaches the farthest corner, wider than tall even less : it went on
+	// drawing, unseen, until `giveUp` (nine seconds of both scenes drawn at once, the home's first ones)
+	if (phase.value === 'leaving') {
+		if (circle.outer < corner * height) spreadSeen = true;
+		else if (spreadSeen && circle.whole) return settle('off');
+	}
 	if (phase.value === 'leaving' && !shoreSeen) {
 		if (front - reach > corner) return;
 		shoreSeen = true;
@@ -135,6 +222,9 @@ const clip = (circle: LawnCircle | null) => {
 
 const settle = (next: typeof phase.value) => {
 	clearTimeout(giveUp);
+	// (one of the two scenes alone again : their paces judge their frames again)
+	if (next !== 'arriving' && next !== 'leaving') pond?.cross(false);
+	if (next !== 'arriving' && next !== 'leaving' && turning.value) releasePaces();
 	if (next === 'off' || next === 'leaving') gsap.killTweensOf(opening);
 	phase.value = next;
 	if (!turning.value && next !== 'plain') pond?.shore(0);
@@ -158,8 +248,8 @@ const opening = { front: 0 };
 const openRound = (created: Pond) => {
 	gsap.killTweensOf(opening);
 	const x = innerWidth / 2;
-	const y = innerHeight / 2;
-	const beyond = Math.hypot(x, y) / Math.max(1, innerHeight) + SHORE.ragged + SHORE.soft;
+	const y = stageHeight() / 2;
+	const beyond = Math.hypot(x, y) / Math.max(1, stageHeight()) + SHORE.ragged + SHORE.soft;
 	if (reducedMotion()) return created.shore(0);
 	opening.front = 0;
 	gsap.to(opening, {
@@ -189,8 +279,12 @@ const unfoldOnceShown = (created: Pond, round: boolean) => {
 	});
 };
 
+/** How long it is waited for, at most, while the pond's shaders are made (ms) */
+const LONGEST_WAIT = 8000;
+
 /** A page is there : the pond comes (opening on the lawn's round if the lawn is withdrawing for it), or goes */
 const onPage = async () => {
+	onWater.value = wanted();
 	if (!wanted()) {
 		// (to another page than the home : under the panels)
 		if (phase.value !== 'leaving' && phase.value !== 'off') settle('off');
@@ -198,19 +292,23 @@ const onPage = async () => {
 	}
 	if (phase.value === 'plain' || phase.value === 'shown' || phase.value === 'arriving') return;
 	const created = await ensure();
+	// (from the home the lawn still there meanwhile, else the loader or the panels moving : never the page frozen)
+	await created?.hurry(LONGEST_WAIT);
 	if (!created || !wanted()) {
 		if ($seamless.get() === 'pond') $seamless.set(null);
 		return;
 	}
-	created.setScroll(window.scrollY / window.innerHeight);
+	created.setScroll(window.scrollY / stageHeight());
 	// (it comes to be as the garden does, once it shows : the water first, then all that lives in it)
 	created.hold();
 	created.start();
 	const fromLawn = $seamless.get() === 'pond' && !reducedMotion();
 	// (alone : nothing of it until it opens)
-	if (!fromLawn) created.shore(1, innerWidth / 2, innerHeight / 2, -1);
+	if (!fromLawn) created.shore(1, innerWidth / 2, stageHeight() / 2, -1);
 	unfoldOnceShown(created, !fromLawn);
 	if (fromLawn) {
+		// (the lawn withdrawing over it : both drawn, for a while)
+		holdPaces(8000);
 		phase.value = 'arriving';
 		clip($lawnCircle.get());
 		// (its first frame drawn, unseen : then the lawn withdraws)
@@ -228,13 +326,14 @@ const onPage = async () => {
 /** Leaving for the home : it stays, and withdraws from the middle as the lawn spreads there */
 const onLeaving = (event: TransitionBeforePreparationEvent) => {
 	if (phase.value === 'off' || phase.value === 'leaving') return;
-	const path = event.to.pathname.replace(/\/$/, '');
-	const toHome = path === '' || locales.slice(1).some((locale) => path === `/${locale}`);
+	const toHome = isHomeUrl(event.to);
 	if (!toHome || reducedMotion() || garden.value.status === 'unsupported') return;
 	$seamless.set('shore');
 	$lawnCircle.set(null);
 	gsap.killTweensOf(opening);
-	shoreSeen = false;
+	shoreSeen = spreadSeen = false;
+	// (the lawn spreading over it : both drawn, for a while)
+	holdPaces(10000);
 	phase.value = 'leaving';
 	$garden.setKey('pond', false);
 	clip(null);
@@ -275,6 +374,8 @@ watch(
 
 let unlisten: (() => void) | null = null;
 let unlistenSeamless: (() => void) | null = null;
+let unlistenTitle: (() => void) | null = null;
+let unlistenLanding: (() => void) | null = null;
 
 const STIRS = ['pointermove', 'pointerdown', 'wheel', 'keydown', 'touchstart', 'scroll'] as const;
 
@@ -284,6 +385,8 @@ onMounted(() => {
 	document.addEventListener('astro:page-load', onPage);
 	document.addEventListener('astro:before-preparation', onLeaving);
 	unlisten = $lawnCircle.subscribe(clip);
+	unlistenTitle = $waterTitle.listen(({ title, amount }) => pond?.write(title, amount));
+	unlistenLanding = $waterLanding.listen((box) => box && active() && pond?.land(box));
 	// (the lawn gone : it is all there, whatever round was seen last)
 	unlistenSeamless = $seamless.listen((now) => {
 		if (phase.value === 'arriving' && now !== 'pond') settle('shown');
@@ -297,6 +400,8 @@ onBeforeUnmount(() => {
 	unwaitLoaded?.();
 	unlisten?.();
 	unlistenSeamless?.();
+	unlistenTitle?.();
+	unlistenLanding?.();
 	document.removeEventListener('astro:page-load', onPage);
 	document.removeEventListener('astro:before-preparation', onLeaving);
 	window.removeEventListener('scroll', onScroll);
@@ -304,6 +409,7 @@ onBeforeUnmount(() => {
 	window.removeEventListener('resize', onResize);
 	window.removeEventListener('pointermove', onMove);
 	window.removeEventListener('pointerdown', onDown);
+	window.removeEventListener('click', onTap);
 	window.removeEventListener('pointerup', onUp);
 	window.removeEventListener('pointercancel', onUp);
 	document.documentElement.removeEventListener('pointerleave', onLeave);
@@ -313,7 +419,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-	<div class="pond" :class="{ 'is-visible': visible }">
+	<div class="pond" :class="{ 'is-visible': visible, 'is-recovering': recovering || (status === 'lost' && onWater), 'is-lost': status === 'lost', 'is-night': night }">
 		<canvas ref="canvas" class="pond-canvas" aria-hidden="true" />
 	</div>
 </template>
@@ -325,12 +431,38 @@ onBeforeUnmount(() => {
 	z-index: 0;
 	display: block;
 	width: 100%;
-	height: 100%;
+
+	// (the screen with Safari's bar at its smallest : its bar growing or shrinking never resizes the scene)
+	height: 100lvh;
 	pointer-events: none;
 	opacity: 0;
 
 	.is-visible & {
 		opacity: 1;
 	}
+
+	.is-lost & {
+		opacity: 0;
+	}
+}
+
+// (its plain water, under it, while it is made again)
+.pond::before {
+	content: '';
+	position: fixed;
+	inset: 0;
+	pointer-events: none;
+	background: linear-gradient(160deg, #3d7480, #2a6478 45%, #1f5a72);
+	opacity: 0;
+	transition: opacity 0.6s linear;
+}
+
+.pond.is-recovering::before {
+	opacity: 1;
+	transition-duration: 0s;
+}
+
+.pond.is-night::before {
+	background: linear-gradient(160deg, #12242f, #0d1d29);
 }
 </style>

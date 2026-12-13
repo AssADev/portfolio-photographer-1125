@@ -1,14 +1,36 @@
 import { MathUtils, TimestampQuery } from 'three/webgpu';
 
+import { pacesHeld } from './paceHold';
 import type { Renderer } from './Renderer';
 
 /**
- * Its thresholds, as shares of a frame's time : over `busy` of it on the GPU (or frames `late` by that much), too
- * slow ; under `spare` (frames `onPace`), room to spare ; when too slow, drawn so it takes `eased` of it. A frame over
- * `hitch` (s) is a stall (a shader compiling, a tab coming back), not its pace. After `retry` seconds with room to
- * spare, a level it was too slow at is tried again (it may have been slow for another reason : another tab, a stall).
+ * Its thresholds, as shares of a frame's time : frames `late` by that much, or `missed` of them in a second (a
+ * frame shown later than the next one should : a jolt, even at fifty a second), the GPU's timings not showing it idle,
+ * too slow ; frames `onPace` and under `busy` of it on the GPU, room to spare ; when too slow, drawn so it takes `eased`
+ * of it. A GPU busy but the frames on time is left as it is : the frames are what is seen. A frame over
+ * `hitch` (s) is a stall (a shader compiling, a tab coming back), not its pace ; a frame missed by more than `overrun`
+ * frames, alone, too. After `retry` seconds with room to
+ * spare, a level it was too slow at is tried again (it may have been slow for another reason : another tab, a stall) ;
+ * after `retryUntimed`, when the frames alone tell (each try, a second of jolts). Held `steady` seconds, its level is
+ * kept for the next time (`remembered`).
  */
-const PACE = { hitch: 0.1, busy: 0.85, eased: 0.6, spare: 0.45, late: 1.2, onPace: 1.06, retry: 30 };
+const PACE = { hitch: 0.1, busy: 0.85, eased: 0.6, spare: 0.45, late: 1.2, onPace: 1.06, retry: 30, missed: 4, retryUntimed: 45, steady: 8, overrun: 2.6 };
+
+const memoryOf = (name: string) => `pace2:${name}:${screen.width}×${screen.height}@${devicePixelRatio}`;
+
+/**
+ * What a scene's pace kept on this device, the last visit or page : the level it held steadily. It starts there, not
+ * at a level it cannot keep (on an iPhone, the pond at ×2 : its first seconds stuttering), and refines from there
+ */
+export const remembered = (name: string): { level: number } | null => {
+	try {
+		const kept = JSON.parse(localStorage.getItem(memoryOf(name)) ?? 'null') as { level?: number } | null;
+		if (!kept || !Number.isFinite(kept.level)) return null;
+		return { level: kept.level! };
+	} catch {
+		return null;
+	}
+};
 
 /** What the pace sets : how finely a scene is drawn */
 export type PaceLevel = {
@@ -35,6 +57,9 @@ export class Pace {
 	public gpuTime: number | null = null;
 	private frameTimes = 0;
 	private frameCount = 0;
+	/** Frames this second shown a refresh late or more */
+	private missed = 0;
+	private steadySeconds = 0;
 	/** Frames past `hitch` one after the other */
 	private hitches = 0;
 	private slowSeconds = 0;
@@ -46,13 +71,18 @@ export class Pace {
 	private ceiling = Infinity;
 	private calmSeconds = 0;
 	private measuring = false;
+	/** The GPU's timings shown wrong here (more than a frame's time, the frames on time) : the frames alone decide */
+	private untimed = false;
 
 	constructor(
 		private readonly renderer: Renderer,
 		private readonly scene: PaceLevel,
 		/** Whether the GPU can be asked for its timings now */
-		private readonly measurable: () => boolean = () => true
-	) {}
+		private readonly measurable: () => boolean = () => true,
+		/** Its name, for what it keeps on this device from one time to the next (`remembered`) */
+		private readonly name?: string
+	) {
+	}
 
 	/** The interval between two frames shown (s) : the screen's own pace, as fast as it goes */
 	public beat(interval: number) {
@@ -61,32 +91,50 @@ export class Pace {
 
 	/** A frame drawn, `elapsed` (s) after the last */
 	public frame(elapsed: number) {
+		if (pacesHeld()) {
+			this.frameTimes = this.frameCount = this.missed = this.hitches = 0;
+			this.slowSeconds = this.spareSeconds = this.steadySeconds = 0;
+			return;
+		}
 		// (a lone stall is let go of ; one after the other, they are its pace : at a few frames a second, every frame is one)
 		if (elapsed > PACE.hitch) {
 			if (++this.hitches < 3) return;
 		} else this.hitches = 0;
 		this.frameTimes += elapsed;
 		this.frameCount++;
+		// (a refresh or so late : the GPU over its frame, what a smaller frame helps. Later still, alone, it is a stall —
+		// a photo sent to the GPU, a page laid out : drawn smaller, it would come as late, only blurred)
+		const frame = Math.max(this.vsync, 1 / 60);
+		if (elapsed > frame * 1.5 && elapsed < frame * PACE.overrun) this.missed++;
 		if (this.frameCount % 20 === 0) void this.measure();
 		if (this.frameTimes < 1) return;
 		const average = this.frameTimes / this.frameCount;
-		this.frameTimes = this.frameCount = 0;
-		this.judge(average);
+		const missed = this.missed;
+		this.frameTimes = this.frameCount = this.missed = 0;
+		this.judge(average, missed);
 	}
 
-	private judge(average: number) {
+	private judge(average: number, missed: number) {
 		const { scene } = this;
 		const aim = Math.max(this.vsync, 1 / 60);
 		const late = average / aim;
-		const load = this.gpuTime === null ? null : this.gpuTime / 1000 / aim;
+		const timed = this.gpuTime === null ? null : this.gpuTime / 1000 / aim;
+		// (more than a whole frame on the GPU while the frames come on time : not its time. Apple's GPUs (an iPhone, Safari)
+		// time each pass from its start to its end, overlapping the others : added up, twice or thrice the frame's own ;
+		// trusted, they had the scene drawn at its least, blurred, at 60 frames a second all the same)
+		if (timed !== null && timed > 1 && late < PACE.onPace) this.untimed = true;
+		const load = this.untimed ? null : timed;
 		// (frames late while the GPU's own timings show it idle : held up elsewhere, by the main thread or shaders being
-		// compiled ; drawn smaller, they would be no faster, only blurred)
-		const slow = (late > PACE.late && (load === null || load > PACE.spare)) || (load !== null && load > PACE.busy);
-		const spare = load === null ? late < PACE.onPace : load < PACE.spare && late < PACE.late;
+		// compiled ; drawn smaller, they would be no faster, only blurred. Busy but on time : the frames are what is seen,
+		// it stays as it is)
+		const slow = (late > PACE.late || missed >= PACE.missed) && (load === null || load > PACE.spare);
+		const spare = late < PACE.onPace && missed === 0 && (load === null || load < PACE.busy);
 		this.slowSeconds = slow ? this.slowSeconds + 1 : 0;
 		this.spareSeconds = spare ? this.spareSeconds + 1 : 0;
 		this.calmSeconds = spare ? this.calmSeconds + 1 : 0;
-		if (this.calmSeconds >= PACE.retry) {
+		this.steadySeconds = slow || this.raisedFrom !== null ? 0 : this.steadySeconds + 1;
+		if (this.steadySeconds === PACE.steady) this.keep();
+		if (this.calmSeconds >= (this.untimed ? PACE.retryUntimed : PACE.retry)) {
 			this.calmSeconds = 0;
 			this.ceiling = Infinity;
 		}
@@ -113,7 +161,7 @@ export class Pace {
 			return;
 		}
 
-		if (this.spareSeconds < (load === null ? 6 : 3)) return;
+		if (this.spareSeconds < (load === null ? 4 : 3)) return;
 		this.spareSeconds = 0;
 		if (scene.regain?.()) return;
 		// (by the GPU's timings : straight to what it can afford ; without them, a small step)
@@ -124,6 +172,16 @@ export class Pace {
 			this.raisedFrom = now;
 			this.trialSeconds = 0;
 			scene.set(level);
+		}
+	}
+
+	/** Its level and ceiling now, kept on this device for the next time */
+	private keep() {
+		if (!this.name) return;
+		try {
+			localStorage.setItem(memoryOf(this.name), JSON.stringify({ level: +this.scene.level().toFixed(3) }));
+		} catch {
+			// (no storage : private browsing)
 		}
 	}
 

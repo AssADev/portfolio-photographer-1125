@@ -1,654 +1,564 @@
 /**
- * Bakes the meadow's flowers (`public/assets/garden/meadow.webp`, 4K, and `meadow-2k.webp`) : the garden's flowers of
- * each season seen from above, painted petal by petal (their shape, their veins, their heart), in a grid of 5 × 5 cells :
- * - spring : magnolia, tulip, cherry blossom, daffodil, peony, wisteria ;
- * - summer : hydrangea, rose, lavender, dahlia, lotus, sunflower ;
- * - autumn : chrysanthemum, cosmos, Japanese anemone, aster, nerine (and the dahlia) ;
- * - winter : hellebore, camellia, snowdrop, cyclamen, winter jasmine, heather.
- * A single bloom fills its cell ; a head of many (hydrangea, nerine) or a sprig (wisteria, lavender, jasmine, heather)
- * is a cluster of small ones on its stems. The order of the cells is MEADOW in src/garden/world/Litter.ts.
+ * The meadow's flowers, seen from above (the sprigs : from the side), modelled petal by petal and baked (`bloom.mjs`)
+ * into two sheets of 5 × 5 cells :
+ *   meadow.webp, meadow-2k.webp : their colours, the light lost between their petals counted in
+ *   meadow-relief.webp : their relief (r, g : the way they face across and up the sheet ; b : how open to the sky)
  *
- * Usage : node scripts/garden/meadow.mjs [--preview]   (--preview : a quick one at a quarter of the size)
+ *   node scripts/garden/meadow.mjs [--only rose,peony] [--preview out.png]
+ *
+ * The lotus is kept as it was painted (its colours read back from the sheet in place).
  */
+import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
+import { availableParallelism } from 'node:os';
+import { existsSync } from 'node:fs';
+import { Model, bake, lay, plain, silk, tone } from './bloom.mjs';
+import { OUT, PREVIEW, clamp, hash2, mix, sharp, smoothstep } from './lib.mjs';
 
-import { sharp, OUT, hash2, valueNoise, clamp, mix, smoothstep, PREVIEW, hex } from './lib.mjs';
-const SIZE = PREVIEW ? 1000 : 4000;
 const GRID = 5;
+const SIZE = 4000;
 const CELL = SIZE / GRID;
-const fbm = (x, y, seed, octaves = 3) => {
-	let sum = 0;
-	let amplitude = 0.5;
-	let total = 0;
-	for (let i = 0; i < octaves; i++) {
-		sum += valueNoise(x, y, seed + i * 17) * amplitude;
-		total += amplitude;
-		x *= 2.03;
-		y *= 2.03;
-		amplitude *= 0.5;
+const RELIEF = 2000;
+const TAU = Math.PI * 2;
+const GOLDEN = 2.399963;
+
+const rnd = (i, k) => hash2(i, k, 4099);
+const around = (i, k, amount) => (rnd(i, k) - 0.5) * 2 * amount;
+const between = (a, b, t) => a.map((v, k) => mix(v, b[k], t));
+
+/** A row of petals : `count` of them, each a little its own (`loose`), its paint its own too */
+const whorl = (m, seed, { count, rotate = 0, loose = 0.06, from = 0, z = 0, colors, thin = 0.5, ...petal }) => {
+	for (let i = 0; i < count; i++) {
+		const own = seed * 100 + i;
+		const yaw = rotate + (i / count) * TAU + around(own, 1, loose * 1.2);
+		const part = m.paint(silk({ ...colors, seed: own }), thin);
+		m.petal({
+			...petal,
+			at: [Math.sin(yaw) * from, Math.cos(yaw) * from, z + (i % 2) * 0.006 + i * 0.0007],
+			yaw,
+			length: petal.length * (1 + around(own, 2, loose)),
+			width: petal.width * (1 + around(own, 3, loose)),
+			tilt: (petal.tilt ?? 0.2) + around(own, 4, loose * 1.6),
+			twist: (petal.twist ?? 0) + around(own, 5, loose * 2.4),
+			seed: own,
+			part
+		});
 	}
-	return sum / total;
-};
-const mix3 = (a, b, t) => [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)];
-
-// ---- A flower, ring by ring ----
-
-/** The half width of a petal along its length (s, 0 at its base to 1 at its tip), for a unit width */
-const PROFILES = {
-	round: (s) => Math.sin(Math.PI * clamp(s) ** 0.8) ** 0.55,
-	// Broad toward its tip (a heart, a rounded lobe)
-	broad: (s) => Math.sin(Math.PI * clamp(s) ** 1.5) ** 0.45,
-	oval: (s) => Math.sin(Math.PI * clamp(s)) ** 0.85,
-	pointed: (s) => 1.75 * clamp(s) ** 0.6 * (1 - clamp(s)) ** 0.85,
-	// A wedge, wide at its tip (the rays of a cosmos)
-	wedge: (s) => 0.25 + 0.75 * clamp(s) ** 0.8,
-	// A strap : the ray of a daisy
-	strap: (s) => Math.min(1, s * 7) * (1 - 0.12 * s)
 };
 
-/**
- * Paints a flower at a point of its cell (-1..1) : rings of petals from the outer one in, its stamens, then its heart.
- * A ring : { count, length, width, shape, rotate, twist, base, tip, grade, tipCut (a notch : 'notch', teeth : 'teeth',
- * a rounded end : 'round'), veins, veinDark, jitter, blotch, speckle, crinkle, per (overrides by petal) }
- */
-function flower(spec, x, y, pixel) {
-	const r = Math.hypot(x, y);
-	const angle = Math.atan2(x, y);
-	let color = [0, 0, 0];
-	let alpha = 0;
-
-	for (const [ringIndex, ring] of spec.rings.entries()) {
-		const count = ring.count;
-		// (twisted : its petals swept round as they go out, a pinwheel)
-		const sector = ((angle + (ring.rotate ?? 0) + (ring.twist ?? 0) * r) / (Math.PI * 2)) * count;
-		const k = Math.round(sector);
-		const petal = ((k % count) + count) % count;
-		const own = { ...ring, ...(ring.per?.(petal) ?? {}) };
-		const seed = spec.seed * 31 + ringIndex * 7;
-		const jitter = own.jitter ?? 0.08;
-		const length = own.length * (1 + (hash2(petal, seed, 1) - 0.5) * jitter * 2);
-		const lean = (hash2(petal, seed, 2) - 0.5) * (own.lean ?? 0.06);
-		const offset = ((sector - k) / count) * Math.PI * 2 + lean;
-		const along = (r * Math.cos(offset)) / length;
-		const across = r * Math.sin(offset);
-		if (along <= 0) continue;
-		const width = own.width * (1 + (hash2(petal, seed, 3) - 0.5) * jitter);
-		const half = width * PROFILES[own.shape ?? 'oval'](along) + 0.002;
-		const u = across / Math.max(half, 1e-4);
-
-		// Its tip : rounded, notched in its middle, or toothed
-		let tip = 1;
-		if (own.tipCut === 'notch') tip = 1 - (own.notch ?? 0.14) * smoothstep(0.5, 0, Math.abs(u));
-		else if (own.tipCut === 'teeth') tip = 1 - (own.notch ?? 0.1) * Math.abs(Math.sin(u * Math.PI * (own.teeth ?? 1.5)));
-		else if (own.tipCut === 'round') tip = 1 - 0.1 * u * u;
-		const crinkle = own.crinkle ? (fbm(x * 9 + seed, y * 9, seed, 3) - 0.5) * own.crinkle : 0;
-		const inside = Math.min(half - Math.abs(across), (tip + crinkle * 0.4 - along) * length);
-		const cover = smoothstep(-pixel, pixel, inside);
-		if (cover <= 0) continue;
-
-		// Its colour : from its base to its tip, veined, a groove along it, darker where the next one overlaps it
-		const [g0, g1] = own.grade ?? [0.1, 0.9];
-		let c = mix3(own.base, own.tip, smoothstep(g0, g1, along + (fbm(x * 6, y * 6, seed, 2) - 0.5) * 0.15));
-		if (own.veins) {
-			const vein = smoothstep(0.75, 1, Math.cos(u * Math.PI * own.veins)) * smoothstep(1, 0.25, along);
-			c = mix3(c, own.veinColor ?? c.map((v) => v * 0.6), vein * (own.veinDark ?? 0.25));
-		}
-		const groove = smoothstep(0.16, 0, Math.abs(u)) * (own.groove ?? 0.08);
-		const overlap = smoothstep(0.55, 1, Math.abs(u)) * (own.overlap ?? 0.14);
-		const mottle = 0.94 + fbm(x * 28, y * 28, seed + 5, 2) * 0.1 + crinkle * 0.5;
-		c = c.map((v) => clamp(v * (1 - groove) * (1 - overlap) * mottle));
-		if (own.blotch) {
-			// (around the heart : by its distance from the middle of the flower)
-			const blotch = smoothstep(own.blotch.to, own.blotch.to * 0.55, r / length + (fbm(x * 8, y * 8, seed + 9, 2) - 0.5) * 0.08);
-			c = mix3(c, own.blotch.color, blotch * (own.blotch.strength ?? 0.9));
-		}
-		if (own.speckle) {
-			// (freckles toward its base)
-			const s = own.speckle.scale ?? 30;
-			const cellX = Math.floor(x * s);
-			const cellY = Math.floor(y * s);
-			const dot = Math.hypot(
-				x * s - cellX - 0.2 - hash2(cellX, cellY, seed + 3) * 0.6,
-				y * s - cellY - 0.2 - hash2(cellX, cellY, seed + 4) * 0.6
-			);
-			const there = smoothstep(own.speckle.to, own.speckle.to * 0.4, along) * (hash2(cellX, cellY, seed + 5) < 0.7 ? 1 : 0);
-			c = mix3(c, own.speckle.color, smoothstep(0.26, 0.12, dot) * there * 0.85);
-		}
-		// (the inner rings lie over the outer ones)
-		color = mix3(color, c, cover);
-		alpha = Math.max(alpha, cover);
+/** Stamens : their filaments, bending out, each its anther */
+const stamens = (m, seed, { count, reach, rise, width = 0.006, anther = 0.02, long = 1.8, filament, pollen, from = 0.02, z = 0, loose = 0.25, bend = 0.5 }) => {
+	const thread = m.paint(plain(tone(filament), tone(filament), seed), 0.5);
+	const dust = [0, 1, 2].map((k) => m.paint(plain(tone(pollen).map((v) => v * (0.75 + k * 0.22)), undefined, seed + k, 0.5), 0.1));
+	for (let i = 0; i < count; i++) {
+		const own = seed * 100 + i;
+		const a = i * GOLDEN + around(own, 11, 0.2);
+		const share = Math.sqrt((i + 0.5) / count);
+		const r = reach * mix(0.35, 1, share) * (1 + around(own, 12, loose));
+		const h = rise * (1 + around(own, 13, loose * 0.7)) * mix(1.1, 0.8, share);
+		const [x, y] = [Math.sin(a), Math.cos(a)];
+		const end = [x * r, y * r, z + h];
+		m.tube([[x * from, y * from, z], [x * mix(from, r, bend * 0.6), y * mix(from, r, bend * 0.6), z + h * 0.6], end], width, width * 0.7, thread, 5);
+		m.grain(end, anther * (0.85 + rnd(own, 14) * 0.3), dust[i % 3], long, [around(own, 15, 1), around(own, 16, 1), 0.3], 5);
 	}
+};
 
-	// Its stamens : fine filaments from its middle, an anther at the end of each
-	const stamens = spec.stamens;
-	if (stamens && r < stamens.length * 1.15) {
-		const sector = (angle / (Math.PI * 2)) * stamens.count + 0.37;
-		const k = Math.round(sector);
-		const reach = stamens.length * (0.7 + hash2(k, spec.seed, 41) * 0.3);
-		const off = ((sector - k) / stamens.count) * Math.PI * 2 + (hash2(k, spec.seed, 42) - 0.5) * 0.12;
-		const across = Math.abs(r * Math.sin(off));
-		const thread = smoothstep(0.012 + pixel, 0.012 - pixel, across) * (r < reach ? 1 : 0);
-		const anther = smoothstep(0.034 + pixel, 0.034 - pixel, Math.hypot(r * Math.cos(off) - reach, across));
-		color = mix3(color, stamens.color, thread * 0.8);
-		color = mix3(color, stamens.tip, anther);
-		alpha = Math.max(alpha, thread, anther);
-	}
-
-	// Its heart : a dome of florets or stamens
-	const heart = spec.heart;
-	if (heart) {
-		const cover = smoothstep(heart.radius + pixel, heart.radius - pixel, r);
-		if (cover > 0) {
-			const dome = 1 - (r / heart.radius) ** 2;
-			// (florets : dots on a spiral ; cheap : a hashed grid, turned)
-			const scale = heart.dots ?? 34;
-			const gx = x * scale + y * scale * 0.4;
-			const gy = y * scale - x * scale * 0.4;
-			const dx = gx - Math.floor(gx) - 0.5 + (hash2(Math.floor(gx), Math.floor(gy), 5) - 0.5) * 0.5;
-			const dy = gy - Math.floor(gy) - 0.5 + (hash2(Math.floor(gx), Math.floor(gy), 6) - 0.5) * 0.5;
-			const dot = smoothstep(0.42, 0.18, Math.hypot(dx, dy));
-			let c = mix3(heart.dark, heart.light, dot * 0.75 + dome * 0.25);
-			if (heart.middle) c = mix3(c, heart.middle, smoothstep(heart.radius * (heart.middleTo ?? 0.5), heart.radius * 0.15, r));
-			if (heart.rim) c = mix3(c, heart.rim, smoothstep(heart.radius * 0.72, heart.radius * 0.96, r) * (0.5 + dot * 0.5));
-			color = mix3(color, c, cover);
-			alpha = Math.max(alpha, cover);
-		} else if (alpha > 0) {
-			// (a soft shade around it, on the petals)
-			const shade = smoothstep(heart.radius * 1.9, heart.radius, r) * 0.22;
-			color = color.map((v) => v * (1 - shade));
-		}
-	}
-	return [color[0], color[1], color[2], alpha];
-}
-
-/**
- * A head of many flowers, or a sprig : its stems (polylines : { points, width, color }), then its small flowers
- * ({ spec, x, y, size, turn, tone }), each painted over the ones before
- */
-function cluster(spec, x, y, pixel) {
-	let color = [0, 0, 0];
-	let alpha = 0;
-	for (const stem of spec.stems ?? []) {
-		let nearest = 9;
-		for (let i = 0; i < stem.points.length - 1; i++) {
-			const [ax, ay] = stem.points[i];
-			const [bx, by] = stem.points[i + 1];
-			const dx = bx - ax;
-			const dy = by - ay;
-			const t = clamp(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy));
-			nearest = Math.min(nearest, Math.hypot(x - ax - dx * t, y - ay - dy * t));
-		}
-		const cover = smoothstep(stem.width + pixel, stem.width - pixel, nearest);
-		if (cover > 0) {
-			const shade = 0.82 + 0.3 * smoothstep(stem.width, 0, nearest);
-			color = mix3(
-				color,
-				stem.color.map((v) => v * shade),
-				cover
-			);
-			alpha = Math.max(alpha, cover);
-		}
-	}
-	for (const part of spec.florets) {
-		const dx = (x - part.x) / part.size;
-		const dy = (y - part.y) / part.size;
-		if (Math.abs(dx) > 1.05 || Math.abs(dy) > 1.05) continue;
-		const c = Math.cos(part.turn ?? 0);
-		const s = Math.sin(part.turn ?? 0);
-		const [r, g, b, a] = flower(part.spec, dx * c - dy * s, dx * s + dy * c, pixel / part.size);
-		if (a <= 0) {
-			// (its shadow on the ones under it, just around it)
-			if (spec.shade && alpha > 0) {
-				const near = smoothstep(1.05, 0.8, Math.hypot(dx, dy));
-				color = color.map((v) => v * (1 - near * spec.shade * 0.6));
-			}
-			continue;
-		}
-		const tone = part.tone ?? 1;
-		// (a shade on what it lies over : each one stands out from those under it)
-		color = mix3(
-			color.map((v) => v * (1 - a * (spec.shade ?? 0.12))),
-			[r * tone, g * tone, b * tone],
-			a
-		);
-		alpha = Math.max(alpha, a);
-	}
-	return [color[0], color[1], color[2], alpha];
-}
-
-const paint = (spec, x, y, pixel) => (spec.florets ? cluster(spec, x, y, pixel) : flower(spec, x, y, pixel));
-
-// ---- The flowers ----
-
-const YELLOW_HEART = { radius: 0.2, dark: hex('#c98a0e'), light: hex('#f6cf3a'), middle: hex('#b9a12a') };
-const GREEN = hex('#6f8f45');
-const rnd = (i, salt) => hash2(i, salt, 77);
-/** Points on a spiral of seeds, from the rim in (the middle ones lie on top) */
-const spiral = (count, radius, each) =>
-	Array.from({ length: count }, (_, k) => {
-		const i = count - 1 - k;
-		const r = Math.sqrt((i + 0.5) / count) * radius;
-		const a = i * 2.39996;
-		return each(Math.sin(a) * r, Math.cos(a) * r, i);
+/** A heart of small florets packed in their spiral : domed (`rise`), their colour from its middle to its rim */
+const heart = (m, seed, { count, radius, size, z = 0, rise = 0.06, inner, outer, long = 1.6, hollow = 0 }) => {
+	const steps = 7;
+	const tones = Array.from({ length: steps }, (_, k) => {
+		const color = between(tone(inner), tone(outer), k / (steps - 1));
+		return m.paint(plain(color.map((v) => v * 0.55), color.map((v) => v * 1.15), seed + k, 0.5), 0.1);
 	});
-/** A point along a polyline (0..1) */
+	m.grain([0, 0, z - radius * 0.35], radius * 1.02, m.paint(plain(tone(inner).map((v) => v * 0.4)), 0), 0.45, [0, 0, 1], 12);
+	for (let i = 0; i < count; i++) {
+		const share = Math.sqrt((i + 0.5) / count);
+		const a = i * GOLDEN;
+		const r = share * radius;
+		const h = z + rise * (1 - share ** 2) - hollow * (1 - share) ** 2;
+		const own = seed * 100 + i;
+		m.grain(
+			[Math.sin(a) * r, Math.cos(a) * r, h + around(own, 21, size * 0.4)],
+			size * mix(0.72, 1.05, share) * (0.85 + rnd(own, 22) * 0.3),
+			tones[Math.round(clamp(share + around(own, 23, 0.12)) * (steps - 1))],
+			long,
+			[Math.sin(a) * share * 0.7, Math.cos(a) * share * 0.7, 1],
+			4
+		);
+	}
+};
+
+/** A double flower : its petals one after the other on the golden spiral, the last ones closed over its middle */
+const double = (m, seed, { count, length, width, tilt, z, turn = GOLDEN, colors, deep, loose = 0.08, ...petal }) => {
+	for (let i = 0; i < count; i++) {
+		const own = seed * 100 + i;
+		const t = i / (count - 1);
+		const at = (pair, power = 1) => mix(pair[0], pair[1], t ** power);
+		const yaw = i * turn + around(own, 1, loose);
+		const shade = (c, d) => between(c, d, t);
+		const part = m.paint(
+			silk({ ...colors, base: shade(colors.base, deep.base), tip: shade(colors.tip, deep.tip), seed: own }),
+			0.45
+		);
+		m.petal({
+			...petal,
+			at: [0, 0, at(z)],
+			yaw,
+			length: at(length, petal.fall ?? 0.9) * (1 + around(own, 2, loose)),
+			width: at(width, petal.fall ?? 0.9) * (1 + around(own, 3, loose)),
+			tilt: at(tilt, petal.close ?? 0.8) + around(own, 4, loose),
+			curl: Array.isArray(petal.curl) ? at(petal.curl) : petal.curl,
+			cup: Array.isArray(petal.cup) ? at(petal.cup) : petal.cup,
+			cupTip: Array.isArray(petal.cupTip) ? at(petal.cupTip) : petal.cupTip,
+			seed: own,
+			part
+		});
+	}
+};
+
+/** A point along a polyline (0..1), and the way it runs there */
 const along = (points, t) => {
 	const f = clamp(t) * (points.length - 1);
 	const i = Math.min(points.length - 2, Math.floor(f));
-	return [mix(points[i][0], points[i + 1][0], f - i), mix(points[i][1], points[i + 1][1], f - i)];
+	const [a, b] = [points[i], points[i + 1]];
+	return { x: mix(a[0], b[0], f - i), y: mix(a[1], b[1], f - i), way: Math.atan2(b[0] - a[0], b[1] - a[1]) };
 };
+const stalk = (m, points, from, to, color, seed = 1) =>
+	m.tube(points.map(([x, y]) => [x, y, 0]), from, to, m.paint(plain(tone(color), tone(color).map((v) => v * 1.25), seed, 0.5), 0.1), 8);
+/** A narrow leaf on a stalk */
+const blade = (m, seed, at, yaw, length, width, color) =>
+	m.petal({ at, yaw, length, width, tilt: 0.35, curl: -0.6, cup: 0.9, shape: 'pointed', wob: 0.05, seed, fine: 0.5, part: m.paint(silk({ base: tone(color).map((v) => v * 0.8), tip: tone(color), veins: 2, veined: 0.3, fibres: 0.2, seed }), 0.3) });
 
-// (the small flowers of the clusters)
-const hydrangeaFloret = (seed, base, tip) => ({
-	seed,
-	rings: [{ count: 4, length: 0.95, width: 0.62, shape: 'broad', tipCut: 'round', rotate: seed, base, tip, grade: [0.1, 0.7], veins: 3, veinDark: 0.1, overlap: 0.3 }],
-	heart: { radius: 0.1, dark: hex('#6a7cc0'), light: hex('#eef1fa'), dots: 10 }
-});
-const peaFloret = (seed, pale, deep) => ({
-	seed,
-	rings: [
-		{ count: 1, length: 0.95, width: 0.36, shape: 'oval', rotate: -(Math.PI - 0.55), base: deep, tip: deep.map((v) => v * 0.86), jitter: 0 },
-		{ count: 1, length: 0.95, width: 0.36, shape: 'oval', rotate: -(Math.PI + 0.55), base: deep, tip: deep.map((v) => v * 0.86), jitter: 0 },
-		{ count: 1, length: 0.92, width: 0.78, shape: 'round', tipCut: 'notch', notch: 0.1, base: hex('#fbf6d8'), tip: pale, grade: [0.05, 0.4], jitter: 0, veins: 5, veinDark: 0.08 }
-	]
-});
-const budFloret = (seed, base, tip) => ({
-	seed,
-	rings: [{ count: 4, length: 0.95, width: 0.5, shape: 'oval', tipCut: 'round', rotate: seed * 1.7, base, tip, grade: [0.1, 0.8], overlap: 0.3, groove: 0.12 }],
-	heart: { radius: 0.16, dark: base.map((v) => v * 0.55), light: base.map((v) => v * 0.8), dots: 8 }
-});
-const NERINE = {
-	seed: 17,
-	rings: [{ count: 6, length: 0.95, width: 0.15, shape: 'oval', base: hex('#f7a8c6'), tip: hex('#e63a80'), grade: [0, 0.7], veins: 1, veinDark: 0.55, veinColor: hex('#fde0ea'), crinkle: 0.5, jitter: 0.12, lean: 0.3, groove: 0 }],
-	stamens: { count: 6, length: 0.7, color: hex('#f29abb'), tip: hex('#7a2a4a') },
-	heart: { radius: 0.07, dark: hex('#c9366e'), light: hex('#f08ab0'), dots: 8 }
-};
-const JASMINE = {
-	seed: 22,
-	rings: [{ count: 6, length: 0.95, width: 0.3, shape: 'oval', tipCut: 'round', base: hex('#f2b90c'), tip: hex('#ffe457'), grade: [0.1, 0.7], veins: 1, veinDark: 0.12, overlap: 0.16, groove: 0.1 }],
-	heart: { radius: 0.11, dark: hex('#c98c08'), light: hex('#f0c62e'), dots: 10 }
-};
+const YELLOW = { inner: '#a8780c', outer: '#f2b212' };
 
-const WISTERIA_STEM = [
-	[0.16, 0.98],
-	[0.1, 0.6],
-	[0.02, 0.1],
-	[-0.03, -0.45],
-	[-0.02, -0.92]
-];
-const LAVENDER_STEMS = [
-	{ points: [[0, -0.98], [-0.06, -0.3], [-0.2, 0.3], [-0.4, 0.9]], from: 0.42 },
-	{ points: [[0, -0.98], [0.04, -0.2], [0.1, 0.4], [0.14, 0.93]], from: 0.36 },
-	{ points: [[0, -0.98], [0.12, -0.35], [0.36, 0.2], [0.62, 0.74]], from: 0.45 }
-];
-const JASMINE_STEMS = [
-	[[-0.9, -0.5], [-0.4, -0.05], [0.15, 0.2], [0.7, 0.3]],
-	[[-0.4, -0.05], [-0.2, 0.45], [0.05, 0.7]],
-	[[0.15, 0.2], [0.45, -0.3], [0.6, -0.7]]
-];
-const HEATHER_STEMS = [
-	[[0, -0.98], [-0.12, -0.3], [-0.34, 0.3], [-0.5, 0.9]],
-	[[0, -0.98], [0.02, -0.2], [0.04, 0.4], [0.02, 0.93]],
-	[[0, -0.98], [0.16, -0.3], [0.38, 0.26], [0.56, 0.86]],
-	[[-0.12, -0.3], [-0.5, 0], [-0.82, 0.36]],
-	[[0.16, -0.3], [0.56, -0.1], [0.86, 0.2]]
-];
-
-const FLOWERS = [
+const FLOWERS = {
 	// ----- Spring -----
-	// Magnolia : broad pointed tepals in three whorls, white, flushed with pink toward their base
-	{
-		seed: 1,
-		rings: [
-			{ count: 6, length: 0.96, width: 0.37, shape: 'oval', base: hex('#e7a3c0'), tip: hex('#fdf8f4'), grade: [0.0, 0.62], veins: 5, veinDark: 0.08, veinColor: hex('#d98aae'), overlap: 0.22, groove: 0.07, jitter: 0.07 },
-			{ count: 3, length: 0.66, width: 0.33, shape: 'oval', rotate: 0.52, base: hex('#eeb7cf'), tip: hex('#fffbf8'), grade: [0.0, 0.7], veins: 5, veinDark: 0.07, veinColor: hex('#d98aae'), overlap: 0.2 }
-		],
-		heart: { radius: 0.13, dark: hex('#b89a3a'), light: hex('#f0dfa0'), middle: hex('#9cab4c'), dots: 22 }
+	// Magnolia : thick tepals, spoon-like, in two whorls, flushed pink from their base ; its cone of carpels
+	magnolia: (m) => {
+		const colors = { base: tone('#c4587f'), middle: tone('#efc3d2'), tip: tone('#faf0ea'), grade: [0, 0.72], veins: 4, vein: tone('#cf7d9c'), veined: 0.2, age: 0.3, fibres: 0.1 };
+		whorl(m, 1, { count: 6, length: 0.95, width: 0.3, tilt: 0.12, curl: 0.5, cup: 0.75, cupTip: 1.0, shape: 'oval', loose: 0.1, wob: 0.05, colors });
+		whorl(m, 2, { count: 3, rotate: 0.5, length: 0.78, width: 0.28, tilt: 0.5, curl: 0.35, cup: 1.0, cupTip: 1.1, shape: 'oval', loose: 0.12, wob: 0.05, z: 0.03, colors });
+		stamens(m, 3, { count: 34, reach: 0.13, rise: 0.12, width: 0.012, anther: 0.014, long: 3, filament: '#d98aa0', pollen: '#e8c88a' });
+		for (let i = 0; i < 40; i++) {
+			const t = i / 40;
+			const r = 0.055 * Math.cos(t * 1.4);
+			m.grain([Math.sin(i * GOLDEN) * r, Math.cos(i * GOLDEN) * r, 0.12 + t * 0.16], 0.016, m.paint(plain(tone('#7f9a3c'), tone('#d8d88c'), i), 0.1), 1.8, [Math.sin(i * GOLDEN), Math.cos(i * GOLDEN), 0.8], 4);
+		}
 	},
-	// Tulip, wide open : six tepals in two whorls, scarlet, a yellow base and a dark star around the stamens
-	{
-		seed: 2,
-		rings: [
-			{ count: 3, length: 0.95, width: 0.58, shape: 'round', base: hex('#f3c21c'), tip: hex('#e2372b'), grade: [0.2, 0.42], veins: 9, veinDark: 0.1, overlap: 0.3, groove: 0.1, blotch: { color: hex('#2a1420'), to: 0.3 } },
-			{ count: 3, length: 0.86, width: 0.55, shape: 'round', rotate: Math.PI / 3, base: hex('#f5c824'), tip: hex('#ea4634'), grade: [0.2, 0.42], veins: 9, veinDark: 0.1, overlap: 0.3, groove: 0.1, blotch: { color: hex('#2a1420'), to: 0.3 } }
-		],
-		stamens: { count: 6, length: 0.26, color: hex('#3a2a20'), tip: hex('#2a1c16') },
-		heart: { radius: 0.07, dark: hex('#8a9a3a'), light: hex('#d8dc7a'), dots: 8 }
+	// Tulip, wide open : six satin tepals, scarlet, yellow then black at their base
+	tulip: (m) => {
+		const colors = { base: tone('#e8a80c'), tip: tone('#cf2216'), grade: [0.2, 0.36], veins: 7, veined: 0.16, fibres: 0.3, blotch: { color: tone('#150a12'), to: 0.27 }, rim: tone('#e8502a'), rimmed: 0.4, age: 0.1 };
+		whorl(m, 4, { count: 3, length: 0.94, width: 0.43, tilt: 0.2, curl: 0.75, cup: 0.8, cupTip: 0.9, shape: 'oval', loose: 0.06, wob: 0.05, ruffle: 0.008, colors });
+		whorl(m, 5, { count: 3, rotate: Math.PI / 3, length: 0.9, width: 0.42, tilt: 0.36, curl: 0.6, cup: 0.9, cupTip: 1.0, shape: 'oval', loose: 0.06, wob: 0.05, ruffle: 0.008, z: 0.03, colors });
+		stamens(m, 6, { count: 6, reach: 0.2, rise: 0.16, width: 0.014, anther: 0.026, long: 3.2, filament: '#241820', pollen: '#3a2638', loose: 0.1 });
+		m.tube([[0, 0, 0], [0, 0, 0.12], [0, 0, 0.22]], 0.045, 0.04, m.paint(plain(tone('#7d8f3c'), tone('#b8bd62')), 0.1), 10);
+		for (let i = 0; i < 3; i++) m.grain([Math.sin(i * 2.09) * 0.035, Math.cos(i * 2.09) * 0.035, 0.23], 0.034, m.paint(plain(tone('#cfc46a')), 0.1), 1.5, [Math.sin(i * 2.09), Math.cos(i * 2.09), 0.2], 6);
 	},
-	// Cherry blossom : five notched petals, pale pink, deeper at the heart, long stamens
-	{
-		seed: 3,
-		rings: [
-			{ count: 5, length: 0.95, width: 0.46, shape: 'broad', tipCut: 'notch', notch: 0.2, base: hex('#ee86ab'), tip: hex('#fde6ee'), grade: [0.04, 0.5], veins: 5, veinDark: 0.06, veinColor: hex('#e58aa8'), overlap: 0.2, groove: 0.04 }
-		],
-		stamens: { count: 16, length: 0.36, color: hex('#f6c9d6'), tip: hex('#e9b62a') },
-		heart: { radius: 0.07, dark: hex('#b83a66'), light: hex('#e88aa8'), dots: 8 }
+	// Cherry : five petals notched at their tip, nearly white, pink at their base ; long fine stamens
+	cherry: (m) => {
+		whorl(m, 7, { count: 5, length: 0.95, width: 0.45, tilt: 0.1, curl: 0.3, cup: 0.45, cupTip: 0.6, shape: 'broad', notch: 0.13, loose: 0.07, wob: 0.07, ruffle: 0.014, colors: { base: tone('#dd7398'), tip: tone('#f8dbe3'), grade: [-0.05, 0.55], veins: 5, vein: tone('#dd8ba6'), veined: 0.22, rim: tone('#f2b9cb'), rimmed: 0.35, age: 0.15 } });
+		const calyx = m.paint(plain(tone('#8c2c46'), tone('#b8566e')), 0.2);
+		m.grain([0, 0, 0.0], 0.075, calyx, 0.6, [0, 0, 1], 8);
+		stamens(m, 8, { count: 24, reach: 0.4, rise: 0.2, width: 0.0055, anther: 0.02, long: 1.4, filament: '#f3c6d2', pollen: '#dc9a2a' });
 	},
-	// Daffodil : six pale yellow tepals around a frilled golden trumpet
-	{
-		seed: 4,
-		rings: [
-			{ count: 3, length: 0.96, width: 0.38, shape: 'oval', base: hex('#f1d44c'), tip: hex('#fbee9a'), grade: [0.1, 0.8], veins: 5, veinDark: 0.07, groove: 0.08, overlap: 0.18 },
-			{ count: 3, length: 0.94, width: 0.38, shape: 'oval', rotate: Math.PI / 3, base: hex('#f3d852'), tip: hex('#fcf0a4'), grade: [0.1, 0.8], veins: 5, veinDark: 0.07, groove: 0.08, overlap: 0.18 },
-			{ count: 13, length: 0.44, width: 0.13, shape: 'round', tipCut: 'round', rotate: 0.2, base: hex('#e88c0c'), tip: hex('#fbc02a'), grade: [0.45, 0.95], crinkle: 0.3, overlap: 0.3, groove: 0.15, jitter: 0.14 }
-		],
-		heart: { radius: 0.2, dark: hex('#b9660a'), light: hex('#e89a1a'), middle: hex('#f2d24a'), middleTo: 0.6, dots: 14 }
+	// Daffodil : six pointed tepals, their frilled trumpet opening toward the eye
+	daffodil: (m) => {
+		const colors = { base: tone('#dcb52a'), tip: tone('#f2df7e'), grade: [0, 0.7], veins: 5, veined: 0.14, fibres: 0.18, age: 0.25 };
+		whorl(m, 9, { count: 3, length: 0.96, width: 0.31, tilt: 0.04, curl: 0.12, cup: 0.35, cupTip: 0.8, shape: 'oval', loose: 0.07, wob: 0.07, twist: 0.12, colors });
+		whorl(m, 10, { count: 3, rotate: Math.PI / 3, length: 0.92, width: 0.29, tilt: 0.1, curl: 0.08, cup: 0.4, cupTip: 0.9, shape: 'oval', loose: 0.07, wob: 0.07, twist: 0.12, z: 0.02, colors });
+		const frill = m.paint((u, v) => {
+			const ridge = Math.cos(u * Math.PI * 22) * 0.5;
+			const c = between(tone('#b5650a'), tone('#f39a10'), smoothstep(0.25, 1, v));
+			return [...c.map((x) => x * (1 + ridge * 0.14 + (hash2(Math.floor(u * 80), Math.floor(v * 30), 3) - 0.5) * 0.06)), ridge * 0.6];
+		}, 0.5);
+		m.grid(160, 26, (i, j) => {
+			const a = i * TAU;
+			const wave = Math.sin(a * 11 + Math.sin(a * 3) * 1.2) * 0.045 + Math.sin(a * 23 + 2) * 0.016;
+			const r = mix(0.11, 0.27, j ** 0.8) + smoothstep(0.75, 1, j) * 0.085 + wave * j ** 5;
+			return [Math.sin(a) * r, Math.cos(a) * r, 0.02 + j * 0.36 - smoothstep(0.8, 1, j) * 0.02 + wave * j ** 4 * 0.7];
+		}, frill, (i, j) => [i * 2 - 1, j]);
+		m.grain([0, 0, 0], 0.13, m.paint(plain(tone('#8c7a14')), 0.1), 0.2, [0, 0, 1], 8);
+		stamens(m, 11, { count: 6, reach: 0.06, rise: 0.2, width: 0.01, anther: 0.02, long: 2.4, filament: '#d8c24a', pollen: '#efc22a', loose: 0.1 });
+		m.tube([[0, 0, 0], [0.01, 0, 0.15], [0, 0.01, 0.3]], 0.014, 0.022, m.paint(plain(tone('#d9d27a')), 0.2), 6);
 	},
-	// Peony : ruffled petals in many rows, pink, a glimpse of gold at the heart
-	{
-		seed: 5,
-		rings: [
-			{ count: 8, length: 0.96, width: 0.42, shape: 'broad', tipCut: 'notch', notch: 0.06, base: hex('#e88bb0'), tip: hex('#f9cfdf'), grade: [0.1, 0.8], crinkle: 0.22, veins: 7, veinDark: 0.06, overlap: 0.34, jitter: 0.12 },
-			{ count: 7, length: 0.82, width: 0.42, shape: 'broad', rotate: 0.32, base: hex('#e680a8'), tip: hex('#f7c5d8'), grade: [0.1, 0.8], crinkle: 0.24, veins: 7, veinDark: 0.06, overlap: 0.36, jitter: 0.14 },
-			{ count: 7, length: 0.68, width: 0.4, shape: 'broad', rotate: 0.74, base: hex('#e375a0'), tip: hex('#f5bbd1'), grade: [0.1, 0.8], crinkle: 0.26, overlap: 0.38, jitter: 0.16 },
-			{ count: 6, length: 0.54, width: 0.4, shape: 'broad', rotate: 0.2, base: hex('#df6a98'), tip: hex('#f2aec8'), grade: [0.1, 0.8], crinkle: 0.28, overlap: 0.4, jitter: 0.18 },
-			{ count: 5, length: 0.4, width: 0.4, shape: 'broad', rotate: 0.6, base: hex('#da5f8f'), tip: hex('#efa0be'), grade: [0.1, 0.8], crinkle: 0.3, overlap: 0.4, jitter: 0.2 },
-			{ count: 5, length: 0.27, width: 0.38, shape: 'broad', rotate: 1.0, base: hex('#d55688'), tip: hex('#ec94b6'), grade: [0.1, 0.8], crinkle: 0.3, overlap: 0.4, jitter: 0.2 }
-		],
-		heart: { radius: 0.09, dark: hex('#d9a31a'), light: hex('#f7d658'), dots: 24 }
+	// Peony : broad guard petals, then a ball of ruffled ones, gold between them
+	peony: (m) => {
+		const colors = { base: tone('#cc3f74'), tip: tone('#f6b3c6'), grade: [0, 0.9], veins: 6, vein: tone('#cf6b90'), veined: 0.16, fibres: 0.16, rim: tone('#fbe0e6'), rimmed: 0.55, age: 0.08 };
+		whorl(m, 12, { count: 8, length: 0.95, width: 0.42, tilt: 0.06, curl: 0.5, cup: 0.6, cupTip: 0.8, shape: 'broad', notch: 0.06, loose: 0.1, wob: 0.09, ruffle: 0.026, colors });
+		whorl(m, 13, { count: 7, rotate: 0.4, length: 0.8, width: 0.36, tilt: 0.3, curl: 0.6, cup: 0.8, cupTip: 1.0, shape: 'broad', notch: 0.08, loose: 0.12, wob: 0.1, ruffle: 0.034, z: 0.03, colors });
+		double(m, 14, { count: 62, length: [0.68, 0.2], width: [0.24, 0.1], tilt: [0.55, 1.45], z: [0.05, 0.16], curl: [0.75, 0.35], cup: [1.0, 1.3], shape: 'wedge', notch: 0.16, toothed: 1.5, teeth: 0.06, ruffle: 0.06, waves: 3, wob: 0.14, loose: 0.2, fine: 0.9, colors, deep: { base: tone('#c23368'), tip: tone('#f29ab4') } });
+		stamens(m, 15, { count: 26, reach: 0.22, rise: 0.3, width: 0.007, anther: 0.016, long: 2, filament: '#e6c86a', pollen: '#e8a81a' });
 	},
-	// Wisteria : a raceme hanging from its stalk, pea flowers in mauve, opening from its top down to buds
-	{
-		seed: 6,
-		stems: [{ points: WISTERIA_STEM, width: 0.016, color: GREEN }],
-		florets: Array.from({ length: 34 }, (_, i) => {
-			const t = i / 33;
-			const [sx, sy] = along(WISTERIA_STEM, 0.08 + t * 0.92);
-			const spread = mix(0.34, 0.03, t ** 0.8);
-			const size = mix(0.2, 0.07, t ** 0.9);
-			const side = (i % 2 ? 1 : -1) * (0.35 + rnd(i, 1) * 0.65);
-			const violet = mix3(hex('#b7a2ee'), hex('#8468d6'), t * 0.8 + rnd(i, 3) * 0.2);
-			return {
-				spec:
-					t > 0.82
-						? budFloret(i, hex('#7b5fd0'), hex('#9b82e2'))
-						: peaFloret(i, mix3(hex('#e9e0fb'), violet, 0.55), mix3(violet, hex('#6a4fc4'), 0.5)),
-				x: sx + side * spread,
-				y: Math.min(sy + (rnd(i, 2) - 0.5) * 0.05, 0.98 - size),
-				size,
-				turn: -side * 0.8 + (rnd(i, 4) - 0.5) * 0.5
-			};
-		})
+	// Wisteria : a raceme hanging from its stalk, pea flowers opening from its top down to buds
+	wisteria: (m) => {
+		const stem = [[0.1, 0.99], [0.07, 0.6], [0.02, 0.1], [-0.03, -0.45], [-0.02, -0.96]];
+		stalk(m, stem, 0.017, 0.007, '#76803e');
+		const kinds = Array.from({ length: 5 }, (_, k) => pea(160 + k, ['#8f78d0', '#8069c8', '#9a86d8', '#7259bd', '#8a70cc'][k]));
+		const bud = Array.from({ length: 3 }, (_, k) => {
+			const b = new Model();
+			b.grain([0, 0.5, 0], 0.3, b.paint(plain(tone('#4f3a96'), tone('#8670cc'), k), 0.3), 1.9, [0.2, 1, 0], 7);
+			b.grain([0, 0.08, 0], 0.17, b.paint(plain(tone('#5d5a3c'), tone('#6d5a78'), k), 0.2), 1.2, [0, 1, 0], 5);
+			return b;
+		});
+		const count = 92;
+		for (let i = count - 1; i >= 0; i--) {
+			const t = i / (count - 1);
+			const p = along(stem, 0.05 + t * 0.94);
+			const a = i * GOLDEN;
+			const spread = mix(0.25, 0.018, t ** 0.85);
+			const side = Math.sin(a);
+			const front = Math.cos(a);
+			const size = mix(0.15, 0.055, t ** 0.9) * (0.9 + rnd(i, 4) * 0.2);
+			const at = [p.x + side * spread, Math.min(p.y - Math.abs(side) * spread * 0.12, 0.88), front * spread * 0.8];
+			m.tube([[p.x, p.y + 0.03, 0], [p.x + side * spread * 0.5, at[1] + 0.035, at[2] * 0.6], at], 0.005, 0.004, m.paint(plain(tone('#8a7a8c')), 0.2), 4);
+			m.add(t > 0.76 ? bud[i % 3] : kinds[i % 5], { at, size: t > 0.76 ? size * 0.8 : size, turn: t > 0.76 ? Math.PI - side * 0.9 : -side * 0.7 + around(i, 5, 0.3), lean: [side * 0.7, 0.1], tint: Array(3).fill(mix(1.12, 0.85, t)) });
+		}
 	},
 	// ----- Summer -----
-	// Hydrangea : a round head of small four-petalled florets, blue turning to mauve across it ; darker between them
-	// and toward its rim (a ball, seen from above)
-	{
-		seed: 7,
-		shade: 0.3,
-		florets: spiral(110, 0.8, (fx, fy, i) => {
-			// (one colour sliding into the next across the head, each floret a touch its own)
-			const across = clamp(0.5 + fx * 0.45 + fy * 0.25 + (rnd(i, 8) - 0.5) * 0.35);
-			const base = mix3(hex('#c4d2f6'), hex('#dccdf2'), across);
-			const tip = mix3(hex('#7397e6'), hex('#a488dc'), across);
-			const rim = Math.hypot(fx, fy) / 0.8;
-			return {
-				spec: hydrangeaFloret(i * 1.37, base, tip),
-				x: fx,
-				y: fy,
-				size: 0.125 + rnd(i, 5) * 0.025,
-				tone: (1 - 0.34 * rim ** 2.2) * (0.9 + rnd(i, 6) * 0.14)
-			};
-		})
+	// Hydrangea : a ball of four-sepalled florets, blue sliding to mauve
+	hydrangea: (m) => {
+		const kinds = Array.from({ length: 12 }, (_, k) => {
+			const f = new Model();
+			const t = (k % 6) / 5;
+			whorl(f, 170 + k, { count: 4, rotate: k, length: 0.94, width: 0.52, tilt: 0.08, curl: 0.14, cup: 0.25, cupTip: 0.4, shape: 'round', loose: 0.1, wob: 0.14, ruffle: 0.02, fine: 0.5, colors: { base: between(tone('#b9c6e2'), tone('#cdb9de'), t), tip: between(tone('#4f72c4'), tone('#8463b8'), t), grade: [-0.1, 0.65], veins: 3, veined: 0.22, fibres: 0.14, rim: between(tone('#8ba4dc'), tone('#b79ad6'), t), rimmed: 0.35 } });
+			f.grain([0, 0, 0.06], 0.1, f.paint(plain(tone('#8fa2cc'), tone('#dfe6ee'), k), 0.1), 0.9, [0, 0, 1], 6);
+			return f;
+		});
+		const count = 118;
+		m.grain([0, 0, -0.2], 0.66, m.paint(plain(tone('#27335c')), 0), 0.7, [0, 0, 1], 18);
+		for (let i = 0; i < count; i++) {
+			const share = Math.sqrt((i + 0.5) / count);
+			const a = i * GOLDEN + around(i, 31, 0.1);
+			const r = Math.sin(share * 1.5) * (0.8 + around(i, 39, 0.05));
+			const z = Math.cos(share * 1.5) * 0.56 + around(i, 32, 0.07);
+			const across = clamp(0.5 + Math.sin(a) * r * 0.5 + Math.cos(a) * r * 0.25 + around(i, 33, 0.22));
+			m.add(kinds[Math.round(across * 5) + (i % 2) * 6], { at: [Math.sin(a) * r, Math.cos(a) * r, z], size: 0.155 + rnd(i, 34) * 0.045, turn: rnd(i, 35) * TAU, lean: [Math.sin(a) * share * 0.85 + around(i, 37, 0.25), Math.cos(a) * share * 0.85 + around(i, 38, 0.25)], tint: Array(3).fill(0.88 + rnd(i, 36) * 0.24) });
+		}
 	},
-	// Rose : a spiral of broad petals, each a little deeper toward the heart
-	{
-		seed: 8,
-		rings: [
-			{ count: 5, length: 0.96, width: 0.6, shape: 'broad', tipCut: 'round', base: hex('#f0a7b8'), tip: hex('#f8cdd6'), grade: [0.2, 0.95], veins: 9, veinDark: 0.05, overlap: 0.42, groove: 0, crinkle: 0.08 },
-			{ count: 5, length: 0.8, width: 0.6, shape: 'broad', tipCut: 'round', rotate: 0.63, base: hex('#eb93a8'), tip: hex('#f5bcc8'), grade: [0.2, 0.95], overlap: 0.44, groove: 0, crinkle: 0.08 },
-			{ count: 5, length: 0.64, width: 0.6, shape: 'broad', tipCut: 'round', rotate: 1.26, base: hex('#e57f98'), tip: hex('#f2a9b9'), grade: [0.2, 0.95], overlap: 0.46, groove: 0 },
-			{ count: 5, length: 0.5, width: 0.56, shape: 'broad', tipCut: 'round', rotate: 1.89, base: hex('#df6c89'), tip: hex('#ee97aa'), grade: [0.2, 0.95], overlap: 0.48, groove: 0 },
-			{ count: 5, length: 0.36, width: 0.54, shape: 'broad', tipCut: 'round', rotate: 2.52, base: hex('#d75a7a'), tip: hex('#e9859c'), grade: [0.2, 0.95], overlap: 0.5, groove: 0 },
-			{ count: 5, length: 0.22, width: 0.5, shape: 'broad', tipCut: 'round', rotate: 3.15, base: hex('#cc4a6c'), tip: hex('#e2738d'), grade: [0.2, 0.95], overlap: 0.5, groove: 0 }
-		],
-		heart: { radius: 0.05, dark: hex('#b83a5c'), light: hex('#d9607e'), dots: 6 }
+	// Rose : its petals on their spiral, rolled back at their rim, closed over its heart
+	rose: (m) => {
+		const colors = { base: tone('#e9b0a0'), middle: tone('#e58fa0'), tip: tone('#f0b3bf'), grade: [0, 1], veins: 7, veined: 0.1, fibres: 0.12, rim: tone('#f9d6da'), rimmed: 0.5, age: 0.12 };
+		double(m, 18, { count: 13, length: [0.9, 0.7], width: [0.52, 0.42], tilt: [0.1, 0.62], z: [0, 0.08], curl: [0.2, 0.42], cup: [0.45, 1.2], cupTip: [0.3, 0.8], shape: 'broad', round: 0.04, notch: 0.02, edge: -0.12, ruffle: 0.014, wob: 0.07, colors, deep: { base: tone('#d97a88'), tip: tone('#e890a4') } });
+		double(m, 19, { count: 19, length: [0.66, 0.4], width: [0.38, 0.13], tilt: [0.75, 1.45], z: [0.1, 0.2], curl: [0.55, 0.3], cup: [1.6, 2.6], cupTip: [1.1, 2.4], shape: 'broad', round: 0.05, edge: -0.3, ruffle: 0.012, wob: 0.06, loose: 0.07, colors: { ...colors, base: tone('#cf5f74'), middle: tone('#dc7388'), tip: tone('#ea96a8') }, deep: { base: tone('#a83250'), tip: tone('#d4627c') } });
 	},
-	// Lavender : three stems, their spikes of small violet flowers in whorls
-	{
-		seed: 9,
-		stems: LAVENDER_STEMS.map(({ points }) => ({ points, width: 0.013, color: hex('#8a9a78') })),
-		florets: LAVENDER_STEMS.flatMap(({ points, from }, s) =>
-			Array.from({ length: 22 }, (_, i) => {
-				const t = from + (i / 21) * (1 - from);
-				const [sx, sy] = along(points, t);
-				const side = (i % 2 ? 1 : -1) * (0.3 + rnd(i + s * 40, 1) * 0.7);
-				const taper = Math.sin(Math.PI * clamp((i + 2) / 25)) ** 0.6;
-				return {
-					spec: budFloret(
-						i + s * 40,
-						mix3(hex('#6f55b8'), hex('#8468cc'), rnd(i + s * 40, 2)),
-						mix3(hex('#a78fe4'), hex('#c2b0f0'), rnd(i + s * 40, 3))
-					),
-					x: sx + side * 0.055 * taper,
-					y: sy,
-					size: 0.062 + 0.035 * taper,
-					turn: rnd(i + s * 40, 4) * 6
-				};
-			})
-		)
+	// Lavender : three spikes, whorl over whorl of grey-violet calyces, small lipped flowers open among them
+	lavender: (m) => {
+		const stems = [
+			{ points: [[0, -0.99], [-0.06, -0.3], [-0.2, 0.3], [-0.4, 0.9]], from: 0.44 },
+			{ points: [[0, -0.99], [0.04, -0.2], [0.1, 0.4], [0.14, 0.95]], from: 0.38 },
+			{ points: [[0, -0.99], [0.12, -0.35], [0.36, 0.2], [0.62, 0.74]], from: 0.47 }
+		];
+		const { calyx, open } = labiate();
+		stems.forEach(({ points, from }, s) => {
+			stalk(m, points, 0.011, 0.006, '#7d8c62', s);
+			for (const side of [-1, 1]) {
+				const p = along(points, 0.2 + s * 0.04);
+				blade(m, 200 + s * 2 + side, [p.x, p.y, 0.01], p.way + side * 0.35, 0.34, 0.016, '#8d9c78');
+			}
+			const rows = 11;
+			for (let r = 0; r < rows; r++) {
+				const t = r ? mix(from + 0.1, 0.99, (r - 1) / (rows - 2)) : from;
+				const p = along(points, t);
+				const full = Math.sin(Math.PI * clamp((r + 2.2) / (rows + 2.4))) ** 0.6;
+				for (let k = 0; k < 11; k++) {
+					const a = (k / 11) * TAU + r * 0.5;
+					const own = s * 1000 + r * 20 + k;
+					const way = p.way + Math.sin(a) * (0.85 - r * 0.03) + around(own, 41, 0.15);
+					const at = [p.x + Math.cos(p.way) * Math.sin(a) * 0.016, p.y - Math.sin(p.way) * Math.sin(a) * 0.016 + around(own, 42, 0.012), Math.cos(a) * 0.02];
+					m.add((rnd(own, 43) < 0.3 ? open : calyx)[own % 4], { at, size: 0.088 * full * (0.85 + rnd(own, 44) * 0.3), turn: -way, lean: [0, Math.cos(a) * 0.7], tint: Array(3).fill(0.85 + rnd(own, 45) * 0.35) });
+				}
+			}
+		});
 	},
-	// Dahlia : rows upon rows of cupped, pointed petals, set like scales ; coral to gold
-	{
-		seed: 10,
-		rings: [
-			{ count: 13, length: 0.96, width: 0.19, shape: 'oval', base: hex('#ea5a3a'), tip: hex('#f8a94a'), grade: [0.2, 0.95], groove: 0.22, overlap: 0.3, jitter: 0.04 },
-			{ count: 13, length: 0.84, width: 0.19, shape: 'oval', rotate: Math.PI / 13, base: hex('#e85238'), tip: hex('#f69e46'), grade: [0.2, 0.95], groove: 0.22, overlap: 0.32, jitter: 0.04 },
-			{ count: 13, length: 0.72, width: 0.18, shape: 'oval', base: hex('#e44a38'), tip: hex('#f49242'), grade: [0.2, 0.95], groove: 0.22, overlap: 0.34, jitter: 0.04 },
-			{ count: 11, length: 0.6, width: 0.18, shape: 'oval', rotate: Math.PI / 11, base: hex('#de4238'), tip: hex('#f0843e'), grade: [0.2, 0.95], groove: 0.22, overlap: 0.36, jitter: 0.04 },
-			{ count: 9, length: 0.48, width: 0.18, shape: 'oval', base: hex('#d63a38'), tip: hex('#ea763c'), grade: [0.2, 0.95], groove: 0.22, overlap: 0.38, jitter: 0.04 },
-			{ count: 8, length: 0.36, width: 0.17, shape: 'oval', rotate: Math.PI / 8, base: hex('#cc3238'), tip: hex('#e2683a'), grade: [0.2, 0.95], groove: 0.22, overlap: 0.4 },
-			{ count: 6, length: 0.24, width: 0.17, shape: 'oval', base: hex('#c02c38'), tip: hex('#d85a38'), grade: [0.2, 0.95], groove: 0.22, overlap: 0.4 }
-		],
-		heart: { radius: 0.08, dark: hex('#a8242e'), light: hex('#d0503a'), dots: 12 }
+	// Dahlia : rows of petals rolled into quills, on their spiral, coral to gold
+	dahlia: (m) => {
+		const colors = { base: tone('#c22c1c'), tip: tone('#f7a552'), grade: [0.05, 0.95], veins: 3, veined: 0.22, fibres: 0.2, rim: tone('#f6b460'), rimmed: 0.35, age: 0.08 };
+		double(m, 21, { count: 110, length: [0.95, 0.16], width: [0.125, 0.06], tilt: [0.02, 1.35], z: [0, 0.3], curl: [0.22, 0.35], cup: [1.5, 2.1], cupTip: [0.7, 2.0], shape: 'oval', wob: 0.03, loose: 0.05, fine: 0.7, fall: 1, close: 1.15, colors, deep: { base: tone('#9e1a1e'), tip: tone('#e2603a') } });
 	},
-	// Lotus : pointed petals in three rows, white flushed with pink at their tips, the golden seed head
-	{
-		seed: 11,
-		rings: [
-			{ count: 8, length: 0.96, width: 0.3, shape: 'oval', base: hex('#fdf3f5'), tip: hex('#ec7aa4'), grade: [0.4, 1.02], veins: 7, veinDark: 0.12, veinColor: hex('#e88aae'), groove: 0.06, overlap: 0.2, jitter: 0.06 },
-			{ count: 8, length: 0.78, width: 0.28, shape: 'oval', rotate: Math.PI / 8, base: hex('#fef6f6'), tip: hex('#f08fb2'), grade: [0.4, 1.02], veins: 7, veinDark: 0.12, veinColor: hex('#e88aae'), groove: 0.06, overlap: 0.22 },
-			{ count: 6, length: 0.58, width: 0.26, shape: 'oval', rotate: 0.2, base: hex('#fff8f6'), tip: hex('#f4a4c0'), grade: [0.4, 1.02], veins: 5, veinDark: 0.1, veinColor: hex('#e88aae'), overlap: 0.24 }
-		],
-		stamens: { count: 30, length: 0.32, color: hex('#f3d868'), tip: hex('#f0b81e') },
-		heart: { radius: 0.19, dark: hex('#9aa83a'), light: hex('#e9d75a'), middle: hex('#d6c84a'), rim: hex('#e8c02a'), dots: 12 }
-	},
-	// Sunflower : two rows of golden rays around a broad dark heart of florets, gold at its rim
-	{
-		seed: 12,
-		rings: [
-			{ count: 19, length: 0.97, width: 0.13, shape: 'oval', base: hex('#f0a000'), tip: hex('#ffd21e'), grade: [0.35, 0.95], veins: 3, veinDark: 0.1, groove: 0.1, jitter: 0.08, lean: 0.14 },
-			{ count: 19, length: 0.88, width: 0.13, shape: 'oval', rotate: Math.PI / 19, base: hex('#eb9600'), tip: hex('#fcc81a'), grade: [0.35, 0.95], veins: 3, veinDark: 0.1, groove: 0.1, jitter: 0.08, lean: 0.14 }
-		],
-		heart: { radius: 0.47, dark: hex('#2a180a'), light: hex('#7c4c16'), middle: hex('#4a3410'), middleTo: 0.55, rim: hex('#b0781a'), dots: 62 }
+	lotus: null,
+	// Sunflower : two rows of rays, creased and uneven, around its dark seeds in their spirals
+	sunflower: (m) => {
+		const colors = { base: tone('#c86c04'), tip: tone('#f5b80c'), grade: [0, 0.6], veins: 4, veined: 0.26, fibres: 0.24, age: 0.25 };
+		whorl(m, 22, { count: 21, from: 0.36, length: 0.6, width: 0.092, tilt: -0.02, curl: 0.1, cup: 0.9, cupTip: 1.2, shape: 'oval', loose: 0.16, wob: 0.1, twist: 0.1, fine: 0.8, colors });
+		whorl(m, 23, { count: 20, rotate: 0.15, from: 0.36, length: 0.52, width: 0.088, tilt: 0.16, curl: 0.12, cup: 1, cupTip: 1.3, shape: 'oval', loose: 0.18, wob: 0.1, twist: 0.12, z: 0.03, fine: 0.8, colors });
+		heart(m, 24, { count: 620, radius: 0.43, size: 0.0155, z: 0.08, rise: 0.05, hollow: 0.05, inner: '#3d3a12', outer: '#4a260c', long: 1.9 });
+		const dust = m.paint(plain(tone('#a8640a'), tone('#f0aa18')), 0.1);
+		for (let i = 0; i < 210; i++) {
+			const r = 0.43 * Math.sqrt(0.56 + 0.46 * rnd(i, 51));
+			const a = rnd(i, 52) * TAU;
+			m.grain([Math.sin(a) * r, Math.cos(a) * r, 0.105 + rnd(i, 53) * 0.02], 0.0105, dust, 1.8, [Math.sin(a) * 0.5, Math.cos(a) * 0.5, 1], 4);
+		}
 	},
 	// ----- Autumn -----
-	// Chrysanthemum : a cushion of narrow incurved petals, rust to gold
-	{
-		seed: 13,
-		rings: [
-			{ count: 26, length: 0.96, width: 0.085, shape: 'strap', tipCut: 'round', base: hex('#9c3414'), tip: hex('#e2842a'), grade: [0.3, 1], groove: 0.2, jitter: 0.12, lean: 0.12 },
-			{ count: 24, length: 0.82, width: 0.085, shape: 'strap', tipCut: 'round', rotate: 0.12, base: hex('#a63c16'), tip: hex('#e68e2c'), grade: [0.3, 1], groove: 0.2, jitter: 0.12, lean: 0.12 },
-			{ count: 21, length: 0.67, width: 0.085, shape: 'strap', tipCut: 'round', rotate: 0.3, base: hex('#b04618'), tip: hex('#ea9a30'), grade: [0.3, 1], groove: 0.2, jitter: 0.14, lean: 0.14 },
-			{ count: 17, length: 0.52, width: 0.085, shape: 'strap', tipCut: 'round', rotate: 0.05, base: hex('#cc6220'), tip: hex('#f4b83e'), grade: [0.3, 1], groove: 0.2, jitter: 0.16, lean: 0.16 },
-			{ count: 13, length: 0.37, width: 0.08, shape: 'strap', tipCut: 'round', rotate: 0.4, base: hex('#d46e24'), tip: hex('#f6c248'), grade: [0.3, 1], groove: 0.2, jitter: 0.18, lean: 0.18 },
-			{ count: 9, length: 0.22, width: 0.075, shape: 'strap', tipCut: 'round', rotate: 0.2, base: hex('#da7a28'), tip: hex('#f8cc52'), grade: [0.3, 1], groove: 0.2, jitter: 0.2, lean: 0.2 }
-		],
-		heart: { radius: 0.06, dark: hex('#a8a02a'), light: hex('#e0d04a'), dots: 14 }
+	// Chrysanthemum : a cushion of long petals curling in over its heart, rust outside, gold within
+	chrysanthemum: (m) => {
+		const colors = { base: tone('#97300f'), tip: tone('#e58a2a'), grade: [0.05, 0.95], veins: 2, veined: 0.22, fibres: 0.16, rim: tone('#eba23c'), rimmed: 0.3 };
+		double(m, 25, { count: 190, length: [0.96, 0.2], width: [0.062, 0.032], tilt: [0.0, 1.35], z: [0, 0.3], curl: [0.45, 0.8], cup: [1.3, 1.9], shape: 'strap', wob: 0.06, loose: 0.1, fine: 0.5, fall: 0.95, close: 1.1, colors, deep: { base: tone('#bb5c1a'), tip: tone('#f2bb48') } });
 	},
-	// Cosmos : eight broad pink petals, toothed, grooved
-	{
-		seed: 14,
-		rings: [
-			{ count: 8, length: 0.95, width: 0.36, shape: 'wedge', tipCut: 'teeth', teeth: 1.5, notch: 0.09, base: hex('#f3c4dc'), tip: hex('#e0609a'), grade: [0.1, 0.75], veins: 4, veinDark: 0.1, groove: 0.06, overlap: 0.18 }
-		],
-		heart: { ...YELLOW_HEART, radius: 0.17 }
+	// Cosmos : eight pleated petals, toothed, silky
+	cosmos: (m) => {
+		const colors = { base: tone('#a8386e'), middle: tone('#d978a6'), tip: tone('#dd85af'), grade: [0, 0.8], veins: 6, vein: tone('#a83a74'), veined: 0.3, fibres: 0.2, rim: tone('#efb6cf'), rimmed: 0.3, age: 0.1 };
+		whorl(m, 26, { count: 8, from: 0.05, length: 0.9, width: 0.3, tilt: 0.06, curl: 0.06, cup: 0.35, cupTip: 0.25, shape: 'wedge', teeth: 0.06, toothed: 1.5, loose: 0.07, wob: 0.06, ruffle: 0.012, colors });
+		heart(m, 27, { count: 90, radius: 0.12, size: 0.0125, z: 0.05, rise: 0.06, ...YELLOW, long: 2.2 });
 	},
-	// Japanese anemone : rounded petals of a clear rose, deeper toward their tips and along their veins, each its own
-	// (never a pale wash) ; a wide ring of golden stamens around a green button
-	{
-		seed: 15,
-		rings: [
-			{ count: 5, length: 0.96, width: 0.44, shape: 'broad', tipCut: 'notch', notch: 0.04, base: hex('#f3bcd0'), tip: hex('#d9689c'), grade: [0.05, 0.85], veins: 5, veinDark: 0.2, veinColor: hex('#b8457c'), overlap: 0.16, groove: 0.09, jitter: 0.12 },
-			{ count: 3, length: 0.74, width: 0.42, shape: 'broad', tipCut: 'notch', notch: 0.04, rotate: 0.55, base: hex('#f7cfdd'), tip: hex('#e283ae'), grade: [0.05, 0.85], veins: 5, veinDark: 0.16, veinColor: hex('#c05488'), overlap: 0.1, groove: 0.08, jitter: 0.12 }
-		],
-		heart: { radius: 0.2, dark: hex('#c98a0c'), light: hex('#fbd338'), middle: hex('#7fae3c'), middleTo: 0.55, dots: 40 }
+	// Japanese anemone : rounded petals, clear rose, around a wide ring of golden stamens and a green button
+	anemone: (m) => {
+		const colors = { base: tone('#c9608c'), tip: tone('#e6a3bf'), grade: [0, 0.8], veins: 5, vein: tone('#b04a7c'), veined: 0.3, fibres: 0.16, rim: tone('#f4cddb'), rimmed: 0.35, age: 0.15 };
+		whorl(m, 28, { count: 5, length: 0.94, width: 0.42, tilt: 0.08, curl: 0.4, cup: 0.5, cupTip: 0.8, shape: 'broad', notch: 0.03, loose: 0.1, wob: 0.09, ruffle: 0.014, colors });
+		whorl(m, 29, { count: 3, rotate: 0.55, length: 0.8, width: 0.36, tilt: 0.24, curl: 0.4, cup: 0.6, cupTip: 0.9, shape: 'broad', notch: 0.03, loose: 0.1, wob: 0.09, ruffle: 0.014, z: 0.025, colors });
+		stamens(m, 30, { count: 90, reach: 0.24, rise: 0.14, width: 0.005, anther: 0.0165, long: 1.6, filament: '#e8dca0', pollen: '#eaa414', from: 0.07 });
+		heart(m, 31, { count: 60, radius: 0.085, size: 0.012, z: 0.12, rise: 0.06, inner: '#6f8c2c', outer: '#a3b84a' });
 	},
-	// Aster : two rows of fine violet rays around a golden heart
-	{
-		seed: 16,
-		rings: [
-			{ count: 34, length: 0.95, width: 0.05, shape: 'strap', tipCut: 'round', base: hex('#7f62d0'), tip: hex('#a88ce8'), grade: [0.2, 0.9], jitter: 0.12 },
-			{ count: 28, length: 0.8, width: 0.05, shape: 'strap', tipCut: 'round', rotate: 0.1, base: hex('#8a6ed8'), tip: hex('#b49aee'), grade: [0.2, 0.9], jitter: 0.12 }
-		],
-		heart: { ...YELLOW_HEART, radius: 0.24, dots: 40 }
+	// Aster : fine violet rays, each its own, around a golden heart
+	aster: (m) => {
+		const colors = { base: tone('#6a4cb4'), tip: tone('#9a7fd6'), grade: [0, 0.8], veins: 2, veined: 0.22, fibres: 0.14 };
+		whorl(m, 32, { count: 30, from: 0.12, length: 0.82, width: 0.052, tilt: 0.02, curl: 0.05, cup: 0.9, shape: 'strap', loose: 0.1, wob: 0.07, fine: 0.5, colors });
+		whorl(m, 33, { count: 26, rotate: 0.1, from: 0.12, length: 0.7, width: 0.05, tilt: 0.14, curl: 0.05, cup: 0.9, shape: 'strap', loose: 0.12, wob: 0.07, z: 0.02, fine: 0.5, colors });
+		heart(m, 34, { count: 150, radius: 0.19, size: 0.014, z: 0.05, rise: 0.07, ...YELLOW, long: 1.9 });
 	},
-	// Nerine : an umbel of spidery flowers, vivid pink, their petals narrow and waved, long stamens
-	{
-		seed: 17,
-		florets: [
-			...Array.from({ length: 6 }, (_, i) => {
-				const a = (i / 6) * Math.PI * 2 + 0.3;
-				return {
-					spec: { ...NERINE, seed: 17 + i },
-					x: Math.sin(a) * 0.48,
-					y: Math.cos(a) * 0.48,
-					size: 0.5,
-					turn: a * 1.7,
-					tone: 0.92 + rnd(i, 9) * 0.1
-				};
-			}),
-			{ spec: { ...NERINE, seed: 29 }, x: 0.02, y: -0.03, size: 0.5, turn: 0.4 }
-		]
+	// Nerine : an umbel of flowers with narrow petals, waved and rolled back, long stamens
+	nerine: (m) => {
+		const one = (seed) => {
+			const f = new Model();
+			whorl(f, seed, { count: 6, length: 0.95, width: 0.085, tilt: 0.75, curl: -1.6, cup: 0.7, cupTip: 0.4, shape: 'strap', ruffle: 0.035, waves: 4, loose: 0.1, wob: 0.06, fine: 0.8, colors: { base: tone('#e88aae'), tip: tone('#d32a70'), grade: [0, 0.7], veins: 1, stripe: { color: tone('#a3164e'), width: 0.22, to: 0.85, strength: 0.5 }, veined: 0.1, rim: tone('#ee7aa8'), rimmed: 0.4 } });
+			stamens(f, seed + 40, { count: 7, reach: 0.62, rise: 0.55, width: 0.011, anther: 0.03, long: 2, filament: '#ee8fb2', pollen: '#5c2038', loose: 0.2 });
+			return f;
+		};
+		for (let i = 0; i < 8; i++) {
+			const a = i ? (i / 7) * TAU + 0.3 : 0;
+			const r = i ? 0.46 : 0.02;
+			const at = [Math.sin(a) * r, Math.cos(a) * r, i ? 0.1 + (i % 2) * 0.05 : 0.22];
+			m.tube([[0, 0, -0.12], [at[0] * 0.6, at[1] * 0.6, at[2] * 0.4], at], 0.014, 0.011, m.paint(plain(tone('#7d7a3c'), tone('#a8744e'), i), 0.1), 6);
+			m.add(one(350 + i), { at, size: 0.46, turn: rnd(i, 61) * TAU, lean: [Math.sin(a) * (i ? 0.75 : 0), Math.cos(a) * (i ? 0.75 : 0)] });
+		}
 	},
 	// ----- Winter -----
-	// Hellebore : five broad sepals, greenish white flushed with plum and freckled, a crown of pale stamens
-	{
-		seed: 18,
-		rings: [
-			{ count: 5, length: 0.95, width: 0.54, shape: 'broad', tipCut: 'round', base: hex('#b9c88a'), tip: hex('#f1ead9'), grade: [0.12, 0.5], veins: 7, veinDark: 0.12, veinColor: hex('#b0668a'), overlap: 0.32, groove: 0.03, jitter: 0.08, speckle: { color: hex('#8a2f5c'), to: 0.62, scale: 34 } }
-		],
-		stamens: { count: 26, length: 0.3, color: hex('#e9e2a8'), tip: hex('#f4ecc0') },
-		heart: { radius: 0.13, dark: hex('#9ab04a'), light: hex('#d6dc8a'), middle: hex('#86a83e'), dots: 16 }
+	// Hellebore : five broad sepals, greenish cream, freckled with plum ; its crown of nectaries and stamens
+	hellebore: (m) => {
+		const colors = { base: tone('#8f9e56'), tip: tone('#e9dfc8'), grade: [0, 0.45], veins: 6, vein: tone('#a8627c'), veined: 0.32, freckles: { color: tone('#75203f'), to: 0.72, scale: 24 }, rim: tone('#d3a3ac'), rimmed: 0.45, age: 0.25, fibres: 0.1 };
+		whorl(m, 36, { count: 5, length: 0.94, width: 0.5, tilt: 0.1, curl: 0.4, cup: 0.5, cupTip: 0.75, shape: 'broad', loose: 0.08, wob: 0.08, ruffle: 0.01, colors });
+		whorl(m, 37, { count: 12, length: 0.17, width: 0.035, tilt: 0.4, curl: 0.5, cup: 2, shape: 'spoon', loose: 0.1, z: 0.02, fine: 0.4, colors: { base: tone('#6f8c2c'), tip: tone('#b5bf5a'), veins: 1 } });
+		stamens(m, 38, { count: 60, reach: 0.25, rise: 0.17, width: 0.006, anther: 0.017, long: 1.7, filament: '#e2dfae', pollen: '#e9dc98' });
+		for (let i = 0; i < 4; i++) m.tube([[0, 0, 0], [Math.sin(i * 1.57) * 0.03, Math.cos(i * 1.57) * 0.03, 0.14], [Math.sin(i * 1.57) * 0.06, Math.cos(i * 1.57) * 0.06, 0.25]], 0.022, 0.008, m.paint(plain(tone('#7d9a3c'), tone('#b06a80')), 0.2), 6);
 	},
-	// Camellia : a formal double, its rounded petals laid like tiles to the very middle ; deep pink
-	{
-		seed: 19,
-		rings: [
-			{ count: 8, length: 0.96, width: 0.42, shape: 'broad', tipCut: 'notch', notch: 0.04, base: hex('#d53c62'), tip: hex('#ee7f97'), grade: [0.3, 1], veins: 7, veinDark: 0.05, overlap: 0.36, groove: 0, jitter: 0.04 },
-			{ count: 8, length: 0.82, width: 0.42, shape: 'broad', rotate: Math.PI / 8, base: hex('#d23860'), tip: hex('#ec7892'), grade: [0.3, 1], overlap: 0.38, groove: 0, jitter: 0.04 },
-			{ count: 7, length: 0.68, width: 0.42, shape: 'broad', rotate: 0.1, base: hex('#ce345c'), tip: hex('#e9708c'), grade: [0.3, 1], overlap: 0.4, groove: 0, jitter: 0.04 },
-			{ count: 6, length: 0.55, width: 0.44, shape: 'broad', rotate: 0.5, base: hex('#c93058'), tip: hex('#e56886'), grade: [0.3, 1], overlap: 0.42, groove: 0 },
-			{ count: 5, length: 0.42, width: 0.46, shape: 'broad', rotate: 0.2, base: hex('#c32c54'), tip: hex('#e06080'), grade: [0.3, 1], overlap: 0.44, groove: 0 },
-			{ count: 6, length: 0.3, width: 0.44, shape: 'broad', rotate: 0.7, base: hex('#bc2850'), tip: hex('#da587a'), grade: [0.3, 1], overlap: 0.46, groove: 0 },
-			{ count: 5, length: 0.18, width: 0.46, shape: 'broad', rotate: 0.3, base: hex('#b4244c'), tip: hex('#d25074'), grade: [0.3, 1], overlap: 0.46, groove: 0 }
-		]
+	// Camellia : a formal double, its rounded petals laid one over the next to the very middle
+	camellia: (m) => {
+		const colors = { base: tone('#a81a3c'), tip: tone('#dc5872'), grade: [0.1, 1], veins: 6, veined: 0.13, fibres: 0.12, rim: tone('#ee8c9c'), rimmed: 0.4, age: 0.1 };
+		double(m, 39, { count: 46, length: [0.95, 0.16], width: [0.36, 0.085], tilt: [0.04, 1.15], z: [0, 0.22], curl: [0.2, 0.45], cup: [0.5, 1.5], cupTip: [0.35, 1.3], shape: 'broad', notch: 0.025, ruffle: 0.006, wob: 0.045, loose: 0.04, fall: 0.95, close: 1.2, colors, deep: { base: tone('#961432'), tip: tone('#cc3f5c') } });
 	},
-	// Snowdrop : three long white outer tepals, three short inner ones tipped with green
-	{
-		seed: 20,
-		rings: [
-			{ count: 3, length: 0.96, width: 0.36, shape: 'oval', base: hex('#f2f4ea'), tip: hex('#fefefb'), grade: [0, 0.5], veins: 7, veinDark: 0.06, veinColor: hex('#c8d4b8'), groove: 0.06, jitter: 0.04 },
-			{ count: 3, length: 0.38, width: 0.3, shape: 'round', tipCut: 'notch', notch: 0.2, rotate: Math.PI / 3, base: hex('#fbfcf6'), tip: hex('#74b052'), grade: [0.62, 0.9], veins: 5, veinDark: 0.12, veinColor: hex('#7ab05a'), jitter: 0.04 }
-		],
-		heart: { radius: 0.1, dark: hex('#d9a81c'), light: hex('#f6d954'), dots: 12 }
+	// Snowdrop : three long outer tepals, spoon-like, three short inner ones marked with green
+	snowdrop: (m) => {
+		whorl(m, 40, { count: 3, length: 0.95, width: 0.33, tilt: 0.14, curl: 0.45, cup: 1.0, cupTip: 1.3, shape: 'spoon', loose: 0.06, wob: 0.05, colors: { base: tone('#c9d2b4'), tip: tone('#f1f2ea'), grade: [0, 0.4], veins: 5, vein: tone('#bcc9a8'), veined: 0.3, fibres: 0.08, age: 0.1 } });
+		whorl(m, 41, { count: 3, rotate: Math.PI / 3, length: 0.42, width: 0.18, tilt: 0.6, curl: 0.4, cup: 1.1, shape: 'broad', notch: 0.24, loose: 0.04, z: 0.03, colors: { base: tone('#e4e9d8'), tip: tone('#4d8a2c'), grade: [0.5, 0.82], veins: 4, vein: tone('#6f9a48'), veined: 0.3, rim: tone('#eef2e4'), rimmed: 0.75 } });
+		stamens(m, 42, { count: 6, reach: 0.05, rise: 0.2, width: 0.01, anther: 0.022, long: 2.8, filament: '#e2d88a', pollen: '#e09a14', loose: 0.1 });
 	},
-	// Cyclamen : five petals swept back and twisted, magenta, a darker ring at their mouth
-	{
-		seed: 21,
-		rings: [
-			{ count: 5, length: 0.95, width: 0.3, shape: 'oval', twist: 0.75, base: hex('#e0559a'), tip: hex('#f6b4d2'), grade: [0.25, 1], veins: 3, veinDark: 0.1, veinColor: hex('#c0387e'), groove: 0.05, overlap: 0.16, jitter: 0.08, blotch: { color: hex('#7a1650'), to: 0.36 } }
-		],
-		heart: { radius: 0.1, dark: hex('#5a1040'), light: hex('#a83a78'), middle: hex('#f0d9a0'), dots: 10 }
+	// Cyclamen : five petals swept back and twisted, magenta, darker at their mouth
+	cyclamen: (m) => {
+		whorl(m, 43, { count: 5, from: 0.07, length: 0.92, width: 0.25, tilt: 0.75, curl: -0.95, cup: 0.6, cupTip: 0.8, twist: 0.95, shape: 'oval', loose: 0.1, wob: 0.07, ruffle: 0.014, colors: { base: tone('#b42a70'), tip: tone('#e794bd'), grade: [0.1, 0.95], veins: 4, vein: tone('#b03878'), veined: 0.26, fibres: 0.16, blotch: { color: tone('#5c0c36'), to: 0.26 } } });
+		const mouth = m.paint(plain(tone('#8c1c54'), tone('#c94a8c')), 0.3);
+		m.grid(60, 8, (i, j) => {
+			const a = i * TAU;
+			const r = mix(0.11, 0.085, j) + Math.sin(a * 5) * 0.012;
+			return [Math.sin(a) * r, Math.cos(a) * r, 0.04 + j * 0.1];
+		}, mouth, (i, j) => [i * 2 - 1, j]);
+		m.grain([0, 0, 0.02], 0.1, m.paint(plain(tone('#3c0824')), 0), 0.3, [0, 0, 1], 8);
+		m.tube([[0, 0, 0], [0, 0, 0.1], [0.01, 0, 0.18]], 0.014, 0.01, m.paint(plain(tone('#e6c08a')), 0.2), 5);
 	},
-	// Winter jasmine : a bare green twig, arching, its small yellow stars
-	{
-		seed: 22,
-		stems: JASMINE_STEMS.map((points, i) => ({ points, width: i ? 0.014 : 0.019, color: hex('#6b8a3c') })),
-		florets: [
-			[-0.4, -0.05, 0.3],
-			[0.15, 0.2, 0.3],
-			[0.7, 0.3, 0.26],
-			[0.05, 0.7, 0.27],
-			[0.6, -0.7, 0.27],
-			[-0.2, 0.45, 0.2],
-			[0.45, -0.3, 0.2],
-			[-0.8, -0.42, 0.17]
-		].map(([fx, fy, size], i) => ({ spec: { ...JASMINE, seed: 22 + i }, x: fx, y: fy, size, turn: i * 1.3 }))
+	// Winter jasmine : bare green twigs, arching, their small yellow stars, buds flushed red
+	jasmine: (m) => {
+		const stems = [
+			[[-0.94, -0.52], [-0.4, -0.05], [0.15, 0.2], [0.76, 0.32]],
+			[[-0.4, -0.05], [-0.2, 0.45], [0.05, 0.74]],
+			[[0.15, 0.2], [0.45, -0.3], [0.62, -0.74]]
+		];
+		stems.forEach((points, i) => stalk(m, points, i ? 0.013 : 0.018, 0.007, '#5d7a2e', i));
+		const star = Array.from({ length: 4 }, (_, k) => {
+			const f = new Model();
+			whorl(f, 440 + k, { count: 6, from: 0.06, length: 0.9, width: 0.26, tilt: 0.14, curl: 0.1 - k * 0.08, cup: 0.6, cupTip: 0.9, shape: 'oval', loose: 0.1, wob: 0.1, ruffle: 0.012, fine: 0.7, colors: { base: tone('#d29404'), tip: tone('#f3cf1e'), grade: [0, 0.6], veins: 3, veined: 0.2, fibres: 0.16, age: 0.2 } });
+			f.tube([[0, 0, -0.35], [0, 0, -0.1], [0, 0, 0.04]], 0.07, 0.1, f.paint(plain(tone('#a8841a'), tone('#e0ac10')), 0.2), 8);
+			f.grain([0, 0, 0.07], 0.05, f.paint(plain(tone('#dfe08a')), 0.1), 1.3, [0, 0, 1], 5);
+			return f;
+		});
+		const bud = new Model();
+		bud.grain([0, 0.5, 0], 0.22, bud.paint(plain(tone('#a83a1e'), tone('#e2b020')), 0.2), 2.1, [0, 1, 0], 7);
+		bud.grain([0, 0.08, 0], 0.17, bud.paint(plain(tone('#4d6a24')), 0.1), 1.4, [0, 1, 0], 6);
+		const sprig = (x, y, size, i) => {
+			m.grain([x, y, 0], 0.022, m.paint(plain(tone('#6f7f34')), 0.1), 1.3, [0, 1, 0], 5);
+			m.add(star[i % 4], { at: [x + around(i, 71, 0.03), y + around(i, 72, 0.03), 0.09], size, turn: i * 1.3, lean: [around(i, 73, 0.5), around(i, 74, 0.5)] });
+		};
+		[[-0.4, -0.05, 0.25], [0.15, 0.2, 0.26], [0.72, 0.31, 0.23], [0.05, 0.72, 0.24], [0.61, -0.72, 0.23], [-0.22, 0.42, 0.2], [0.44, -0.28, 0.2], [-0.72, -0.34, 0.21]].forEach(([x, y, size], i) => sprig(x, y, size, i));
+		stems.forEach((points, s) => {
+			for (let i = 0; i < 9; i++) {
+				const p = along(points, 0.08 + i * 0.1);
+				const side = i % 2 ? 1 : -1;
+				m.add(bud, { at: [p.x, p.y, 0.015], size: 0.07 + rnd(s * 9 + i, 75) * 0.05, turn: -(p.way + side * 0.8) });
+			}
+		});
 	},
-	// Heather : sprigs thick with tiny bells, pink to mauve
-	{
-		seed: 23,
-		stems: HEATHER_STEMS.map((points) => ({ points, width: 0.012, color: hex('#6f7f4a') })),
-		florets: HEATHER_STEMS.flatMap((points, s) =>
-			Array.from({ length: s < 3 ? 26 : 13 }, (_, i) => {
-				const t = 0.25 + (i / ((s < 3 ? 26 : 13) - 1)) * 0.75;
-				const [sx, sy] = along(points, t);
-				const side = (i % 2 ? 1 : -1) * (0.4 + rnd(i + s * 50, 1) * 0.6);
-				const pink = mix3(hex('#d977b0'), hex('#b05aa6'), rnd(i + s * 50, 2));
-				return {
-					spec: budFloret(
-						i + s * 50,
-						pink.map((v) => v * 0.8),
-						mix3(pink, hex('#f6d2e6'), 0.45)
-					),
-					x: clamp(sx + side * 0.05, -0.93, 0.93),
-					y: clamp(sy, -0.93, 0.93),
-					size: 0.07 - 0.02 * t,
-					turn: rnd(i + s * 50, 3) * 6
-				};
-			})
-		)
+	// Heather : sprigs thick with hanging bells, pink to mauve, over their needles
+	heather: (m) => {
+		const stems = [
+			[[0, -0.99], [-0.12, -0.3], [-0.34, 0.3], [-0.5, 0.92]],
+			[[0, -0.99], [0.02, -0.2], [0.04, 0.4], [0.02, 0.96]],
+			[[0, -0.99], [0.16, -0.3], [0.38, 0.26], [0.56, 0.88]],
+			[[-0.12, -0.3], [-0.4, 0], [-0.8, 0.4]],
+			[[0.16, -0.3], [0.5, -0.1], [0.84, 0.24]]
+		];
+		const bell = Array.from({ length: 5 }, (_, k) => {
+			const b = new Model();
+			const color = tone(['#b24a86', '#c46a9c', '#a04a8c', '#cc7cab', '#b8588c'][k]);
+			const skin = b.paint(plain(color.map((v) => v * 0.8), between(color, tone('#f0c4d8'), 0.35), k, 0.3), 0.5);
+			b.grid(16, 10, (i, j) => {
+				const a = i * TAU;
+				const r = 0.3 * Math.sin(Math.PI * clamp(j * 0.78 + 0.06)) ** 0.6 + smoothstep(0.85, 1, j) * 0.07 * (1 + Math.sin(a * 4));
+				return [Math.sin(a) * r, j * 0.95, Math.cos(a) * r];
+			}, skin, (i, j) => [i * 2 - 1, j]);
+			b.grain([0, 1.02, 0], 0.07, b.paint(plain(tone('#5a2440')), 0), 1.6, [0, 1, 0], 4);
+			b.grain([0, 0.02, 0], 0.16, b.paint(plain(tone('#7a8a4a'), tone('#a86a80')), 0.2), 1, [0, 1, 0], 5);
+			return b;
+		});
+		const needles = Array.from({ length: 4 }, (_, k) => m.paint(plain(tone(['#3f5426', '#4d6430', '#5d7238', '#48602c'][k]), tone(['#5d7438', '#6f8444', '#7d8c4a', '#647c3c'][k]), k), 0.2));
+		stems.forEach((points, s) => {
+			stalk(m, points, 0.01, 0.005, '#6a5436', s);
+			const long = s < 3 ? 1 : 0.6;
+			for (let i = 0; i < 190 * long; i++) {
+				const own = s * 1000 + i;
+				const t = 0.08 + (i / (190 * long)) * 0.92;
+				const p = along(points, t);
+				const a = i * GOLDEN;
+				const way = p.way + Math.sin(a) * 0.9;
+				const l = 0.055 * (0.7 + rnd(own, 81) * 0.5);
+				m.tube([[p.x, p.y, Math.cos(a) * 0.006], [p.x + Math.sin(way) * l * 0.5, p.y + Math.cos(way) * l * 0.5, Math.cos(a) * 0.02], [p.x + Math.sin(way) * l, p.y + Math.cos(way) * l, Math.cos(a) * 0.028]], 0.0048, 0.002, needles[i % 4], 4);
+			}
+			const count = Math.round(92 * long);
+			for (let i = 0; i < count; i++) {
+				const own = s * 1000 + i + 500;
+				const t = mix(s < 3 ? 0.34 : 0.22, 0.995, i / (count - 1));
+				const p = along(points, t);
+				const a = i * GOLDEN;
+				const out = 0.022 + 0.018 * Math.sin(Math.PI * clamp((i + 8) / (count + 10)));
+				const way = p.way + Math.sin(a) * 1.9 + around(own, 82, 0.25);
+				m.add(bell[own % 5], { at: [p.x + Math.sin(way) * out * 0.8, p.y + Math.cos(way) * out * 0.6, Math.cos(a) * 0.035 + 0.012], size: mix(0.062, 0.036, (i / count) ** 2) * (0.85 + rnd(own, 83) * 0.3), turn: -way, lean: [0, Math.cos(a) * 0.35], tint: Array(3).fill(0.82 + rnd(own, 84) * 0.36) });
+			}
+		});
 	}
-];
+};
 
-// ---- Bake ----
-
-const color = new Uint8Array(SIZE * SIZE * 4);
-const pixel = 2 / CELL;
-const started = performance.now();
-
-FLOWERS.forEach((spec, index) => {
-	const cx = (index % GRID) * CELL;
-	const cy = Math.floor(index / GRID) * CELL;
-	const sum = [0, 0, 0];
-	let weight = 0;
-	for (let j = 0; j < CELL; j++) {
-		const y = (1 - ((j + 0.5) / CELL) * 2) * 1.04;
-		for (let i = 0; i < CELL; i++) {
-			const x = (((i + 0.5) / CELL) * 2 - 1) * 1.04;
-			const [r, g, b, a] = paint(spec, x, y, pixel);
-			const o = ((cy + j) * SIZE + cx + i) * 4;
-			color[o] = Math.round(clamp(r) * 255);
-			color[o + 1] = Math.round(clamp(g) * 255);
-			color[o + 2] = Math.round(clamp(b) * 255);
-			color[o + 3] = Math.round(clamp(a) * 255);
-			sum[0] += r * a;
-			sum[1] += g * a;
-			sum[2] += b * a;
-			weight += a;
-		}
-	}
-	// (its average colour under the transparent texels : no dark halo once filtered)
-	const average = sum.map((value) => Math.round((value / Math.max(weight, 1)) * 255));
-	for (let j = 0; j < CELL; j++) {
-		for (let i = 0; i < CELL; i++) {
-			const o = ((cy + j) * SIZE + cx + i) * 4;
-			const a = color[o + 3] / 255;
-			for (let c = 0; c < 3; c++) color[o + c] = Math.round(color[o + c] * a + average[c] * (1 - a));
-		}
-	}
-	if (!PREVIEW) console.log(`[meadow] ${index + 1}/${FLOWERS.length}`);
-});
-
-const raw = { raw: { width: SIZE, height: SIZE, channels: 4 } };
-if (PREVIEW) {
-	// (over the lawn's green, to judge them)
-	await sharp(color, raw).flatten({ background: '#3c5a2a' }).png().toFile(process.argv[process.argv.indexOf('--preview') + 1]);
-} else {
-	await sharp(color, raw).webp({ quality: 90, alphaQuality: 100, effort: 6 }).toFile(`${OUT}/meadow.webp`);
-	await sharp(color, raw)
-		.resize(SIZE / 2, SIZE / 2, { kernel: 'lanczos3' })
-		.webp({ quality: 90, alphaQuality: 100, effort: 6 })
-		.toFile(`${OUT}/meadow-2k.webp`);
+/** A pea flower, seen from the front : its standard thrown back, pale with a yellow eye, its wings over its keel */
+function pea(seed, color) {
+	const f = new Model();
+	const deep = tone(color);
+	const pale = between(deep, tone('#e4d8f2'), 0.55);
+	const standard = { tilt: 0.5, curl: -0.6, cup: 0.35, cupTip: 0.2, shape: 'broad', notch: 0.07, wob: 0.08, ruffle: 0.012, fine: 0.5 };
+	f.petal({ ...standard, yaw: 0, length: 0.95, width: 0.55, seed, part: f.paint(silk({ base: tone('#e9dc8c'), tip: pale, grade: [0.12, 0.34], veins: 5, vein: deep, veined: 0.35, rim: between(pale, deep, 0.4), rimmed: 0.5, seed }), 0.5) });
+	for (const side of [-1, 1])
+		f.petal({ at: [side * 0.04, 0.05, 0.06], yaw: Math.PI - side * 0.22, length: 0.72, width: 0.24, tilt: 0.75, curl: -0.5, cup: 1.1, shape: 'spoon', wob: 0.06, fine: 0.5, seed: seed + side + 5, part: f.paint(silk({ base: deep.map((v) => v * 0.9), tip: deep.map((v) => v * 0.8), veins: 3, veined: 0.2, rim: pale, rimmed: 0.25, seed: seed + side }), 0.4) });
+	f.grain([0, 0.02, -0.06], 0.14, f.paint(plain(tone('#6d5a78')), 0.1), 1.1, [0, 0, 1], 6);
+	return f;
 }
-console.log(`[meadow] done in ${((performance.now() - started) / 1000).toFixed(1)} s`);
+
+/** Lavender's calyces, ribbed, and its flowers, lipped */
+function labiate() {
+	const calyx = [0, 1, 2, 3].map((k) => {
+		const c = new Model();
+		const skin = c.paint((u, v) => {
+			const rib = Math.cos(u * Math.PI * 7);
+			const color = between(tone('#75709a'), tone(['#4b3688', '#54409a', '#43307c', '#5d48a0'][k]), smoothstep(0.05, 0.6, v));
+			return [...color.map((x) => x * (1 + rib * 0.22)), rib];
+		}, 0.2);
+		c.grid(16, 8, (i, j) => [Math.sin(i * TAU) * 0.2 * Math.sin(Math.PI * clamp(j * 0.8 + 0.14)) ** 0.5, j * 0.85, Math.cos(i * TAU) * 0.2 * Math.sin(Math.PI * clamp(j * 0.8 + 0.14)) ** 0.5], skin, (i, j) => [i * 2 - 1, j]);
+		return c;
+	});
+	const open = [0, 1, 2, 3].map((k) => {
+		const f = new Model();
+		f.add(calyx[k], {});
+		const colors = { base: tone('#5f48ac'), tip: tone(['#8c76d0', '#7d66c4', '#9a86da', '#866ecc'][k]), grade: [0, 0.6], veins: 2, veined: 0.2 };
+		for (const [yaw, length] of [[-0.45, 0.6], [0.45, 0.6], [-1.5, 0.45], [1.5, 0.45], [Math.PI, 0.45]])
+			f.petal({ at: [0, 0.95, 0.06], yaw: yaw + around(k, 91, 0.2), length, width: 0.24, tilt: 0.5, curl: -0.5, cup: 0.4, shape: 'round', wob: 0.1, seed: 900 + k * 7 + Math.round(yaw * 3), fine: 0.35, part: f.paint(silk({ ...colors, seed: 900 + k }), 0.5) });
+		f.grain([0, 0.95, 0.08], 0.09, f.paint(plain(tone('#2c1c58')), 0), 0.8, [0, 0, 1], 5);
+		return f;
+	});
+	return { calyx, open };
+}
+
+const names = Object.keys(FLOWERS);
+
+if (!isMainThread) {
+	parentPort.on('message', (name) => {
+		const model = new Model();
+		FLOWERS[name](model);
+		model.fit();
+		const { color, relief } = bake(model, CELL);
+		parentPort.postMessage({ name, color, relief, triangles: model.index.length / 3 }, [color.buffer, relief.buffer]);
+	});
+} else {
+	const argument = (flag) => (process.argv.includes(flag) ? process.argv[process.argv.indexOf(flag) + 1] : null);
+	const only = argument('--only')?.split(',');
+	const started = performance.now();
+	const sheet = new Uint8Array(SIZE * SIZE * 4);
+	const relief = Buffer.alloc(SIZE * SIZE * 3, 128);
+	for (let i = 2; i < relief.length; i += 3) relief[i] = 255;
+
+	// The cells kept as they are : the lotus always, all but `only` in a preview
+	const before = await sharp(argument('--from') ?? `${OUT}/meadow.webp`).ensureAlpha().raw().toBuffer();
+	const keep = (index) => {
+		for (let y = 0; y < CELL; y++) {
+			const from = ((Math.floor(index / GRID) * CELL + y) * SIZE + (index % GRID) * CELL) * 4;
+			before.copy(sheet, from, from, from + CELL * 4);
+		}
+		// (its relief read from its painting, as the garden used to)
+		const [ox, oy] = [(index % GRID) * CELL, Math.floor(index / GRID) * CELL];
+		const grey = (x, y) => {
+			const o = ((oy + clamp(y, 0, CELL - 1)) * SIZE + ox + clamp(x, 0, CELL - 1)) * 4;
+			return (before[o] * 0.3 + before[o + 1] * 0.55 + before[o + 2] * 0.15) / 255;
+		};
+		for (let y = 0; y < CELL; y++)
+			for (let x = 0; x < CELL; x++) {
+				const o = ((oy + y) * SIZE + ox + x) * 3;
+				relief[o] = clamp(0.5 - (grey(x + 2, y) - grey(x - 2, y)) * 1.3) * 255;
+				relief[o + 1] = clamp(0.5 + (grey(x, y + 2) - grey(x, y - 2)) * 1.3) * 255;
+				// (its heart deep among its petals' bases : the others' shade is baked)
+				relief[o + 2] = mix(0.42, 1, smoothstep(0.04, 0.6, Math.hypot(x / CELL - 0.5, y / CELL - 0.5) * 2)) * 255;
+			}
+	};
+	const jobs = names.filter((name) => FLOWERS[name] && (!only || only.includes(name)));
+	if (PREVIEW || only) names.forEach((name, i) => !jobs.includes(name) && keep(i));
+	else keep(names.indexOf('lotus'));
+
+	let done = 0;
+	const queue = [...jobs];
+	await Promise.all(
+		Array.from({ length: Math.min(queue.length, Math.max(1, availableParallelism() - 3)) }, () => {
+			const worker = new Worker(new URL(import.meta.url), { workerData });
+			return new Promise((resolve, reject) => {
+				const next = () => {
+					const name = queue.shift();
+					if (name) worker.postMessage(name);
+					else worker.terminate().then(resolve);
+				};
+				worker.on('error', reject);
+				worker.on('message', (baked) => {
+					const index = names.indexOf(baked.name);
+					lay(sheet, SIZE, CELL, index % GRID, Math.floor(index / GRID), baked.color);
+					lay(relief, SIZE, CELL, index % GRID, Math.floor(index / GRID), baked.relief, true);
+					console.log(`[meadow] ${++done}/${jobs.length} ${baked.name} (${baked.triangles} triangles)`);
+					next();
+				});
+				next();
+			});
+		})
+	);
+
+	const raw = { raw: { width: SIZE, height: SIZE, channels: 4 }, limitInputPixels: false };
+	if (PREVIEW) {
+		await sharp(sheet, raw).flatten({ background: '#3c5a2a' }).png().toFile(argument('--preview'));
+	} else {
+		const paper = { quality: 88, alphaQuality: 100, effort: 6, exact: true };
+		await sharp(sheet, raw).webp(paper).toFile(`${OUT}/meadow.webp`);
+		await sharp(sheet, raw).resize(SIZE / 2, SIZE / 2, { kernel: 'lanczos3' }).webp(paper).toFile(`${OUT}/meadow-2k.webp`);
+		await sharp(relief, { raw: { width: SIZE, height: SIZE, channels: 3 }, limitInputPixels: false })
+			.resize(RELIEF, RELIEF, { kernel: 'lanczos3' })
+			.webp({ quality: 88, effort: 6 })
+			.toFile(`${OUT}/meadow-relief.webp`);
+	}
+	console.log(`[meadow] done in ${((performance.now() - started) / 1000).toFixed(1)} s`, existsSync(OUT) ? '' : '(no folder)');
+}

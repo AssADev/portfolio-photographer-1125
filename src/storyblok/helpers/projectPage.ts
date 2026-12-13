@@ -6,7 +6,7 @@ import locales from '#utils/locales.json';
 import { richTextToPlainText } from '#utils/richTextToPlainText.ts';
 import { assetSize } from '#utils/storyblokImage.ts';
 
-import { isWrittenAlt, projectPictureAlt, projectSeo, projectSummary } from '#storyblok/helpers/projectSeo.ts';
+import { type ProjectSeo, isWrittenAlt, projectPictureAlt, projectSeo, projectSummary } from '#storyblok/helpers/projectSeo.ts';
 
 import type {
 	StoryblokAsset,
@@ -14,6 +14,8 @@ import type {
 	StoryblokHomeLayout,
 	StoryblokProject,
 	StoryblokProjectItemVideo,
+	StoryblokProjectTestimonial,
+	StoryblokRichtext,
 	StoryblokService
 } from '#types/component-types-sb.js';
 
@@ -27,6 +29,15 @@ export type ProjectPicture = {
 	video?: string;
 	/** Where else a film can be watched (only the networks given) */
 	links?: Partial<Record<'instagram' | 'tiktok', string>>;
+};
+
+/** What a client said of a project : its paragraphs, the words put forward in the CMS (`em`) apart */
+export type ProjectQuote = {
+	id: string;
+	paragraphs: { text: string; em?: true }[][];
+	author: string;
+	/** How many pictures come before it in the line */
+	after: number;
 };
 
 /** What the page of a project shows */
@@ -43,6 +54,8 @@ export type ProjectPageData = {
 	/** The home of its language (the way back to the garden) */
 	home: string;
 	pictures: ProjectPicture[];
+	/** What its clients said of it, where they come among its pictures */
+	quotes: ProjectQuote[];
 	/** A few sentences about it, for the search engines and the screen readers (written from its data) */
 	summary: string;
 };
@@ -91,6 +104,38 @@ export const picturesOf = (story: ISbStoryData<StoryblokProject>) => {
 	}
 	const seen = new Set<string>();
 	return [...cover, ...pictures].filter((picture) => !seen.has(picture.file) && !!seen.add(picture.file));
+};
+
+const toQuote = (block: StoryblokProjectTestimonial, after: number): ProjectQuote[] => {
+	const runsOf = (node: StoryblokRichtext): { text: string; em?: true }[] => {
+		if (node.type === 'hard_break') return [{ text: ' ' }];
+		if (node.type !== 'text') return (node.content ?? []).flatMap(runsOf);
+		const em = node.marks?.some(({ type }) => type === 'italic' || type === 'bold');
+		return [em ? { text: node.text ?? '', em } : { text: node.text ?? '' }];
+	};
+	const paragraphs = (block.testimonial?.content ?? [])
+		.map(runsOf)
+		.filter((runs) => runs.some(({ text }) => text.trim()));
+	return paragraphs.length ? [{ id: block._uid, paragraphs, author: richTextToPlainText(block.author), after }] : [];
+};
+
+/** A few sentences about a project (`projectSummary`), its pictures and films counted */
+export const summaryOf = (story: ISbStoryData<StoryblokProject>, seo: ProjectSeo) => {
+	const all = picturesOf(story);
+	return projectSummary(seo, all.length, all.filter(({ video }) => video).length);
+};
+
+/** What its clients said of a project, each where the CMS has it among its pictures (its cover always first) */
+export const quotesOf = (story: ISbStoryData<StoryblokProject>) => {
+	const body = story.content.body ?? [];
+	return body.flatMap((block, index) =>
+		block.component === 'ProjectTestimonial'
+			? toQuote(
+					block,
+					Math.max(1, picturesOf({ ...story, content: { ...story.content, body: body.slice(0, index) } }).length)
+				)
+			: []
+	);
 };
 
 /** The path of a story in a language : its slug, under the language's own folder but for the first one */
@@ -164,7 +209,8 @@ export function toProjectPage(
 		location: informations?.location?.trim() ?? '',
 		home: homePath(language),
 		pictures: pictures.slice(0, limit),
-		summary: projectSummary(seo, all.length, all.filter(({ video }) => video).length)
+		quotes: limit < all.length ? [] : quotesOf(story),
+		summary: summaryOf(story, seo)
 	};
 }
 

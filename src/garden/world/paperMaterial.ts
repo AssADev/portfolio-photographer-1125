@@ -57,6 +57,8 @@ const createPaperUniforms = () => ({
 	lift: uniform(0),
 	/** Winter's rime on its edges (0..1 : how far in it has crept) : it thaws where the sheet is warmed */
 	frost: uniform(0),
+	/** A note's words left out (0..1) : the page draws them over it, sharp at any resolution of the scene */
+	inkless: uniform(0),
 	/** A tag's dots (the site's buttons) : the left one's size, the right one's (0..1), how far its text has slid */
 	dots: uniform(new Vector3(1, 0, 0))
 });
@@ -173,7 +175,12 @@ export function createPaperMaterial(map: Texture, kind: 'print' | 'note' | 'tag'
 			const height = p.size.y;
 			const at = coord.mul(p.size).div(height);
 			const wide = p.size.x.div(height);
-			const text = mapNode.sample(coord.add(vec2(p.dots.z.mul(0.34).mul(height).div(p.size.x), 0))).rgb;
+			// (its words left out where the page lays its own, sharp : its dark there, as before them)
+			const text = mix(
+				mapNode.sample(coord.add(vec2(p.dots.z.mul(0.34).mul(height).div(p.size.x), 0))).rgb,
+				mapNode.sample(vec2(0.012, 0.5)).rgb,
+				p.inkless
+			);
 			const dot = (center: Vec2, size: Float) => {
 				const turn = float(1).sub(size).mul(Math.PI / 2);
 				const offset = at.sub(center);
@@ -190,7 +197,12 @@ export function createPaperMaterial(map: Texture, kind: 'print' | 'note' | 'tag'
 			color = mix(text, vec3(1), dots);
 			gloss = float(0.05);
 		} else {
-			color = mapNode.sample(coord).rgb.mul(mix(float(0.99), float(1.01), fibre));
+			// (its words left out inside its hairline frame, where the page lays its own : the card's white there, as at
+			// its very edge)
+			const blank = mapNode.sample(vec2(0.5, 0.012)).rgb;
+			const inside = fromCenter.sub(p.size.mul(0.5).sub(0.02));
+			const words = smoothstep(0.002, -0.002, max(inside.x, inside.y)).mul(p.inkless);
+			color = mix(mapNode.sample(coord).rgb, blank, words).mul(mix(float(0.99), float(1.01), fibre));
 			gloss = float(0.03);
 		}
 

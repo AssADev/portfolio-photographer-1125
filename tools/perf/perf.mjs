@@ -6,6 +6,7 @@
  *   node tools/perf/perf.mjs                      Chrome on this computer (headless, WebGPU)
  *   node tools/perf/perf.mjs --phone              Chrome on an Android phone plugged in by USB (see below)
  *   node tools/perf/perf.mjs --remote             What a device measured itself with `?debug` (an iPhone : see below)
+ *   node tools/perf/remote.mjs tour               An iPhone driven through the site over the Wi-Fi (`?remote` : see there)
  *   node tools/perf/perf.mjs scenario.json        Its own steps (the default ones : DEFAULT_STEPS)
  *
  * Options : --url https://localhost:4321/ --width 1600 --height 900 --dpr 1 --mobile (an iPhone : 390×844 ×3, touch)

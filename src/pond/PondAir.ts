@@ -22,6 +22,7 @@ import {
 	sin,
 	smoothstep,
 	step,
+	texture,
 	uniform,
 	uniformArray,
 	varying,
@@ -29,7 +30,7 @@ import {
 	vec3,
 	vec4
 } from 'three/tsl';
-import { BufferAttribute, DoubleSide, InstancedBufferGeometry, MathUtils, Mesh, NodeMaterial, Vector3 } from 'three/webgpu';
+import { BufferAttribute, DoubleSide, InstancedBufferGeometry, MathUtils, Mesh, NodeMaterial, type Texture, Vector3 } from 'three/webgpu';
 
 import type { Season } from '../garden/seasons';
 import type { Float, Vec2, Vec3 } from '../garden/shared';
@@ -92,7 +93,7 @@ export class PondAir {
 	private readonly weights = uniformArray([0, 0, 0, 0], 'float');
 	private readonly current: number[] = [0, 0, 0, 0];
 
-	constructor() {
+	constructor(private readonly noise: Texture) {
 		const geometry = new InstancedBufferGeometry();
 		geometry.setAttribute('position', new BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
 		geometry.setIndex([0, 1, 2, 0, 2, 3]);
@@ -189,9 +190,26 @@ export class PondAir {
 				[vec3(0.9, 0.94, 1), vec3(0.95, 0.97, 1)]
 			].map(([a, b]) => mix(a, b, tone));
 			const base = select(k.lessThan(1), colors[0], select(k.lessThan(2), colors[1], select(k.lessThan(3), colors[2], colors[3]))) as Vec3;
-			// (the leaf's midrib a little darker)
-			const rib = step(1.5, k).mul(step(k, 2.5)).mul(smoothstep(0.08, 0.02, abs(p.x)));
-			const albedo = base.mul(float(1).sub(rib.mul(0.25)));
+			// (the leaf : its midrib sunk, its veins aslant, its flesh swelling between them, its edge and its spots dried ; the
+			// petal : its fibres fanning from its root, paler there, dished, creased)
+			const isLeaf = step(1.5, k).mul(step(k, 2.5)) as Float;
+			const isPetal = step(k, 0.5) as Float;
+			const stain = texture(this.noise, p.mul(0.4).add(tone.mul(7)) as Vec2).rgb;
+			const rib = smoothstep(0.07, 0.015, abs(p.x));
+			const row = p.y.sub(abs(p.x).mul(0.9)).mul(9).add(stain.x.mul(1.2));
+			const swell = abs(sin(row.mul(1.5708)));
+			const edge = smoothstep(0.55, 1, abs(p.x).div(leafWidth.max(0.02)).add(stain.y.sub(0.5).mul(0.7)));
+			const fibres = sin(p.x.div(p.y.add(1.35)).mul(62).add(stain.x.mul(3))).mul(0.5).add(0.5);
+			const aged = smoothstep(0.62, 0.72, stain.z).mul(0.45).max(edge.mul(0.6));
+			const leafy = mix(base.mul(stain.y.mul(0.7).add(0.62)), vec3(0.2, 0.1, 0.035), aged)
+				.mul(swell.pow(0.5).mul(0.22).add(0.8))
+				.mul(smoothstep(-0.5, 0.5, p.x.add(sin(row.mul(3.1416)).mul(0.08))).mul(0.5).add(0.62));
+			const silky = mix(base, vec3(0.98, 0.93, 0.9), smoothstep(0.1, -0.9, p.y).mul(0.5))
+				.mul(fibres.mul(0.07).add(0.95))
+				.mul(stain.y.mul(0.22).add(0.88))
+				.mul(smoothstep(-0.55, 0.45, p.x.add(stain.x.sub(0.5).mul(0.3))).mul(0.2).add(0.82));
+			const other = base.mul(smoothstep(1.1, 0.1, r).mul(-0.14).add(1)).mul(0.92);
+			const albedo = mix(mix(other, silky, isPetal), mix(leafy, base.mul(0.5), rib.mul(0.5)).mul(0.62), isLeaf) as Vec3;
 			const lit = albedo.mul(pu.sunColor.mul(0.5).add(pu.skyZenith.mul(0.55)).add(glowsAt(vAt as unknown as Vec3).mul(0.4)));
 			return vec4(grade(lit as Vec3), max(alpha, 0));
 		})();

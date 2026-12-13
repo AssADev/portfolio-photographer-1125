@@ -69,7 +69,7 @@ const fit = (text?: string) => {
 		kept += sentence;
 	}
 	// (unless what is kept says too little : then its first words, as many as fit)
-	if (kept.trim().length >= DESCRIPTION_MOST * 0.7) return kept.trim();
+	if (kept.trim().length >= DESCRIPTION_MOST * 0.65) return kept.trim();
 	const cut = text.slice(0, DESCRIPTION_MOST - 1);
 	return `${cut.slice(0, cut.lastIndexOf(' ')).replace(/[\s,;:–-]+$/, '')}…`;
 };

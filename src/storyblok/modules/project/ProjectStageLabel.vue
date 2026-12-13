@@ -12,6 +12,9 @@ import type { ProjectPageData } from '#storyblok/helpers/projectPage.ts';
 /** The project's museum label, under the line : its number and date, its name, its place, its service's tag */
 const { project } = defineProps<{ project: ProjectPageData }>();
 
+/** Longer than this, a name goes on two lines : smaller, the card stays over the bar at the screen's foot */
+const TITLE_LONG = 22;
+
 const rootRef = useTemplateRef<HTMLElement>('root');
 const cardRef = useTemplateRef<HTMLElement>('card');
 const { onMove, onLeave } = useLean(rootRef, { ...CARD_LEAN, x: 8, y: 11 });
@@ -88,7 +91,7 @@ defineExpose({ enter });
 					<span>N° {{ said.number }}</span>
 					<span>{{ said.date }}</span>
 				</p>
-				<h1 class="project-stage-label-title" data-word>{{ said.title }}</h1>
+				<h1 class="project-stage-label-title" :class="{ 'is-long': said.title.length > TITLE_LONG }" data-word>{{ said.title }}</h1>
 				<p v-if="said.location" class="project-stage-label-meta" data-word>{{ said.location }}</p>
 				<p class="sr-only">{{ said.summary }}</p>
 			</div>
@@ -129,8 +132,13 @@ defineExpose({ enter });
 
 // (its words rise from under its lower edge : never seen off it)
 .project-stage-label-words {
-	padding: 18px 22px 28px;
+	padding: 18px 22px 20px;
 	overflow: hidden;
+
+	// (low on a phone : its tag well clear of the bar at the screen's foot)
+	@include mq($until: tablet) {
+		padding: 15px 20px 16px;
+	}
 }
 
 .project-stage-label-number {
@@ -144,35 +152,28 @@ defineExpose({ enter });
 }
 
 .project-stage-label-title {
-	@include romie(400);
+	@include romie-36-italic;
 
-	margin: 0 0 8px;
-	font-size: clamp(28px, 3vw, 42px);
-	font-style: italic;
-	font-weight: 400;
-	line-height: 1;
-	letter-spacing: -0.02em;
+	margin: 0 0 4px;
 	text-wrap: balance;
+
+	&.is-long {
+		@include romie-28-italic;
+	}
 }
 
 .project-stage-label-meta {
-	@include roobert(400);
+	@include roobert-14;
 
 	margin: 0;
-	font-size: 13px;
-	line-height: 1.55;
 	color: #6b645b;
 }
 
 .project-stage-label-tag {
-	position: absolute;
-	right: 12%;
-	bottom: 0;
+	@include label-tag;
 }
 
 .project-stage-label-tag-sheet {
-	display: block;
-	rotate: 2deg;
-	translate: 0 72%;
+	@include label-tag-sheet;
 }
 </style>

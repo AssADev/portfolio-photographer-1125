@@ -52,6 +52,9 @@ import {
 	Vector4
 } from 'three/webgpu';
 
+import { between, ease } from '#utils/math.ts';
+
+import { isHandheld } from '../utils/device';
 import { fireflyGlow, restingGlow } from '../garden/dusk';
 import type { Season } from '../garden/seasons';
 import { multiplied, type Float, type Vec2, type Vec3 } from '../garden/shared';
@@ -65,7 +68,6 @@ import type { Ripples } from './Ripples';
 import { casterMaterial, sunlightAt, type Shadows } from './Shadows';
 import { STRIDER_LEGS, STRIDER_SCALE, grade, shadeAt, type PondMaps } from './water';
 
-const between = (a: number, b: number) => a + (b - a) * Math.random();
 const _v = new Vector3();
 const _a = new Vector3();
 const _b = new Vector3();
@@ -78,12 +80,14 @@ const EMPTY = new DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1);
 EMPTY.needsUpdate = true;
 /** The garden's painted insects (scripts/garden/insects.mjs) */
 const insects = texture(EMPTY);
-let loading: Promise<void> | null = null;
-const loadInsects = () =>
-	(loading ??= (async () => {
-		// (the garden's own : loaded once for both)
-		insects.value = await loadAtlas('/assets/garden/insects.webp');
-	})().catch((error) => console.warn('[Pond] insects could not be loaded', error)));
+/** For each pond made (after a GPU lost, the one before has nothing left to send to the next) */
+const loadInsects = async () => {
+	try {
+		insects.value = await loadAtlas('/assets/garden/insects.webp', true, isHandheld());
+	} catch (error) {
+		console.warn('[Pond] insects could not be loaded', error);
+	}
+};
 
 /** On screen, with a margin (-1..1 inside) */
 const onScreen = (point: Vector3, camera: PerspectiveCamera, margin = 0) => {
@@ -286,6 +290,7 @@ class Striders {
 				s.press = 1;
 			}
 			s.next -= delta;
+			if (!wanted) s.next = Math.min(s.next, 0.6);
 			// (in a leap : through the air, unslowed, then down with a ring)
 			if (s.hop > 0) {
 				s.air += delta;
@@ -303,6 +308,15 @@ class Striders {
 					if (s.fled > 1) s.next = between(0.22, 0.3);
 					// (its last stroke away : it may take fright again at once)
 					else s.fled = 0;
+				} else if (!wanted) {
+					// (its season over : off, stroke after stroke, out of sight)
+					_v.set(s.x, 0, s.z).project(camera);
+					const far = Math.max(Math.abs(_v.x), Math.abs(_v.y), 0.05);
+					_v.set((_v.x / far) * 1.8, (_v.y / far) * 1.8, 0.5).unproject(camera).sub(camera.position);
+					const reach = -camera.position.y / Math.min(_v.y, -1e-3);
+					s.heading = Math.atan2(camera.position.x + _v.x * reach - s.x, camera.position.z + _v.z * reach - s.z) + between(-0.2, 0.2);
+					this.stroke(s, STRIDE.stroke[1]);
+					s.next = between(0.35, 0.6);
 				} else {
 					s.fled = 0;
 					// (a stroke, or now and then a twitch round on the spot)
@@ -347,10 +361,11 @@ class Striders {
 			// (it turns to face where it goes : briskly, never at a snap)
 			const off = Math.atan2(Math.sin(s.heading - s.turn), Math.cos(s.heading - s.turn));
 			s.turn += off * (1 - Math.exp(-delta * 11));
-			s.press = wanted ? Math.min(1, s.press + delta * 2) : Math.max(0, s.press - delta * 2);
+			// (the water freezing under it : it fades away gently)
+			const frozen = iceAt(s.x, s.z, threshold) > 0.3;
+			s.press = frozen ? s.press - delta * 0.9 : Math.min(1, s.press + delta * 2);
 			_c.set(s.x, 0, s.z);
-			// (the water froze under it : it is gone)
-			if (!onScreen(_c, camera, 0.35) || (!wanted && s.press <= 0) || iceAt(s.x, s.z, threshold) > 0.3) s.on = false;
+			if (!onScreen(_c, camera, wanted ? 0.35 : 0.08) || s.press <= 0) s.on = false;
 		});
 		const slots = pu.striders.array as Vector4[];
 		this.list.forEach((s, i) => {
@@ -534,13 +549,13 @@ type FlierLook = {
 
 const FLIERS = {
 	/** Libellule déprimée : a broad powder-blue body */
-	depressa: { wings: 5, body: 10, glass: true, tint: [0.55, 0.72, 0.92], bodySize: [0.26, 0.9], joint: 0.27, span: 0.078, beat: [-0.15, 0.4, 42], rest: 0.04, flight: 'dart', speed: 0.5 },
+	depressa: { wings: 5, body: 10, glass: true, tint: [0.36, 0.62, 1], bodySize: [0.26, 0.9], joint: 0.27, span: 0.078, beat: [-0.15, 0.4, 42], rest: 0.04, flight: 'dart', speed: 0.5 },
 	/** Libellule écarlate : scarlet */
 	scarlet: { wings: 5, body: 10, glass: true, tint: [1, 0.16, 0.08], bodySize: [0.26, 0.9], joint: 0.27, span: 0.068, beat: [-0.15, 0.4, 44], rest: 0.04, flight: 'dart', speed: 0.48 },
 	/** Agrion élégant : black, a blue tail light */
-	elegans: { wings: 7, body: 15, glass: true, tint: [0.3, 0.55, 0.9], bodySize: [0.14, 1], joint: 0.35, span: 0.05, beat: [-0.1, 0.5, 30], rest: -1.35, flight: 'drift', speed: 0.24 },
+	elegans: { wings: 7, body: 15, glass: true, tint: [0.14, 0.5, 1], bodySize: [0.14, 1], joint: 0.35, span: 0.05, beat: [-0.1, 0.5, 30], rest: -1.35, flight: 'drift', speed: 0.24 },
 	/** Agrion jouvencelle : blue ringed with black */
-	puella: { wings: 7, body: 15, glass: true, tint: [0.35, 0.68, 1], bodySize: [0.14, 1], joint: 0.35, span: 0.048, beat: [-0.1, 0.5, 30], rest: -1.35, flight: 'drift', speed: 0.22 },
+	puella: { wings: 7, body: 15, glass: true, tint: [0.12, 0.6, 1], bodySize: [0.14, 1], joint: 0.35, span: 0.048, beat: [-0.1, 0.5, 30], rest: -1.35, flight: 'drift', speed: 0.22 },
 	/** Paon-du-jour, out on a mild winter day */
 	peacock: { wings: 2, body: 8, glass: false, bodySize: [0.24, 0.64], joint: 0.05, span: 0.06, beat: [-0.3, 1.75, 12], rest: 0.25, flight: 'flutter', speed: 0.32 }
 } satisfies Record<string, FlierLook>;
@@ -676,12 +691,11 @@ class Flier {
 			this.progress = Math.min(1, this.progress + delta / this.duration);
 			const t = this.progress;
 			const loose = Math.sin(Math.PI * Math.min(1, t * 1.05)) ** 0.8;
-			let eased = t * t * (3 - 2 * t);
+			let eased = ease(t);
 			let side = 0;
 			let up = 0;
 			if (flight === 'dart') {
 				// (a glide, a long hover, a glide down to the perch)
-				const ease = (x: number) => x * x * (3 - 2 * x);
 				eased = t < 0.38 ? 0.55 * ease(t / 0.38) : t < 0.62 ? 0.55 + 0.04 * ease((t - 0.38) / 0.24) : 0.59 + 0.41 * ease((t - 0.62) / 0.38);
 				side = (Math.sin(time * 1.7 + this.seed) * 0.012 + Math.sin(time * 5 + this.seed) * 0.003) * loose;
 				up = (0.05 + Math.sin(time * 1.3 + this.seed) * 0.01) * loose;
@@ -769,9 +783,11 @@ class Flier {
 		material.side = DoubleSide;
 		material.fragmentNode = Fn(() => {
 			const painted = this.cut(this.bodyCell).rgb;
-			const pale = smoothstep(0.45, 0.8, max(painted.r, max(painted.g, painted.b)));
-			const albedo = mix(painted, painted.mul(this.tint).mul(1.15), pale.mul(this.tinted));
-			return vec4(grade(this.lit(albedo as Vec3, 0.6)), 1);
+			// (its colour deep, the grading lifts and pales it ; the painted blacks kept)
+			const light = max(painted.r, max(painted.g, painted.b));
+			const deep = this.tint.mul(this.tint).mul(light.mul(0.5)) as unknown as Vec3;
+			const albedo = mix(painted, deep, smoothstep(0.02, 0.1, light).mul(this.tinted));
+			return vec4(grade(this.lit(albedo as Vec3, 0.07)), 1);
 		})();
 		return material;
 	}
@@ -928,7 +944,7 @@ class Fireflies {
 			const z = fly.home.z + Math.cos(time * 0.27 + s * 1.3) * 0.25;
 			const y = fly.home.y + Math.sin(time * 0.6 + s * 3) * 0.05;
 			// (as in the garden : always aglow, now and then brighter ; never out)
-			const eased = fly.lit * fly.lit * (3 - 2 * fly.lit);
+			const eased = ease(fly.lit);
 			const bright = fireflyGlow(time, i, s) * this.shown * eased;
 			this.data.set([x, y, z, bright], i * 4);
 			if (i < MAX_GLOWS) (pu.glows.array[i] as Vector4).set(x, y, z, bright);
@@ -947,7 +963,7 @@ class Fireflies {
 			fly.lit = gone ? Math.max(0, fly.lit - delta / 0.8) : Math.min(1, fly.lit + delta / 2);
 			const s = fly.seed;
 			// (as in the garden : a slow breath, and a longer while out now and then)
-			const eased = fly.lit * fly.lit * (3 - 2 * fly.lit);
+			const eased = ease(fly.lit);
 			const glow = restingGlow(time, s % 1, s / 100, (s * 7.31) % 1);
 			this.data.set([fly.at.x, fly.at.y, fly.at.z, glow * 0.6 * this.shown * eased], (FIREFLIES * 2 + i) * 4);
 		});
@@ -1026,7 +1042,7 @@ export class PondFauna {
 
 	public setSeason(season: Season) {
 		this.season = season;
-		this.striders.setCount({ spring: 5, summer: 0, autumn: 4, winter: 2 }[season]);
+		this.striders.setCount({ spring: 2, summer: 0, autumn: 2, winter: 1 }[season]);
 		this.fliers.forEach((flier) => (this.camera ? flier.leave(this.camera) : flier.hide()));
 		this.nextFlier = between(2.5, 5);
 		this.glow();
@@ -1052,6 +1068,11 @@ export class PondFauna {
 			const at = flier.perchedAt;
 			if (at && Math.hypot(at.x - x, at.z - z) < 0.16) flier.leave(this.camera!);
 		});
+	}
+
+	/** The otter swimming by at (x, z) : the skaters out of its way */
+	public makeWay(x: number, z: number) {
+		this.striders.flee(x, z, 0.5);
 	}
 
 	/** A drop at (x, z) */

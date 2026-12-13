@@ -23,14 +23,31 @@ const KINDS: Record<Kind, Record<string, string>> = {
 	'couples-and-families': { fr: 'Séance photo de couple et famille', en: 'Couple and family photo session' },
 	events: { fr: "Reportage photo d'événement", en: 'Event photography' }
 };
+/** The same, shorter : where the whole of it would not fit in a title */
+const SHORT: Record<string, { events: string; session: string }> = {
+	fr: { events: 'Reportage photo', session: 'Séance photo' },
+	en: { events: 'Photography', session: 'Photo session' }
+};
 /** The country, left out of a place (the site's sessions are all in it) */
 const COUNTRIES = ['france'];
-const SESSION: Record<string, string> = { fr: 'Séance photo', en: 'Photo session' };
+/** The other countries gone to, as the CMS says them : never taken for a city, said in each language */
+const ABROAD: Record<string, Record<string, string>> = { italie: { fr: 'Italie', en: 'Italy' } };
+/** The places said « au », not « à » (« au Château de Thillombois ») */
+const MASCULINE = /^(château|parc|domaine|jardin|lac|musée|théâtre|stade|centre|palais|port|moulin)(?!\p{L})/iu;
 
 /** Past this length, the search engines cut a title */
 const TITLE_MOST = 60;
+/** Past this one, the kind of session is said shorter */
+const TITLE_LONG = 65;
 
 const isFrench = (language: string) => language === locales[0];
+
+/** « à Nancy », « au Château de Thillombois », « in Nancy », « at L'Autre Canal, Nancy » ; nothing without a place */
+const inPlace = (place: string, language: string, venue = MASCULINE.test(place)) => {
+	if (!place) return '';
+	if (!isFrench(language)) return `${venue ? 'at' : 'in'} ${place}`;
+	return MASCULINE.test(place) ? `au ${place}` : `à ${place}`;
+};
 
 export type ProjectSeo = {
 	name: string;
@@ -41,6 +58,8 @@ export type ProjectSeo = {
 	city: string;
 	/** Its whole place, its country left out (« L'Autre Canal, Nancy ») */
 	place: string;
+	/** Whether its place is more than a city (a hall, a castle) */
+	venue: boolean;
 	/** Its month, in words (« juin 2026 ») */
 	when: string;
 	language: string;
@@ -65,13 +84,16 @@ export const projectSeo = (
 		.split(',')
 		.map((part) => part.trim())
 		.filter((part) => part && !COUNTRIES.includes(part.toLocaleLowerCase()));
+	const abroad = (part: string) => ABROAD[part.toLocaleLowerCase()];
+	const cities = parts.filter((part) => !abroad(part));
 	const date = informations?.date ? formatDateMonthYear(informations.date.replace(' ', 'T'), language) : '';
 	return {
 		name: richTextToPlainText(informations?.name) || story.name,
 		kind: slug && slug in KINDS ? slug : undefined,
-		session: (slug && KINDS[slug]?.[language]) || SESSION[language] || SESSION.fr,
-		city: parts.at(-1) ?? '',
-		place: parts.join(', '),
+		session: (slug && KINDS[slug]?.[language]) || (SHORT[language] ?? SHORT.fr).session,
+		city: cities.at(-1) ?? '',
+		place: parts.map((part) => abroad(part)?.[language] ?? part).join(', '),
+		venue: cities.length > 1 || MASCULINE.test(cities[0] ?? ''),
 		// (the months are written in lowercase in French only)
 		when: isFrench(language) ? date.toLocaleLowerCase(language) : date,
 		language,
@@ -79,35 +101,43 @@ export const projectSeo = (
 	};
 };
 
-/** « Tiphanie & Umex · Séance photo animalière à Nancy », the photographer's name after it if it still fits */
-export const projectTitle = ({ name, session, city, language, identity }: ProjectSeo) => {
-	const where = city ? ` ${isFrench(language) ? 'à' : 'in'} ${city}` : '';
-	const title = `${name} · ${session}${where}`;
+/**
+ * « Tiphanie & Umex · Séance photo animalière à Nancy », the photographer's name after it if it still fits ; too long,
+ * the kind of session said shorter
+ */
+export const projectTitle = ({ name, kind, session, city, language, identity }: ProjectSeo) => {
+	const titled = (what: string) => `${name} · ${[what, inPlace(city, language)].filter(Boolean).join(' ')}`;
+	const title = titled(session);
+	if (title.length > TITLE_LONG) return titled((SHORT[language] ?? SHORT.fr)[kind === 'events' ? 'events' : 'session']);
 	const signed = `${title} | ${identity}`;
 	return signed.length <= TITLE_MOST ? signed : title;
 };
 
 /** A few sentences about the project : what it was, where and when, by whom, what there is to see */
 export const projectSummary = (seo: ProjectSeo, pictures: number, films: number) => {
-	const { name, kind, session, place, when, language, identity } = seo;
+	const { name, kind, session, place, venue, when, language, identity } = seo;
+	// (« à L'Autre Canal, Nancy, en octobre 2026 »)
+	const where = inPlace(place, language, venue) + (place.includes(',') ? ',' : '');
 	const cities = business.areaServed.join(isFrench(language) ? ' et ' : ' and ');
 	if (isFrench(language)) {
-		const done = [place && `à ${place}`, when && `en ${when}`, `par ${identity}, photographe à ${cities}`];
+		const done = [where, when && `en ${when}`, `par ${identity}, photographe à ${cities}`];
 		const film = films ? (films > 1 ? `, dont ${films} vidéos` : ', dont une vidéo') : '';
 		// (« un reportage », « une séance »)
 		const made = kind === 'events' ? 'réalisé' : 'réalisée';
 		return `${session} : ${name}, ${made} ${done.filter(Boolean).join(' ')}. ${pictures} images à découvrir${film}, au fil du projet.`;
 	}
-	const done = [place && `in ${place}`, when && `in ${when}`, `by ${identity}, photographer in ${cities}`];
+	const done = [where, when && `in ${when}`, `by ${identity}, photographer in ${cities}`];
 	const film = films ? (films > 1 ? `, ${films} of them videos` : ', one of them a video') : '';
 	return `${session}: ${name}, shot ${done.filter(Boolean).join(' ')}. ${pictures} images to discover${film}, one after the other.`;
 };
 
 /** The alt text of its picture `index` (from 0) of `total`, when none was written in the CMS */
-export const projectPictureAlt = ({ name, session, city, language, identity }: ProjectSeo, index: number, total: number) =>
-	isFrench(language)
-		? `${name}${city ? ` à ${city}` : ''}, ${session.toLocaleLowerCase('fr')} par ${identity} (image ${index + 1} sur ${total})`
-		: `${name}${city ? ` in ${city}` : ''}, ${session.toLocaleLowerCase('en')} by ${identity} (image ${index + 1} of ${total})`;
+export const projectPictureAlt = ({ name, session, city, language, identity }: ProjectSeo, index: number, total: number) => {
+	const what = [name, inPlace(city, language)].filter(Boolean).join(' ');
+	return isFrench(language)
+		? `${what}, ${session.toLocaleLowerCase('fr')} par ${identity} (image ${index + 1} sur ${total})`
+		: `${what}, ${session.toLocaleLowerCase('en')} by ${identity} (image ${index + 1} of ${total})`;
+};
 
 /** Whether an asset's alt text is the one made from its filename (none was written in the CMS) */
 export const isWrittenAlt = (alt: string | undefined, filename: string, story: ISbStoryData) =>

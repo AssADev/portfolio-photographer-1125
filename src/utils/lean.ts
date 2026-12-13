@@ -1,8 +1,10 @@
 import gsap from 'gsap';
 import { onBeforeUnmount, type Ref } from 'vue';
 
-/** A spring, as the home's prints lean toward the pointer (1.4 Hz, damped 0.9) */
-export type Spring = { value: number; velocity: number };
+import { reducedMotion } from '#utils/device.ts';
+import { clamp } from '#utils/math.ts';
+import { type Spring, spring } from '#utils/spring.ts';
+
 export type Lean = { x: Spring; y: Spring; lift: Spring };
 /** How far it leans : its turns at the edges (deg), how much it rises (scale), its depth (px) */
 export type Strength = { x: number; y: number; lift: number; depth: number };
@@ -13,17 +15,14 @@ export const createLean = (): Lean => ({
 	lift: { value: 0, velocity: 0 }
 });
 
-const OMEGA = Math.PI * 2 * 1.4;
-export const spring = (state: Spring, target: number, delta: number) => {
-	state.velocity += ((target - state.value) * OMEGA * OMEGA - state.velocity * 2 * 0.9 * OMEGA) * delta;
-	state.value += state.velocity * delta;
-};
+/** As the home's prints lean toward the pointer (Hz, damping) */
+const [FREQUENCY, DAMPING] = [1.4, 0.9];
 
 /** Toward the pointer (`x`, `y` : -1 to 1 across it), or back to rest (null) : whether it is at rest */
 export const leanToward = (lean: Lean, pointer: { x: number; y: number } | null, delta: number) => {
-	spring(lean.x, pointer ? -pointer.y : 0, delta);
-	spring(lean.y, pointer ? pointer.x : 0, delta);
-	spring(lean.lift, pointer ? 1 : 0, delta);
+	spring(lean.x, pointer ? -pointer.y : 0, delta, FREQUENCY, DAMPING);
+	spring(lean.y, pointer ? pointer.x : 0, delta, FREQUENCY, DAMPING);
+	spring(lean.lift, pointer ? 1 : 0, delta, FREQUENCY, DAMPING);
 	return !pointer && Math.abs(lean.x.value) + Math.abs(lean.y.value) + Math.abs(lean.lift.value) < 0.0005;
 };
 
@@ -49,8 +48,9 @@ export function useLean(element: Readonly<Ref<HTMLElement | null>>, strength: St
 	};
 	const onMove = (event: PointerEvent) => {
 		if (event.pointerType !== 'mouse' || !element.value) return;
+		if (reducedMotion()) return;
 		const rect = element.value.getBoundingClientRect();
-		const across = (value: number) => Math.min(Math.max(value * 2 - 1, -1), 1);
+		const across = (value: number) => clamp(value * 2 - 1, -1, 1);
 		if (!pointer && !last) gsap.ticker.add(tick);
 		pointer = {
 			x: across((event.clientX - rect.left) / rect.width),

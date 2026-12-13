@@ -1,5 +1,7 @@
 import { MathUtils, Vector2 } from 'three/webgpu';
 
+import { ease } from '#utils/math.ts';
+
 import { EXTRA, PATH, PRINT } from './config';
 import { NOTE_LINE, noteTitle, tagWidth } from './world/noteTexture';
 
@@ -201,6 +203,6 @@ export function placeExtras(item: GardenItem, index: number, placement: Placemen
 export function dwell(progress: number) {
 	const index = Math.floor(progress);
 	const local = progress - index;
-	const eased = local * local * (3 - 2 * local);
+	const eased = ease(local);
 	return index + MathUtils.lerp(local, eased, 0.3);
 }

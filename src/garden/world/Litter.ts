@@ -79,7 +79,7 @@ const FLOWERS = {
 	magnolia: { size: 0.145, height: 0.4, cup: 0.3, petals: 6, inner: 0.68 },
 	tulip: { size: 0.085, height: 0.5, cup: 0.5, petals: 3 },
 	cherry: { size: 0.07, height: 0.34, cup: 0.12, petals: 5 },
-	daffodil: { size: 0.09, height: 0.46, cup: 0.1, petals: 3, inner: 0.46 },
+	daffodil: { size: 0.09, height: 0.46, cup: 0.1, petals: 3, inner: 0.4 },
 	peony: { size: 0.15, height: 0.5, cup: 0.25, petals: 8, inner: 0.7 },
 	wisteria: { size: 0.37, height: 0.4, cup: 0, stand: -1 },
 	hydrangea: { size: 0.18, height: 0.56, cup: -0.62 },
@@ -91,7 +91,7 @@ const FLOWERS = {
 	chrysanthemum: { size: 0.115, height: 0.5, cup: -0.12, inner: 0.54 },
 	cosmos: { size: 0.105, height: 0.58, cup: -0.06, petals: 8 },
 	anemone: { size: 0.09, height: 0.56, cup: 0.08, petals: 5, inner: 0.25 },
-	aster: { size: 0.075, height: 0.44, cup: -0.04, inner: 0.27 },
+	aster: { size: 0.075, height: 0.44, cup: -0.04, inner: 0.23 },
 	nerine: { size: 0.12, height: 0.54, cup: 0.1 },
 	hellebore: { size: 0.09, height: 0.3, cup: 0.2, petals: 5, inner: 0.33 },
 	camellia: { size: 0.105, height: 0.42, cup: 0.22, petals: 8, inner: 0.57 },
@@ -165,22 +165,20 @@ export const paintedFlower = (
 	If(insideCell(inCell).not().or(painted.a.lessThan(0.5)), () => {
 		Discard();
 	});
-	const grey = vec3(0.3, 0.55, 0.15);
-	const here = dot(painted.rgb, grey);
-	const step_ = float(2.2 / 4000);
-	const slopeX = dot(atlases.meadow.sample(uv.add(vec2(step_, 0))).rgb, grey).sub(here);
-	const slopeY = dot(atlases.meadow.sample(uv.add(vec2(0, step_))).rgb, grey).sub(here);
-	const n = normalize(normal.sub(across.mul(slopeX.mul(3.4))).sub(along.mul(slopeY.mul(3.4)))) as Vec3;
+	// (modelled, then baked : each petal's own slope and grain, and how open it lies to the sky)
+	const carved = atlases.meadowRelief.sample(uv);
+	const slope = carved.rg.sub(0.5).mul(2);
+	const facing = saturate(float(1).sub(dot(slope, slope))).sqrt().max(0.4);
+	const n = normalize(normal.mul(facing).add(across.mul(slope.x)).add(along.mul(slope.y))) as Vec3;
 	const toEye = normalize(cameraPosition.sub(world));
-	// (its heart deep among the petals' bases, in their shade ; their tips thin, the sun through them)
 	const out = length(inCell.sub(0.5)).mul(2);
-	const occlusion = mix(float(0.55), float(1), smoothstep(0.04, 0.55, out)).mul(0.95);
-	const albedo = painted.rgb.mul(shade).mul(mix(float(0.84), float(1), smoothstep(0.04, 0.45, out))) as Vec3;
+	const occlusion = carved.b.mul(0.96);
+	const albedo = painted.rgb.mul(shade).mul(mix(float(0.72), float(1), carved.b)) as Vec3;
 	const thin = smoothstep(0.35, 0.95, out);
 	const lit = foliageLight(albedo, n, toEye, world, occlusion, sunlit, thin.mul(0.6).add(0.35));
 	const through = albedo.mul(albedo).mul(u.sunColor).mul(sunlit.mul(thin).mul(0.2));
 	const half = normalize(u.sunDirection.add(toEye));
-	const sheen = pow(saturate(dot(n, half)), 22).mul(0.07).mul(sunlit);
+	const sheen = pow(saturate(dot(n, half)), 9).mul(0.045).mul(thin.mul(0.7).add(0.3)).mul(sunlit);
 	return lit.add(through).add(u.sunColor.mul(sheen)) as Vec3;
 };
 
@@ -569,7 +567,7 @@ export class Litter {
 			const albedo = mix(cold, vec3(0.84, 0.89, 0.95), rime.mul(0.86)) as Vec3;
 			const sunlit = vSunlit.mul(dapple(positionOf()));
 			// (the sky reaches its raised edges more than its middle, its ridges more than the grooves between them)
-			const occlusion = mix(float(0.66), float(1), vRaised).mul(detail.r.mul(0.35).add(0.78)).min(1);
+			const occlusion = mix(float(0.54), float(1), vRaised).mul(detail.r.mul(0.45).add(0.7)).min(1);
 			const lit = foliageLight(albedo, n, toEye, positionOf(), occlusion, sunlit, detail.g.mul(0.6));
 			// A little light through it, whatever the eye : warm in its thin blade, never through its veins
 			const through = albedo
@@ -577,7 +575,11 @@ export class Litter {
 				.mul(u.sunColor)
 				.mul(sunlit.mul(detail.g.mul(0.7).add(0.3)).mul(float(1).sub(veins.mul(0.6))).mul(float(1).sub(rime)).mul(0.22));
 			const half = normalize(u.sunDirection.add(toEye));
-			const gloss = pow(saturate(dot(n, half)), 36)
+			// (a dry leaf : a broad satin, hardly a point of sun on its ribs ; never one hard shine)
+			const spec = saturate(dot(n, half));
+			const gloss = pow(spec, 10)
+				.mul(0.35)
+				.add(pow(spec, 48).mul(0.5))
 				.mul(detail.b.mul(0.5))
 				.mul(float(1).sub(rime))
 				.mul(sunlit)

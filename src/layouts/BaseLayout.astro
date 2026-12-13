@@ -22,18 +22,16 @@ import CursorProjects from '#components/widgets/CursorProjects.vue';
 import ScriptUtilities from '#components/scripts/ScriptUtilities.astro';
 
 import { setState } from '#utils/astro-state.ts';
-import { business } from '#utils/business.ts';
-import { formatDateMonthYear } from '#utils/formatDate.ts';
 import locales from '#utils/locales.json';
 import localesRegions from '#utils/localesRegions.ts';
-import { richTextToPlainText } from '#utils/richTextToPlainText.ts';
+import { summaryOf } from '#storyblok/helpers/projectPage.ts';
 import { projectSeo, projectTitle } from '#storyblok/helpers/projectSeo.ts';
 import getAlternatesForStory from '#storyblok/helpers/getAlternatesForStory.ts';
 import { fetchProjectImagesServer } from '#storyblok/helpers/getProjectImages.ts';
 import { slimRelations, slimStoryMeta } from '#storyblok/helpers/slimStory.ts';
 import Grainient from '#components/widgets/Grainient.vue';
 import Garden from '#components/widgets/Garden.vue';
-import type { StoryblokAsset, StoryblokProject, StoryblokService } from '#types/component-types-sb.js';
+import type { StoryblokAsset, StoryblokProject } from '#types/component-types-sb.js';
 
 type Props = {
 	language: string;
@@ -55,37 +53,14 @@ const lang = localesRegions[language];
 const languageAlternates = story ? getAlternatesForStory(Astro.site!.toString(), story, language) : undefined;
 const localeAlternates = locales.filter((locale) => locale !== language).map((locale) => localesRegions[locale]);
 
-// The projects without SEO description get a unique one, instead of the default description of the site :
-const getProjectDescription = () => {
-	if (story?.content?.component !== 'Project') return undefined;
-
-	const informations = (story.content as StoryblokProject).informations?.[0];
-	if (!informations) return undefined;
-
-	const service = informations.service?.find(
-		(item): item is ISbStoryData<StoryblokService> => typeof item !== 'string'
-	);
-	const details = [
-		richTextToPlainText(service?.content?.informations?.[0]?.name),
-		informations.location,
-		informations.date ? formatDateMonthYear(informations.date, language) : ''
-	]
-		.filter(Boolean)
-		.join(' · ');
-
-	const name = `${richTextToPlainText(informations.name)}${details ? ` – ${details}` : ''}`;
-	const cities = business.areaServed.join(language === locales[0] ? ' et ' : ' and ');
-
-	return language === locales[0]
-		? `${name}. Découvrez les photos de ce projet, réalisées par ${siteConfig.identity}, photographe à ${cities}.`
-		: `${name}. Discover the photos of this project by ${siteConfig.identity}, photographer in ${cities}.`;
-};
-
 // A project's title says what it was and where (« Tiphanie & Umex · Séance photo animalière à Nancy »), its cover is
 // the picture shared :
 const projectStory = story?.content?.component === 'Project' ? (story as ISbStoryData<StoryblokProject>) : undefined;
 const projectInformations = projectStory?.content.informations?.[0];
-const projectTitleText = projectStory ? projectTitle(projectSeo(projectStory, language, siteConfig.identity)) : undefined;
+const projectWords = projectStory ? projectSeo(projectStory, language, siteConfig.identity) : undefined;
+const projectTitleText = projectWords && projectTitle(projectWords);
+// (without an SEO description in the CMS : its own summary, instead of the site's description)
+const projectDescription = projectWords && summaryOf(projectStory!, projectWords);
 const projectCover = [projectInformations?.cover, projectInformations?.coverMobile].find((asset) => asset?.filename);
 
 // Only what the Header (menu & contact forms) needs, as its props are serialized in every page :
@@ -125,7 +100,7 @@ setState('url', Astro.url);
 			storyTitle={story?.name}
 			seo={seo}
 			fallbackTitle={projectTitleText}
-			fallbackDescription={getProjectDescription()}
+			fallbackDescription={projectDescription}
 			fallbackImage={projectCover}
 			type={projectStory ? 'article' : undefined}
 			languageAlternates={languageAlternates}

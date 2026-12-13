@@ -26,6 +26,7 @@ import {
 	sign,
 	sin,
 	smoothstep,
+	pow,
 	sqrt,
 	step,
 	texture,
@@ -37,7 +38,6 @@ import {
 } from 'three/tsl';
 import {
 	type Camera,
-	DataTexture,
 	RenderPipeline,
 	type Scene,
 	Vector2,
@@ -46,9 +46,8 @@ import {
 	type WebGPURenderer
 } from 'three/webgpu';
 
-import { CAMERA, OCCLUSION } from '../config';
+import { CAMERA, OCCLUSION, TUNING } from '../config';
 import { type Float, MAX_GLOWS, type Vec2, type Vec3, sampleNoise, u } from '../shared';
-import { loadTiled } from '../textures';
 import { Frost } from './Frost';
 
 export type PostSettings = { taps: number; samples: number };
@@ -79,9 +78,10 @@ const FROST = {
 	light: 0.12,
 	tint: [0.93, 0.953, 0.973]
 } as const;
+/** How blurred the lawn is under a project's page (half-resolution px : the depth of field's own limit) */
+const VEIL_BLUR = 3.6;
+
 /** (ice that never freezes, until the baked one is there) */
-const NO_ICE = new DataTexture(new Uint8Array([0, 255, 128, 128]), 1, 1);
-NO_ICE.needsUpdate = true;
 
 /** After the scene : depth of field (the scene's alpha is its view distance), firefly halos, vignette, frost, grain, dither */
 export class Post {
@@ -103,20 +103,21 @@ export class Post {
 		'vec4'
 	);
 	public readonly frostAmount = uniform(0);
+	/** A project's page over the lawn : how much (0..1), and its band (screen uv, down : soft in, whole, whole, soft out) */
+	public readonly veil = uniform(0);
+	public readonly veilBand = uniform(new Vector4(0, 0, 1, 1));
 	public readonly frost = new Frost();
-	/** R scratches and cracks, G when each texel freezes, B A the slope of its shards */
-	private readonly ice = texture(NO_ICE);
 	/** Its mip level on this screen (about one texel per 1080p px) */
 	private readonly iceLevel = uniform(0);
 	private readonly texel = uniform(new Vector2(1, 1));
 	/** Screen px a unit spans one unit from the eye */
 	private readonly unitPixels = uniform(1000);
 	private readonly frame = uniform(0);
+	public stages?: Record<string, unknown>;
 
 	constructor(renderer: WebGPURenderer, scene: Scene, camera: Camera, { taps, samples }: PostSettings) {
 		const scenePass = pass(scene, camera, { samples });
 		const source = scenePass.getTextureNode();
-		void loadTiled('/assets/garden/frost.webp').then((map) => (this.ice.value = map));
 
 		// Circle of confusion (px), signed : < 0 before the focus, > 0 behind it
 		const coc = (distance: Float) => {
@@ -129,6 +130,13 @@ export class Post {
 			);
 		};
 
+		// (the page's band : blurred as far out of focus, however near ; half-resolution px)
+		const veiled = (uv: Vec2) =>
+			smoothstep(this.veilBand.x, this.veilBand.y, uv.y)
+				.mul(smoothstep(this.veilBand.w, this.veilBand.z, uv.y))
+				.mul(this.veil)
+				.mul(VEIL_BLUR);
+
 		// Ambient occlusion : around each pixel, how much of what is near stands a little nearer the eye (half resolution,
 		// a fixed spiral : smooth, never grainy)
 		const occlusion = rtt(
@@ -137,9 +145,10 @@ export class Post {
 				const here = source.sample(uv).a;
 				const radius = this.unitPixels.mul(OCCLUSION.reach).div(here.max(0.5));
 				const covered = float(0).toVar();
-				Loop({ start: int(0), end: int(OCCLUSION.taps), type: 'int', condition: '<' }, ({ i }) => {
+				Loop({ start: int(0), end: int((TUNING.occlusionTaps ?? OCCLUSION.taps)), type: 'int', condition: '<' }, ({ i }) => {
 					const k = float(i).add(0.5);
-					const r = sqrt(k.div(OCCLUSION.taps)).mul(radius).add(1.5);
+					// (closer together near it : dark right where things touch, fading out wide)
+					const r = pow(k.div((TUNING.occlusionTaps ?? OCCLUSION.taps)), 0.72).mul(radius).add(1.5);
 					const theta = k.mul(2.39996323);
 					const tap = source.sample(uv.add(vec2(cos(theta), sin(theta)).mul(r).mul(this.texel))).a;
 					const step = here.sub(tap);
@@ -149,7 +158,7 @@ export class Post {
 						)
 					);
 				});
-				const shade = float(1).sub(covered.div(OCCLUSION.taps).mul(OCCLUSION.strength).mul(1.6).min(OCCLUSION.strength));
+				const shade = float(1).sub(covered.div((TUNING.occlusionTaps ?? OCCLUSION.taps)).mul(OCCLUSION.strength).mul(1.6).min(OCCLUSION.strength));
 				return vec4(shade, shade, shade, 1);
 			})(),
 			null,
@@ -181,7 +190,7 @@ export class Post {
 				const cd = coc(d.a);
 				const nearest = min(min(ca, cb), min(cc, cd));
 				const farthest = max(max(ca, cb), max(cc, cd));
-				const chosen = mix(farthest, nearest, float(nearest.lessThan(0)));
+				const chosen = max(mix(farthest, nearest, float(nearest.lessThan(0))), veiled(uv));
 				// (weighted by their own blur : sharp pixels don't darken the bokeh around them)
 				const w = (cocValue: Float) => float(1).div(abs(cocValue.sub(chosen)).add(1));
 				const wa = w(ca);
@@ -235,6 +244,9 @@ export class Post {
 			{ resolutionScale: 0.5 }
 		);
 
+		// (in development : its stages, to measure them one by one)
+		if (import.meta.env.DEV) this.stages = { source, occlusion, prefilter, gather };
+
 		this.pipeline = new RenderPipeline(
 			renderer,
 			Fn(() => {
@@ -263,9 +275,9 @@ export class Post {
 				)
 					.div(FROST.tile)
 					.add(vec2(FROST.offset[0], FROST.offset[1]));
-				const ice = this.ice.sample(q).level(this.iceLevel);
+				const ice = this.frost.ice.sample(q).level(this.iceLevel);
 				const frozen = saturate(depth.sub(ice.g).div(FROST.edge).add(0.5)).mul(icy);
-				const thick = saturate(depth.sub(this.ice.sample(q).level(this.iceLevel.add(2)).g).div(FROST.thickness));
+				const thick = saturate(depth.sub(this.frost.ice.sample(q).level(this.iceLevel.add(2)).g).div(FROST.thickness));
 				const matte = smoothstep(FROST.matteFrom, 1, depth).mul(FROST.matte);
 				const veil = saturate(
 					frozen
@@ -286,7 +298,7 @@ export class Post {
 				const uv = vec2(1).sub(abs(vec2(1).sub(abs(screen.add(shift))))) as Vec2;
 
 				const sharp = source.sample(uv);
-				const cocHere = coc(sharp.a);
+				const cocHere = max(coc(sharp.a), veiled(uv));
 				const contact = occludedAt(uv);
 
 				const t = this.texel.mul(1);

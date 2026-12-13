@@ -1,38 +1,8 @@
-import {
-	Fn,
-	If,
-	Loop,
-	Return,
-	computeKernel,
-	exp,
-	float,
-	floor,
-	int,
-	globalId,
-	ivec2,
-	max,
-	mod,
-	smoothstep,
-	texture,
-	textureLoad,
-	textureStore,
-	uniform,
-	uniformArray,
-	uvec2,
-	vec2,
-	vec4
-} from 'three/tsl';
-import {
-	HalfFloatType,
-	LinearFilter,
-	RepeatWrapping,
-	StorageTexture,
-	Vector2,
-	Vector4,
-	type ComputeNode,
-	type Renderer
-} from 'three/webgpu';
+import { Fn, Loop, exp, float, floor, int, ivec2, max, mod, screenCoordinate, smoothstep, texture, textureLoad, uniform, uniformArray, vec2, vec4 } from 'three/tsl';
+import { HalfFloatType, LinearFilter, NodeMaterial, QuadMesh, RGFormat, RenderTarget, RepeatWrapping, Vector2, Vector4 } from 'three/webgpu';
 
+import { drawnInBackground } from '../garden/background';
+import type { Renderer } from '../garden/Renderer';
 import type { Float, Vec2, Vec4 } from '../garden/shared';
 
 export const MAX_IMPULSES = 24;
@@ -46,17 +16,21 @@ const DAMPING = 0.9935;
  * The ripples : the damped wave equation on a square of the pond that follows the camera (R the height, G the step
  * before). The square tiles the plane (each texel is a fixed place, modulo the square) : moving it copies nothing, the
  * waves die out before its edges so the texels coming in are at rest. Where the pond is frozen nothing moves.
+ *
+ * Drawn, each step a pass over the square, as the garden's own fields are : no compute pass in the pond but winter's
  */
 export class Ripples {
 	public readonly size: number;
 	public readonly center = uniform(new Vector2());
 	public readonly cellSize = uniform(0.02);
-	private readonly targets: [StorageTexture, StorageTexture];
-	private readonly kernels: [ComputeNode, ComputeNode];
+	private readonly targets: [RenderTarget, RenderTarget];
+	private readonly quad: QuadMesh;
+	/** The step before, read by the next */
+	private readonly before;
 
-	/** Its kernels compiled beforehand, off the GPU's own thread */
+	/** Its shader compiled beforehand, off the GPU's own thread (a step of still water) */
 	public compile(renderer: Renderer) {
-		return renderer.compileComputeAsync(this.kernels);
+		return drawnInBackground(renderer, () => this.step(renderer, 0));
 	}
 	private readonly impulses = uniformArray(
 		Array.from({ length: MAX_IMPULSES }, () => new Vector4()),
@@ -72,17 +46,27 @@ export class Ripples {
 
 	constructor(frozen: (world: Vec2) => Float, size = 512) {
 		this.size = size;
-		const make = () => {
-			const target = new StorageTexture(size, size);
-			target.type = HalfFloatType;
-			target.wrapS = target.wrapT = RepeatWrapping;
-			target.minFilter = target.magFilter = LinearFilter;
-			target.generateMipmaps = false;
+		const make = (name: string) => {
+			const target = new RenderTarget(size, size, {
+				type: HalfFloatType,
+				format: RGFormat,
+				wrapS: RepeatWrapping,
+				wrapT: RepeatWrapping,
+				minFilter: LinearFilter,
+				magFilter: LinearFilter,
+				generateMipmaps: false,
+				depthBuffer: false
+			});
+			target.texture.name = name;
 			return target;
 		};
-		this.targets = [make(), make()];
-		this.kernels = [this.kernel(this.targets[0], this.targets[1], frozen), this.kernel(this.targets[1], this.targets[0], frozen)];
-		this.readNode = texture(this.targets[0]);
+		this.targets = [make('Pond.Ripples'), make('Pond.RipplesNext')];
+		this.before = texture(this.targets[0].texture);
+		this.readNode = texture(this.targets[0].texture);
+		const material = new NodeMaterial();
+		material.depthTest = material.depthWrite = false;
+		material.fragmentNode = this.stepped(frozen);
+		this.quad = new QuadMesh(material);
 	}
 
 	/** The square's side (m) : the camera's view and a margin */
@@ -108,23 +92,27 @@ export class Ripples {
 		this.center.value.set(Math.round(focusX / cell) * cell, Math.round(focusZ / cell) * cell);
 		if (this.restless <= 0) return;
 		this.elapsed = Math.min(this.elapsed + delta, STEP * MAX_STEPS);
-		let first = true;
+		const slots = this.impulses.array as Vector4[];
 		while (this.elapsed >= STEP && this.restless > 0) {
 			this.elapsed -= STEP;
-			const slots = this.impulses.array as Vector4[];
-			const count = first ? this.queued.length : 0;
-			for (let i = 0; i < MAX_IMPULSES; i++) {
-				if (i < count) slots[i].copy(this.queued[i]);
-				else slots[i].set(0, 0, 1, 0);
-			}
-			this.impulseCount.value = count;
-			if (first) this.queued.length = 0;
-			first = false;
-			renderer.compute(this.kernels[this.flip]);
-			this.flip = 1 - this.flip;
-			this.readNode.value = this.targets[this.flip];
 			this.restless--;
+			// (what is dropped on the water : once, at the frame's first step)
+			const dropped = this.queued.length;
+			this.queued.forEach((each, i) => slots[i].copy(each));
+			this.queued.length = 0;
+			this.step(renderer, dropped);
 		}
+	}
+
+	private step(renderer: Renderer, dropped: number) {
+		this.impulseCount.value = dropped;
+		this.before.value = this.targets[this.flip].texture;
+		const target = renderer.getRenderTarget();
+		renderer.setRenderTarget(this.targets[1 - this.flip]);
+		this.quad.render(renderer);
+		renderer.setRenderTarget(target);
+		this.flip = 1 - this.flip;
+		this.readNode.value = this.targets[this.flip].texture;
 	}
 
 	/** Height (m) at a world point (x, z), 0 outside the square */
@@ -146,14 +134,12 @@ export class Ripples {
 		return float(1).sub(smoothstep(0.82, 0.96, max(away.x, away.y))) as Float;
 	}
 
-	private kernel(read: StorageTexture, write: StorageTexture, frozen: (world: Vec2) => Float) {
+	/** The next step of a texel : its height, and the one it had */
+	private stepped(frozen: (world: Vec2) => Float) {
 		const size = this.size;
-		const body = Fn(() => {
-			const id = uvec2(globalId.xy);
-			If(id.x.greaterThanEqual(size).or(id.y.greaterThanEqual(size)), () => {
-				Return();
-			});
-			const load = (dx: number, dy: number) => textureLoad(read, ivec2(mod(vec2(id).add(vec2(dx + size, dy + size)), size)));
+		return Fn(() => {
+			const id = floor(screenCoordinate.xy).toVar();
+			const load = (dx: number, dy: number) => textureLoad(this.before, ivec2(mod(id.add(vec2(dx + size, dy + size)), size)));
 			const now = load(0, 0);
 			const laplacian = load(1, 0).r.add(load(-1, 0).r).add(load(0, 1).r).add(load(0, -1).r).sub(now.r.mul(4));
 			const next = now.r.mul(2).sub(now.g).add(laplacian.mul(this.speed.mul(this.speed))).mul(DAMPING).toVar();
@@ -161,10 +147,10 @@ export class Ripples {
 			// (the world place of this texel, in the square around the centre)
 			const cell = this.cellSize;
 			const origin = this.center.sub(cell.mul(size / 2));
-			const offset = mod(vec2(id).sub(floor(origin.div(cell))).add(size * 4), size).toVar();
+			const offset = mod(id.sub(floor(origin.div(cell))).add(size * 4), size).toVar();
 			const world = origin.add(offset.add(0.5).mul(cell)).toVar();
 
-			// (as many as were queued, a count the GPU reads : never unrolled, the kernel compiles at once)
+			// (as many as were dropped, a count the GPU reads : never unrolled, the shader compiles at once)
 			Loop({ start: int(0), end: int(this.impulseCount), type: 'int', condition: '<' }, ({ i }) => {
 				const impulse = this.impulses.element(i) as unknown as Vec4;
 				const d = world.sub(impulse.xy);
@@ -176,14 +162,12 @@ export class Ripples {
 			const edge = offset.sub(size / 2).abs().div(size / 2);
 			next.mulAssign(float(1).sub(smoothstep(0.86, 0.97, max(edge.x, edge.y))));
 			next.mulAssign(float(1).sub(frozen(world as unknown as Vec2)));
-			textureStore(write, ivec2(id), vec4(next, now.r, 0, 1)).toWriteOnly();
-		});
-		const kernel = computeKernel(body(), [8, 8, 1]);
-		(kernel as unknown as { dispatchSize: number[] }).dispatchSize = [Math.ceil(size / 8), Math.ceil(size / 8), 1];
-		return kernel;
+			return vec4(next, now.r, 0, 1);
+		})();
 	}
 
 	public dispose() {
 		this.targets.forEach((target) => target.dispose());
+		(this.quad.material as NodeMaterial).dispose();
 	}
 }

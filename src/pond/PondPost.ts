@@ -1,8 +1,7 @@
 import { Fn, abs, exp, float, length, log, max, min, mix, pass, renderOutput, saturate, screenSize, screenUV, smoothstep, step, texture, uniform, vec2, vec3, vec4 } from 'three/tsl';
-import { type Camera, DataTexture, type RenderTarget, Vector2, RenderPipeline, type Scene, type WebGPURenderer } from 'three/webgpu';
+import { type Camera, type RenderTarget, Vector2, RenderPipeline, type Scene, type WebGPURenderer } from 'three/webgpu';
 
 import { Frost } from '../garden/post/Frost';
-import { loadTiled } from '../garden/textures';
 import type { Vec2, Vec3 } from '../garden/shared';
 
 import { pu } from './looks';
@@ -35,8 +34,6 @@ const FROST = {
 } as const;
 
 /** (no ice until the baked one is there) */
-const NO_ICE = new DataTexture(new Uint8Array([0, 255, 128, 128]), 1, 1);
-NO_ICE.needsUpdate = true;
 
 /**
  * The frost on the lens, drawn over the pond in winter only : the scene is then drawn into a target, and read back
@@ -46,7 +43,6 @@ export class PondPost {
 	private readonly pipeline: RenderPipeline;
 	public readonly amount = uniform(0);
 	public readonly frost = new Frost();
-	private readonly ice = texture(NO_ICE);
 	private readonly iceLevel = uniform(0);
 	/** 1 : shown inside the round, -1 : outside it, 0 : all of it */
 	public readonly shoreMode = uniform(0);
@@ -61,7 +57,6 @@ export class PondPost {
 		const scenePass = pass(scene, camera);
 		this.target = scenePass.renderTarget;
 		const source = scenePass.getTextureNode();
-		void loadTiled('/assets/garden/frost.webp').then((map) => (this.ice.value = map));
 
 		this.pipeline = new RenderPipeline(
 			renderer,
@@ -86,9 +81,9 @@ export class PondPost {
 				)
 					.div(FROST.tile)
 					.add(vec2(FROST.offset[0], FROST.offset[1]));
-				const ice = this.ice.sample(q).level(this.iceLevel);
+				const ice = this.frost.ice.sample(q).level(this.iceLevel);
 				const frozen = saturate(depth.sub(ice.g).div(FROST.edge).add(0.5)).mul(icy);
-				const thick = saturate(depth.sub(this.ice.sample(q).level(this.iceLevel.add(2)).g).div(FROST.thickness));
+				const thick = saturate(depth.sub(this.frost.ice.sample(q).level(this.iceLevel.add(2)).g).div(FROST.thickness));
 				const matte = smoothstep(FROST.matteFrom, 1, depth).mul(FROST.matte);
 				const veil = saturate(frozen.mul(FROST.film).add(thick.mul(1 - FROST.film)).add(matte))
 					.mul(FROST.white)
@@ -136,7 +131,8 @@ export class PondPost {
 	/** A frame : the frost's reach, the pointer wiping it (screen uv, y down ; null when away) */
 	public update(delta: number, amount: number, pointer: { x: number; y: number } | null) {
 		this.amount.value = amount;
-		this.frost.update(delta, pointer, this.active);
+		// (only with some frost on the lens : in other seasons, it was sent to the GPU fifteen times a second, unseen)
+		this.frost.update(delta, pointer, amount > 0.001);
 	}
 
 	public render() {

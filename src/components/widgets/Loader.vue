@@ -2,6 +2,7 @@
 import gsap from 'gsap';
 import { computed, onMounted, onUnmounted, ref, useTemplateRef } from 'vue';
 
+import { reducedMotion } from '#utils/device.ts';
 import { cornersOf, hideUnder, printCorners } from '#utils/hideUnderPrint.ts';
 
 import { $garden } from '#stores/garden.ts';
@@ -48,7 +49,6 @@ const unsubscribers: (() => void)[] = [];
 let timeout: ReturnType<typeof setTimeout> | undefined;
 let giveUp: ReturnType<typeof setTimeout> | undefined;
 
-const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const showApp = () => {
 	(window as Window & { isSiteLoaded?: boolean }).isSiteLoaded = true;

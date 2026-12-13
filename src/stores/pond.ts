@@ -1,0 +1,26 @@
+import { atom } from 'nanostores';
+
+/** A title's words as plain pixels (how white each is, row after row) */
+export type TitleInk = { pixels: Uint8Array<ArrayBuffer>; width: number; height: number };
+
+/** A title written in the pond's water : its words drawn white on black, where they lie on screen and how large (CSS px) */
+export type WaterTitle = {
+	ink: TitleInk;
+	left: number;
+	top: number;
+	width: number;
+	height: number;
+	size: number;
+};
+
+/** The title the page asks for, and how much of it has come up (0 : none, 1 : all there) */
+export const $waterTitle = atom<{ title: WaterTitle | null; amount: number }>({ title: null, amount: 0 });
+
+/** Something is laid on the water : its box on screen (CSS px), the rings leave from its edges */
+export const $waterLanding = atom<{ left: number; top: number; width: number; height: number } | null>(null);
+
+/**
+ * Whether the pond runs, or couldn't (no WebGPU : its pages are read on their paper) ; `lost` : its GPU restarted, the
+ * browser not giving it back yet, its pages read over a plain water until then
+ */
+export const $pondStatus = atom<'idle' | 'ready' | 'lost' | 'unsupported'>('idle');

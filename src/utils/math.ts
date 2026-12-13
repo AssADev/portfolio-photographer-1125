@@ -27,6 +27,18 @@ export const lerp = (curr: number, dest: number, factor: number): number => curr
  */
 export const delay = (value: number, offset: number) => clamp(value * (1 + offset) - offset, 0, 1);
 
+/** 0 to 1 as `value` goes from `from` to `to`, smoothly at both ends */
+export const smoothstep = (from: number, to: number, value: number) => {
+	const t = clamp((value - from) / (to - from), 0, 1);
+	return t * t * (3 - 2 * t);
+};
+
+/** 0 to 1, smoothly at both ends */
+export const ease = (t: number) => smoothstep(0, 1, t);
+
+/** A number between two, at random */
+export const between = (min: number, max: number) => min + Math.random() * (max - min);
+
 export const interpolate = (min: number, max: number, ratio: number) => min + ratio * (max - min);
 
 export const findClosestIndex = (target: number, steps: number[], sorted = false, reverse = false) => {

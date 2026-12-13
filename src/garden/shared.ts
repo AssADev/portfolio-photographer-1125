@@ -94,6 +94,8 @@ export const u = {
 		Array.from({ length: MAX_RECTS }, () => new Vector4(1, 0, 0, 0)),
 		'vec4'
 	),
+	/** How many of them are there (the first ones) */
+	rectCount: uniform(0, 'int'),
 
 	lamp: uniform(new Vector4(0, 2, 0, 0)),
 
@@ -299,9 +301,12 @@ export const dapple = (world: Vec3) => {
 export const foliageLight = Fn(
 	([albedo, n, toEye, world, occlusion, sunlit, through]: [Vec3, Vec3, Vec3, Vec3, Float, Float, Float]) => {
 		const L = u.sunDirection;
-		const wrap = saturate(dot(n, L).add(0.22).div(1.22));
-		const skyAmount = n.y.mul(0.35).add(0.65).mul(occlusion);
-		const sky = u.skyColor.mul(skyAmount);
+		const wrap = saturate(dot(n, L).add(0.14).div(1.14));
+		// (light bounced from leaf to leaf : what is hidden from the sky goes deep in its own colour, never to a flat grey)
+		const bounced = albedo.mul(1.6).add(0.62).min(1) as Vec3;
+		const hidden = vec3(1).sub(vec3(1).sub(bounced).mul(float(1).sub(occlusion))).mul(occlusion) as Vec3;
+		const skyAmount = hidden.mul(n.y.mul(0.45).add(0.55));
+		const sky = (u.skyColor as unknown as Vec3).mul(skyAmount);
 		const bounce = u.bounceColor.mul(n.y.negate().mul(0.5).add(0.5)).mul(occlusion);
 		const sun = u.sunColor.mul(wrap.mul(sunlit));
 		const diffuse = albedo.mul(

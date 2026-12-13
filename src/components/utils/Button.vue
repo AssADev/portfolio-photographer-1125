@@ -9,7 +9,8 @@ import { $global } from '#stores/global.ts';
 
 // Props :
 const { to, is, type, disabled, target, rel, theme, link, text } = defineProps<{
-	is?: 'button' | 'a';
+	/** `span` : only its look, where it leads nowhere itself (a place, a link around it) */
+	is?: 'button' | 'a' | 'span';
 	to?: string;
 	disabled?: boolean;
 	type?: 'button' | 'submit';
@@ -23,7 +24,8 @@ const { to, is, type, disabled, target, rel, theme, link, text } = defineProps<{
 // Only the links to a story have a content :
 const linkContent = link?.story && 'content' in link.story ? link.story.content : undefined;
 const isFormLink = link?.component === 'Forms' || linkContent?.component === 'Forms';
-const isAnchor = (is === 'a' || !!to || !!link) && !isFormLink;
+const isStill = is === 'span';
+const isAnchor = (is === 'a' || !!to || !!link) && !isFormLink && !isStill;
 
 // Methods :
 const getLinkHref = (value: {
@@ -48,7 +50,7 @@ const href = computed(() => (link ? getLinkHref(link) : to));
 
 const attrs = computed(() => ({
 	href: isAnchor ? href.value : undefined,
-	type: !isAnchor ? type || 'button' : undefined,
+	type: !isAnchor && !isStill ? type || 'button' : undefined,
 	disabled: (disabled && !isAnchor) || undefined,
 	'aria-disabled': disabled || undefined,
 	target: target,
@@ -67,7 +69,7 @@ const handleClick = (e: Event) => {
 
 <template>
 	<component
-		:is="isAnchor ? 'a' : 'button'"
+		:is="isStill ? 'span' : isAnchor ? 'a' : 'button'"
 		v-bind="attrs"
 		:class="[{ 'partials-button': !!theme }, theme && `theme-${theme}`]"
 		@click="handleClick"

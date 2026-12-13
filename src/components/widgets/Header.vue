@@ -4,6 +4,7 @@ import { useEventListener, useResizeObserver } from '@vueuse/core';
 import gsap from 'gsap';
 import { computed, onMounted, onUnmounted, provide, ref, useTemplateRef, watch, watchEffect } from 'vue';
 
+import { reducedMotion } from '#utils/device.ts';
 import { animations } from '#utils/Animations.ts';
 import { homePath } from '#utils/homePath.ts';
 import locales from '#utils/locales.json';
@@ -258,7 +259,7 @@ const onActionEnter = (el: Element, done: () => void) => {
 // While the menu is closed, the "+" icon does a half turn every 10s to invite the user to click on it.
 const startMenuIconSpin = () => {
 	if (tlMenuIconSpin || !menuIconRef.value) return;
-	if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+	if (reducedMotion()) return;
 
 	tlMenuIconSpin = gsap.timeline({
 		delay: MENU_ICON_SPIN_INTERVAL,

@@ -4,6 +4,7 @@ import { navigate } from 'astro:transitions/client';
 import gsap from 'gsap';
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
 
+import { reducedMotion } from '#utils/device.ts';
 import { hideUnderPrint } from '#utils/hideUnderPrint.ts';
 import { layCard } from '#utils/layCard.ts';
 import { CARD_LEAN, useLean } from '#utils/lean.ts';
@@ -49,7 +50,6 @@ let started = false;
 let unlisten: (() => void) | undefined;
 let stopWatching: (() => void) | undefined;
 
-const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const setProgress = (value: number) => sectionRef.value?.style.setProperty('--progress', String(value));
 const words = () => [...(sectionRef.value?.querySelectorAll<HTMLElement>('[data-word], [data-tag]') ?? [])];
 
@@ -282,7 +282,9 @@ onBeforeUnmount(() => {
 // first project's photo in its place
 .error-round {
 	position: absolute;
-	top: 50%;
+
+	// (the garden's middle : its canvas is the screen with Safari's bar at its smallest, `100lvh`)
+	top: 50lvh;
 	left: 50%;
 	width: calc(var(--meadow) * 2);
 	height: calc(var(--meadow) * 2);
@@ -408,44 +410,35 @@ onBeforeUnmount(() => {
 }
 
 .error-title {
-	@include romie(400);
+	@include romie-36-italic;
 
-	margin: 0 0 8px;
-	font-size: clamp(30px, 3.4vw, 46px);
-	font-style: italic;
-	font-weight: 400;
-	line-height: 1;
-	letter-spacing: -0.02em;
+	margin: 0 0 4px;
 }
 
 .error-text {
-	@include roobert(400);
+	@include roobert-16;
 
 	max-width: 34ch;
 	margin: 0;
-	font-size: 13px;
-	line-height: 1.55;
 	color: #6b645b;
 }
 
 // The way home : laid over the label's lower edge, toward its end, turned a little the other way (as a print's
 // service tag on its label, in the garden)
 .error-tag {
-	position: absolute;
-	right: 12%;
-	bottom: 0;
+	@include label-tag;
 }
 
 .error-tag-sheet {
-	display: block;
-	rotate: 2deg;
-	translate: 0 72%;
+	@include label-tag-sheet;
 }
 
+// On a phone : at the bottom, over the menu's bar, as a project's label is (its tag a little over the bar, never on its
+// buttons)
 @include mq($until: tablet) {
 	.error-label-place {
 		top: auto;
-		bottom: calc(50% + var(--meadow) + 22px);
+		bottom: calc(var(--header-height) + var(--gutter) * 2 + 8px);
 	}
 }
 </style>

@@ -15,6 +15,7 @@
  */
 
 import { sharp, OUT, hash2, smooth, valueNoise, clamp, mix, smoothstep, PREVIEW, hex, RADIANS } from './lib.mjs';
+import { weather } from './weather.mjs';
 const SIZE = PREVIEW ? 1000 : 4000;
 const GRID = 5;
 const CELL = SIZE / GRID;
@@ -573,6 +574,8 @@ CELLS.forEach((paint, index) => {
 			weight += a;
 		}
 	}
+	// (a net of veins, its edge dried ; autumn's the driest : `foliage` holds their order)
+	weather(color, detail, SIZE, CELL, index % GRID, Math.floor(index / GRID), 60 + index * 7, { dry: index >= 12 && index <= 17 || index === 24 ? 0.75 : 0.25 });
 	// Its average colour under the transparent texels : no dark halo once filtered
 	const average = sum.map((value) => Math.round((value / Math.max(weight, 1)) * 255));
 	for (let j = 0; j < CELL; j++) {

@@ -1,4 +1,5 @@
 import { quadTransform } from '../garden/quad';
+import { ease } from './math';
 
 /**
  * A picture flying from a page to the next : a print of the home that grows into the first picture of its project.
@@ -42,8 +43,8 @@ type Flight = {
 	started: number;
 	/** Its white frame stays (the picture it lands on wears it) */
 	keepFrame: boolean;
-	/** The look it leaves (`from`) and the one it takes on (`to`) as it goes : none is the picture as it is */
-	look: { from: Look | null; to: Look | null } | null;
+	/** Its picture under the look it leaves (`from`) and the one it takes on (`to`) as it goes : none is the picture as it is */
+	toned: { from: HTMLCanvasElement | null; to: HTMLCanvasElement | null };
 	/**
 	 * The shape of its picture (width / height) as it leaves and as it lands : its box has it, whatever the perspective
 	 * of its corners (the picture fills its box as the print's photo fills its own, `cover`)
@@ -90,40 +91,40 @@ const setBorder = (element: HTMLElement, [left, top, right, bottom]: Frame) =>
 		bottom: `${-bottom * 100}%`
 	});
 
-const SVG = 'http://www.w3.org/2000/svg';
-const FILTER = 'flight-look';
-let channels: SVGElement[] | null = null;
-/** The filter giving its look : once, on the body (it stays from page to page) */
-const lookFilter = () => {
-	if (channels?.[0]?.isConnected) return channels;
-	const svg = document.createElementNS(SVG, 'svg');
-	svg.setAttribute('aria-hidden', 'true');
-	Object.assign(svg.style, { position: 'absolute', width: '0', height: '0', overflow: 'hidden' });
-	const filter = document.createElementNS(SVG, 'filter');
-	filter.id = FILTER;
-	filter.setAttribute('color-interpolation-filters', 'linearRGB');
-	const transfer = document.createElementNS(SVG, 'feComponentTransfer');
-	channels = ['feFuncR', 'feFuncG', 'feFuncB'].map((name) => {
-		const channel = document.createElementNS(SVG, name);
-		channel.setAttribute('type', 'linear');
-		transfer.append(channel);
-		return channel;
-	});
-	filter.append(transfer);
-	svg.append(filter);
-	document.body.append(svg);
-	return channels;
+/** The longest side a picture wearing a look is drawn at (px) : a print's photo on screen, about */
+const TONED_MOST = 720;
+const toLinear = (value: number) => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+const toSrgb = (value: number) => (value <= 0.0031308 ? value * 12.92 : 1.055 * value ** (1 / 2.4) - 0.055);
+/**
+ * `image` (there, and open to reading : `crossOrigin`) drawn once as it is under a look, into `canvas`. A filter over
+ * the picture did it on the fly (SVG, the only one in linear light) : redone every frame as its box changed size, it
+ * held an iPhone at 35 frames a second all the way
+ */
+const drawToned = (canvas: HTMLCanvasElement, image: HTMLImageElement, look: Look) => {
+	const scale = Math.min(1, TONED_MOST / Math.max(image.naturalWidth, image.naturalHeight, 1));
+	canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+	canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+	const context = canvas.getContext('2d');
+	if (!context) return;
+	context.drawImage(image, 0, 0, canvas.width, canvas.height);
+	const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+	const { data } = pixels;
+	const [red, green, blue] = look.gain.map((gain, i) =>
+		Uint8ClampedArray.from({ length: 256 }, (_, value) =>
+			toSrgb(Math.min(1, Math.max(0, toLinear(value / 255) * gain + look.lift[i]))) * 255
+		)
+	);
+	for (let i = 0; i < data.length; i += 4) {
+		data[i] = red[data[i]];
+		data[i + 1] = green[data[i + 1]];
+		data[i + 2] = blue[data[i + 2]];
+	}
+	context.putImageData(pixels, 0, 0);
 };
-const NONE: Look = { gain: [1, 1, 1], lift: [0, 0, 0] };
+/** The picture under the look it leaves fades off it, under the one it takes on fades in over it */
 const setLook = (current: Flight) => {
-	if (!current.look) return;
-	const from = current.look.from ?? NONE;
-	const to = current.look.to ?? NONE;
-	const t = current.come;
-	lookFilter().forEach((channel, i) => {
-		channel.setAttribute('slope', (from.gain[i] + (to.gain[i] - from.gain[i]) * t).toFixed(4));
-		channel.setAttribute('intercept', (from.lift[i] + (to.lift[i] - from.lift[i]) * t).toFixed(4));
-	});
+	if (current.toned.from) current.toned.from.style.opacity = String(current.toned.to ? 1 : 1 - current.come);
+	if (current.toned.to) current.toned.to.style.opacity = String(current.come);
 };
 
 const render = (current: Flight, p = current.points) => {
@@ -195,8 +196,7 @@ const tick = (now: number) => {
 	if (landing?.instant && landing.ready && goal) {
 		if (!landing.snapping && (far < SNAP_NEAR || (now - landing.since) / 1000 > SNAP_AFTER)) landing.snapping = now;
 		if (landing.snapping) {
-			const t = Math.min(1, (now - landing.snapping) / 1000 / SNAP);
-			snap = t * t * (3 - 2 * t);
+			snap = ease((now - landing.snapping) / 1000 / SNAP);
 		}
 	}
 	if (current.span) current.come = Math.max(current.come, 1 - far / current.span, snap);
@@ -272,6 +272,7 @@ export function startFlight(options: {
 	const element = document.createElement('div');
 	const frame = document.createElement('div');
 	const image = document.createElement('img');
+	image.draggable = false;
 	Object.assign(element.style, {
 		position: 'fixed',
 		left: '0',
@@ -304,7 +305,6 @@ export function startFlight(options: {
 	element.style.visibility = 'hidden';
 	element.setAttribute('aria-hidden', 'true');
 	element.append(frame, image);
-	const images = [image];
 	const sharpSource = typeof options.sharp === 'string' ? { src: options.sharp } : options.sharp;
 	if (sharpSource && sharpSource.src !== options.src) {
 		const sharp = image.cloneNode() as HTMLImageElement;
@@ -321,12 +321,29 @@ export function startFlight(options: {
 			.then(() => (sharp.style.opacity = '1'))
 			.catch(() => sharp.remove());
 		element.append(sharp);
-		images.push(sharp);
 	}
-	if (options.look) {
-		lookFilter();
-		for (const each of images) each.style.filter = `url(#${FILTER})`;
-	}
+	// (over its pictures ; until it is drawn, or should the file not let itself be read, the picture as it is)
+	const tonedLayer = (look?: Look | null) => {
+		if (!look) return null;
+		const canvas = document.createElement('canvas');
+		canvas.style.cssText = image.style.cssText;
+		canvas.style.willChange = 'opacity';
+		element.append(canvas);
+		return canvas;
+	};
+	const toned = { from: tonedLayer(options.look?.from), to: tonedLayer(options.look?.to) };
+	const tone = async () => {
+		const { from, to } = options.look ?? {};
+		if (!from && !to) return;
+		const source = new Image();
+		source.crossOrigin = 'anonymous';
+		source.src = options.src;
+		await source.decode();
+		if (toned.from && from) drawToned(toned.from, source, from);
+		if (toned.to && to) drawToned(toned.to, source, to);
+	};
+	// (leaving a print, it shows with its look from the first frame ; taking one on, it has the whole way)
+	const toning = tone().catch(() => undefined);
 	document.body.append(element);
 
 	const now = performance.now();
@@ -345,7 +362,7 @@ export function startFlight(options: {
 		leaving: 0,
 		started: now,
 		keepFrame: !!options.keepFrame,
-		look: options.look ?? null,
+		toned,
 		aspect: { from: aspect, to: options.aspectGoal ?? aspect },
 		come: 0,
 		span: 0,
@@ -359,6 +376,7 @@ export function startFlight(options: {
 	return image
 		.decode()
 		.catch(() => undefined)
+		.then(() => (toned.from ? toning : undefined))
 		.then(() => {
 			element.style.visibility = '';
 		});

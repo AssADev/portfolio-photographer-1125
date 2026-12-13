@@ -1,5 +1,7 @@
 import { If, agxToneMapping, clamp, dot, float, luminance, mix, smoothstep, vec3 } from 'three/tsl';
 
+import { smoothstep as smoothly } from '#utils/math.ts';
+
 import type { Float, Vec3, Vec4 } from './shared';
 
 /**
@@ -28,8 +30,7 @@ export const RESTING_RHYTHM = { pace: [0.16, 0.22], from: -0.15, to: 0.55, breat
 export const restingGlow = (time: number, a: number, b: number, c: number) => {
 	const { pace, from, to, breath, depth } = RESTING_RHYTHM;
 	const wave = Math.sin(time * (pace[0] + a * pace[1]) + b * 40);
-	const t = Math.min(1, Math.max(0, (wave - from) / (to - from)));
-	return t * t * (3 - 2 * t) * (Math.sin(time * (breath[0] + a * breath[1]) + c * 20) * depth + 1 - depth);
+	return smoothly(from, to, wave) * (Math.sin(time * (breath[0] + a * breath[1]) + c * 20) * depth + 1 - depth);
 };
 
 type Glows = { element: (index: number) => unknown };

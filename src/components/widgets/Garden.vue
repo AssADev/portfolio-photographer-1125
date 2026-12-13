@@ -3,10 +3,12 @@ import { useStore } from '@nanostores/vue';
 import { type TransitionBeforePreparationEvent, navigate } from 'astro:transitions/client';
 import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 
+import { reducedMotion } from '#utils/device.ts';
 import { cancelFlight, flying, landFlightOn, rectPoints, reshape, startFlight } from '#utils/flight.ts';
+import { leavesProjectLawn } from '#utils/leavingLawn.ts';
 import { frameFractions, stageLanding, stageSources } from '#utils/projectStage.ts';
 import { resized } from '#utils/storyblokImage.ts';
-import locales from '#utils/locales.json';
+import { isHomeUrl } from '#utils/homePath.ts';
 
 import { $garden, $gardenQuads, $lawnCircle } from '#stores/garden.ts';
 import { $global } from '#stores/global.ts';
@@ -14,7 +16,7 @@ import { $seamless } from '#stores/transit.ts';
 
 import type { Garden, GardenItem } from '../../garden/Garden';
 import { PRINT } from '../../garden/config';
-import { probeGPU } from '../../garden/gpu';
+import { awaitGPU, probeGPU, recoverGPU } from '../../garden/gpu';
 import { unitToQuad } from '../../garden/quad';
 
 /**
@@ -53,7 +55,6 @@ const covered = (items: GardenItem[]) => {
 	return items.map((item) => (covers[item.href] ? { ...item, ...covers[item.href] } : item));
 };
 
-const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const create = () =>
 	(creating ??= (async () => {
@@ -87,12 +88,7 @@ const create = () =>
 				},
 				onHover: (index) => $garden.setKey('hovered', index),
 				onGrown: (grown) => $garden.setKey('grown', grown),
-				onLost: () => {
-					visible.value = false;
-					$gardenQuads.set([]);
-					$garden.setKey('grown', false);
-					$garden.setKey('status', 'unsupported');
-				}
+				onLost: () => void comeBack()
 			});
 			created.setDusk($garden.get().dusk, false);
 			instance.value = created;
@@ -105,6 +101,33 @@ const create = () =>
 			return null;
 		}
 	})());
+
+/** The GPU lost (the system restarted it) : the garden is made again on another device, its scene set as a first time */
+const comeBack = async () => {
+	const lost = instance.value;
+	instance.value = null;
+	creating = null;
+	visible.value = false;
+	shownItems = null;
+	backdropped = lawnKept = false;
+	$gardenQuads.set([]);
+	$garden.setKey('grown', false);
+	$garden.setKey('status', 'loading');
+	try {
+		lost?.dispose();
+	} catch {
+		// (its GPU is gone : nothing left to free there)
+	}
+	let gpu = await recoverGPU();
+	if (!gpu.ok) {
+		$garden.setKey('status', 'unsupported');
+		gpu = await awaitGPU();
+		if (!gpu.ok) return;
+	}
+	creating = null;
+	$garden.setKey('status', 'idle');
+	void onScene();
+};
 
 // A page gives its prints, or veils its lawn : the garden wakes up ; neither : it fades out, then sleeps
 const onScene = async () => {
@@ -138,6 +161,8 @@ const onScene = async () => {
 
 	// The page of a project, veiled over the lawn : the lawn stays as it is, its prints gone
 	if (scene === 'backdrop') {
+		// (the page coming in over it, its pictures and cards : the lawn veiled, at half pace meanwhile)
+		created.ease(1800);
 		$gardenQuads.set([]);
 		$garden.setKey('visible', false);
 		shownItems = null;
@@ -414,10 +439,27 @@ const photoOf = (item: GardenItem, index: number) => {
 // the print's photo flies to it, and becomes its first picture
 /** How long a film playing on the picture flown back takes to fade onto its poster (ms : `ProjectStage`'s) */
 const FILM_FADE = 380;
+/**
+ * The lawn goes for the page loaded. To the page that does not exist, it does not withdraw : it draws in to the round in
+ * the middle of the screen, where the 4 — 4 comes back. To the pond, it stays until the pond is there, then withdraws as
+ * it opens (`watch` of `pond`). Both known once the page is there
+ */
+const goFor = async (created: Garden, event: TransitionBeforePreparationEvent, gone?: Promise<void>) => {
+	if (!reducedMotion() && event.newDocument?.querySelector('.error-page')) {
+		$seamless.set('meadow');
+		$garden.setKey('progress', Math.round($garden.get().progress));
+		await created.shrink();
+	} else if (!reducedMotion() && event.newDocument?.querySelector('[data-pond]')) {
+		$seamless.set('pond');
+		created.scatter();
+		// (its prints off the screen first : the pond opening under the one in the middle cut through it)
+		await gone;
+	} else await created.leave(null);
+};
+
 const onBeforePreparation = (event: TransitionBeforePreparationEvent) => {
 	if ($seamless.get() === 'lawn') return;
-	const path = event.to.pathname.replace(/\/$/, '');
-	const toHome = path === '' || locales.slice(1).some((locale) => path === `/${locale}`);
+	const toHome = isHomeUrl(event.to);
 	// From a project veiled over the lawn back to the home : its page fades away, and the picture looked at flies back,
 	// in its white frame, onto its print (which takes it from then on), as the others fall on the lawn again
 	if (instance.value && visible.value && $garden.get().backdrop && toHome && !reducedMotion()) {
@@ -426,7 +468,9 @@ const onBeforePreparation = (event: TransitionBeforePreparationEvent) => {
 		// (on the next project's cover, the last of its own pictures : the one its print shows from then on, not another
 		// project's flying onto it)
 		const current = document.querySelector<HTMLElement>('.project-stage-item.is-current');
-		const item = current?.classList.contains('is-next') ? (current.previousElementSibling as HTMLElement | null) : current;
+		let item = current?.classList.contains('is-next') ? (current.previousElementSibling as HTMLElement | null) : current;
+		// (a client's words : the picture before them)
+		while (item && !item.querySelector('.project-stage-frame')) item = item.previousElementSibling as HTMLElement | null;
 		item?.setAttribute('data-flown', '');
 		const frame = item?.querySelector<HTMLElement>('.project-stage-frame');
 		const image = frame?.querySelector('img');
@@ -489,6 +533,16 @@ const onBeforePreparation = (event: TransitionBeforePreparationEvent) => {
 		$seamless.set(null);
 	}
 	const created = instance.value;
+	// From a project to another page than the home : its page has gone by itself first (`ProjectStage`, heard before),
+	// then the lawn goes as from the home
+	if (created && visible.value && leavesProjectLawn(event.from, event.to)) {
+		const load = event.loader;
+		event.loader = async () => {
+			await load();
+			await goFor(created, event);
+		};
+		return;
+	}
 	const items = $garden.get().items;
 	if (!created || !visible.value || !items?.length) return;
 	const index = items.findIndex((item) => item.href === event.to.pathname.replace(/\/$/, ''));
@@ -529,20 +583,11 @@ const onBeforePreparation = (event: TransitionBeforePreparationEvent) => {
 		};
 		return;
 	}
-	// From the home to the page that does not exist : the lawn does not withdraw, it draws in to the round in the
-	// middle of the screen, where the 4 — 4 comes back (it is known once the page is there)
 	if (!photo && !reducedMotion()) {
+		const gone = created.seeOff();
 		event.loader = async () => {
 			await load();
-			if (event.newDocument?.querySelector('.error-page')) {
-				$seamless.set('meadow');
-				$garden.setKey('progress', Math.round($garden.get().progress));
-				await created.shrink();
-			} else if (event.newDocument?.querySelector('[data-pond]')) {
-				// (to the pond : the lawn stays until the pond is there, then withdraws as it opens : `watch` of `pond`)
-				$seamless.set('pond');
-				created.scatter();
-			} else await created.leave(null);
+			await goFor(created, event, gone);
 		};
 		return;
 	}
@@ -598,7 +643,9 @@ onBeforeUnmount(() => {
 	z-index: 0;
 	display: block;
 	width: 100%;
-	height: 100%;
+
+	// (the screen with Safari's bar at its smallest : its bar growing or shrinking never resizes the scene)
+	height: 100lvh;
 	pointer-events: none;
 	opacity: 0;
 	transition: opacity 0.8s $power2InOut;

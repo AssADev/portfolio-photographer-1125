@@ -13,6 +13,16 @@ export const PROJECT_WIDTHS = [480, 768, 1080, 1440, 1920, 2560];
 export const storyblokImage = (file: string, width: number) =>
 	`${file.replace('//a.storyblok.com/', '//a2.storyblok.com/')}/m/${width}x0/filters:quality(${IMAGE_QUALITY}):format(webp)`;
 
+/** Its `srcset`, at each of `widths` */
+export const storyblokSrcset = (file: string, widths: number[]) =>
+	widths.map((width) => `${storyblokImage(file, width)} ${width}w`).join(', ');
+
+/** A picture always shown at the same size : `width` px wide, and what finer screens take (`finer` px) */
+export const storyblokSources = (file: string, width: number, finer: number) => ({
+	src: storyblokImage(file, width),
+	srcset: `${storyblokImage(file, width)} 1x, ${storyblokImage(file, finer)} 2x`
+});
+
 /** The same picture at another width (an address made by `storyblokImage`) */
 export const resized = (url: string, width: number) => url.replace(/\/m\/\d+x0\//, `/m/${width}x0/`);
 

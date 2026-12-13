@@ -3,6 +3,7 @@ import { useResizeObserver } from '@vueuse/core';
 import gsap from 'gsap';
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
 
+import { clamp } from '#utils/math.ts';
 import { layCard } from '#utils/layCard.ts';
 import { CARD_LEAN, useLean } from '#utils/lean.ts';
 import { pad } from '#utils/projectStage.ts';
@@ -107,7 +108,7 @@ const measure = () => {
 let placed = 0;
 const place = (position: number) => {
 	placed = position;
-	const at = Math.min(Math.max(position, 0), ticks.value - 1);
+	const at = clamp(position, 0, ticks.value - 1);
 	if (cursorRef.value) cursorRef.value.style.transform = `translate3d(${(at * step).toFixed(2)}px, 0, 0)`;
 };
 // (the card settling to its figures, once its font is there, spreads the ticks anew : the cursor stays on its own)
@@ -124,7 +125,7 @@ const SCRUB_FROM = 4;
 const scrubbing = ref(false);
 let left = 0;
 let pressedAt = 0;
-const at = (x: number) => Math.min(Math.max((x - left) / (step || 1), 0), ticks.value - 1);
+const at = (x: number) => clamp((x - left) / (step || 1), 0, ticks.value - 1);
 const onMove = (event: PointerEvent) => {
 	if (!scrubbing.value) {
 		if (Math.abs(event.clientX - pressedAt) < SCRUB_FROM) return;

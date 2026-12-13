@@ -10,6 +10,7 @@ import { loadEnv } from 'vite';
 import svgLoader from 'vite-svg-loader';
 
 import storyblokLocales from './integrations/storyblokLocales';
+import { remoteControl } from './tools/perf/remoteControl.mjs';
 
 // Automatically map Storyblok components to their corresponding Astro components
 // This creates an object where keys are component names and values are their file paths
@@ -152,6 +153,8 @@ export default defineConfig({
 					});
 				}
 			},
+			// In development : a device opened with `?remote` driven from this computer (`node tools/perf/remote.mjs`) :
+			remoteControl(),
 			// HTTPS in development (the camera, the clipboard...), but for the automated previews (DEV_HTTP=1) :
 			...(env.DEV_HTTP ? [] : [basicSsl()]),
 			svgLoader({

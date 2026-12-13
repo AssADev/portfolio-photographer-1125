@@ -4,7 +4,8 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 
 import { breakPointsNoUnits } from '#utils/breakpoints.ts';
-import locales from '#utils/locales.json';
+import { isHomeUrl } from '#utils/homePath.ts';
+import { leavesProjectLawn } from '#utils/leavingLawn.ts';
 
 import { useDeferredLoading } from '#composables/useDeferredLoading.ts';
 import { useRouter } from '#composables/useRouter.ts';
@@ -29,21 +30,22 @@ const gardenOnScreen = () => {
 // back (the page fades, the garden opens) — decided here, whichever of the two hears the navigation first
 const gardenBack = (to: URL) => {
 	const { backdrop, status } = $garden.get();
-	const path = to.pathname.replace(/\/$/, '');
-	const toHome = path === '' || locales.slice(1).some((locale) => path === `/${locale}`);
-	return status === 'ready' && toHome && backdrop;
+	return status === 'ready' && isHomeUrl(to) && backdrop;
 };
 // From the pond to the home : the pond withdraws as the lawn spreads (`Pond`)
 const pondBack = (to: URL) => {
-	const path = to.pathname.replace(/\/$/, '');
-	const toHome = path === '' || locales.slice(1).some((locale) => path === `/${locale}`);
-	return toHome && $garden.get().pond && $garden.get().status !== 'unsupported';
+	return isHomeUrl(to) && $garden.get().pond && $garden.get().status !== 'unsupported';
 };
 
 // Composables :
 const { loading } = useRouter({
 	beforePreparation: (event) => {
-		fromGarden.value = gardenOnScreen() || gardenBack(event.to) || pondBack(event.to) || $seamless.get() !== null;
+		fromGarden.value =
+			gardenOnScreen() ||
+			gardenBack(event.to) ||
+			leavesProjectLawn(event.from, event.to) ||
+			pondBack(event.to) ||
+			$seamless.get() !== null;
 	},
 	beforeLoad: () =>
 		fromGarden.value ? Promise.resolve() : new Promise((resolve) => setTimeout(resolve, ANIMATION_DURATION))

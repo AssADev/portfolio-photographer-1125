@@ -1,6 +1,7 @@
 import gsap from 'gsap';
 import {
 	Color,
+	DepthTexture,
 	Group,
 	type Line,
 	MathUtils,
@@ -22,24 +23,30 @@ import {
 } from 'three/webgpu';
 
 import { drawnInBackground } from '../garden/background';
-import { Pace } from '../garden/pace';
+import { Pace, remembered } from '../garden/pace';
+import { sleep } from '../utils/sleep';
 import { debugScenes, type DebugInfo } from '../utils/debug';
 import { loadTiled } from '../garden/textures';
 import { Renderer } from '../garden/Renderer';
 import type { Season } from '../garden/seasons';
+import type { WaterTitle as Title } from '#stores/pond.ts';
 
 import { depthNode, driftAt, iceAt, iceNode, iceThreshold } from './field';
 import { leastRatio } from '../garden/config';
+import { isSmallGPU } from '../garden/gpu';
+import { isHandheld } from '../utils/device';
 import { DUSK_TIME } from '../garden/dusk';
 import { MAX_HOLES, POND_LOOKS, TRAIL, TRAIL_LIFE, WATER, applyLook, mixLook, nightOf, pu, styled, type PondLook } from './looks';
 import { Ripples } from './Ripples';
 import { Shadows } from './Shadows';
 import { SnowDrifts } from './SnowDrifts';
+import { WaterTitle } from './WaterTitle';
 import { createWaterMaterial, frayedIceField, type PondMaps } from './water';
+import { WaterDepths } from './WaterDepths';
 import { Flora } from './Flora';
 import { PondAir } from './PondAir';
 import { PondPost } from './PondPost';
-import { Koi } from './Koi';
+import { PondLife } from './life/PondLife';
 import { PondFauna } from './PondFauna';
 import type { Vec2 } from '../garden/shared';
 
@@ -76,6 +83,8 @@ const BLOOM = { count: 3, reach: 0.14, stagger: 0.14, delay: 1.6, still: 0.02 };
 /** The pointer's way : a mark every so often (s) or so far (m) */
 const TRAIL_EVERY = 0.05;
 const TRAIL_STEP = 0.035;
+/** A picture or a label laid on the water : how deep it presses it, all around its edge (m) */
+const LANDING = -0.0016;
 
 const _ray = new Raycaster();
 const _ndc = new Vector2();
@@ -96,17 +105,21 @@ export class Pond {
 	private readonly shadows: Shadows;
 	private readonly ripples: Ripples;
 	private readonly water: Mesh;
+	private readonly depths?: WaterDepths;
+	/** The page's title, written in the water */
+	private readonly title = new WaterTitle();
 	/** What lies under the water's face (the stems), drawn first from the same eye : the water shows it through itself */
 	private readonly underScene = new Scene();
-	private readonly koi: Koi;
-	private readonly under = new RenderTarget(1, 1, { type: HalfFloatType, depthBuffer: true });
+	/** All that lives in the water, under its face */
+	private readonly life: PondLife;
+	private readonly under = new RenderTarget(1, 1, { type: HalfFloatType, depthTexture: new DepthTexture(1, 1) });
 	private readonly drifts: SnowDrifts;
 	private readonly flora: Flora;
 	private readonly fauna: PondFauna;
 	/** The frost on the lens, in winter */
 	private readonly post: PondPost;
 	/** What the air carries, by season */
-	private readonly air = new PondAir();
+	private readonly air: PondAir;
 	private width = 1;
 	private height = 1;
 	private distance = 4.5;
@@ -147,6 +160,9 @@ export class Pond {
 	private readonly dusk = { value: 0 };
 	private applied = -1;
 	private running = false;
+	/** The GPU took its device back : nothing can be drawn any more */
+	private lost = false;
+	public onLost?: () => void;
 	/** The share of its finest resolution it draws at, and that finest (pixel ratio) */
 	private sharpness = 1;
 	private finestRatio = 1;
@@ -155,32 +171,46 @@ export class Pond {
 
 	private constructor(
 		private readonly renderer: Renderer,
-		maps: PondMaps
+		maps: PondMaps,
+		modest: boolean
 	) {
 		renderer.toneMapping = NoToneMapping;
 		renderer.outputColorSpace = SRGBColorSpace;
+		renderer.onLost = () => {
+			if (this.lost) return;
+			this.lost = true;
+			this.stop();
+			this.onLost?.();
+		};
 		this.pace = new Pace(renderer, {
 			level: () => this.sharpness,
 			least: () => Math.max(LEAST_SHARPNESS, leastRatio(Math.min(window.devicePixelRatio || 1, 2)) / this.finestRatio),
 			finest: () => 1,
 			set: (sharpness) => this.sharpen(sharpness)
-		});
+		}, undefined, 'pond');
+		// (the level it held here last time ; a first time on a phone, its least : at its finest, an iPhone draws it at
+		// forty frames a second, scrolled, its first seconds stuttering until its pace brings it down. It refines from there)
+		const coarse = (this.handheld = isHandheld());
+		this.sharpness = MathUtils.clamp(remembered('pond')?.level ?? (coarse ? 0.6 : 1), LEAST_SHARPNESS, 1);
 		// (first : the materials built after it read its map)
 		this.shadows = new Shadows();
 		this.ripples = new Ripples((world: Vec2) => iceNode(frayedIceField(maps, world, depthNode(world)), pu.iceThreshold));
-		this.drifts = new SnowDrifts(maps, this.shadows);
-		this.water = new Mesh(new PlaneGeometry(80, 80), createWaterMaterial(this.ripples, maps, this.under.texture, this.drifts));
+		this.drifts = new SnowDrifts(maps, this.shadows, this.title);
+		this.water = new Mesh(new PlaneGeometry(80, 80));
 		this.water.rotation.x = -Math.PI / 2;
 		this.water.frustumCulled = false;
+		// (its bottom and its sky drawn beforehand, coarser, where the whole of it is too much)
+		if (modest) this.depths = new WaterDepths(this.ripples, maps, this.water);
+		this.water.material = createWaterMaterial(this.ripples, maps, this.under.texture, this.under.depthTexture!, this.drifts, this.title, this.depths?.target.textures);
 		this.flora = new Flora(this.ripples, maps, this.shadows, this.underScene);
 		this.flora.castShadows();
 		this.fauna = new PondFauna(this.ripples, maps, this.flora, this.shadows);
-		// (the koi under the face, drawn with the stems : the water veils them)
-		this.koi = new Koi(maps);
-		this.underScene.add(this.koi.shadow, this.koi.mesh);
 		const world = new Group();
+		this.air = new PondAir(maps.noise);
 		world.add(this.water, this.drifts.mesh, this.flora.group, this.fauna.group, this.air.mesh);
 		this.scene.add(world);
+		// (under the face, drawn with the stems : the water veils them)
+		this.life = new PondLife(this.scene, this.underScene, this.camera, this.ripples, this.flora, this.shadows, maps);
 		this.post = new PondPost(renderer, this.scene, this.camera, maps);
 		// (they cast no shadow : too small and too quick to be seen in it)
 		this.shadows.cast(this.air.mesh, null);
@@ -215,7 +245,7 @@ export class Pond {
 		await renderer.init();
 		// (the garden's own : loaded once for both)
 		const [noise, canopy] = await Promise.all([loadTiled('/assets/garden/noise.webp', 4), loadTiled('/assets/garden/canopy.webp', 8)]);
-		const pond = new Pond(renderer, { noise, canopy });
+		const pond = new Pond(renderer, { noise, canopy }, isSmallGPU(device.adapterInfo?.vendor));
 		pond.reducedMotion = options.reducedMotion ?? false;
 		// (its plants grown kind after kind, a task each : on a slow machine, a long task would hold the page)
 		const later = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -250,7 +280,8 @@ export class Pond {
 		}
 		this.flora.setSeason(season, animate);
 		this.fauna.setSeason(season);
-		this.koi.setSeason(season);
+		// (nobody looking : those of the season are there at once ; else the others swim off, the new ones in)
+		this.life.setSeason(season, animate && this.running);
 	}
 
 	public get isNight() {
@@ -270,7 +301,29 @@ export class Pond {
 		this.scroll = screens;
 	}
 
+	/** The title the page wants in the water (none : the one there goes), and how much of it has come (0..1) */
+	public write(title: Title | null, amount: number) {
+		this.title.ask(title, amount);
+	}
+
+	/** Something laid on the water (its box on screen, CSS px) : rings leave from all around it */
+	public land({ left, top, width, height }: { left: number; top: number; width: number; height: number }) {
+		if (this.reducedMotion || !this.running) return;
+		const along = [0.2, 0.5, 0.8];
+		const edge = along.flatMap((t) => [
+			[left + width * t, top],
+			[left + width * t, top + height],
+			[left, top + height * t],
+			[left + width, top + height * t]
+		]);
+		for (const [x, y] of edge) {
+			const hit = this.groundAt(x, y);
+			if (hit && iceAt(hit.x, hit.z, pu.iceThreshold.value) < 0.5) this.ripples.push(hit.x, hit.z, 0.04, LANDING);
+		}
+	}
+
 	public resize(width: number, height: number) {
+		this.resized = true;
 		this.width = Math.max(1, width);
 		this.height = Math.max(1, height);
 		// (never under the screen's own pixels : under them, all of it is blurred)
@@ -281,6 +334,7 @@ export class Pond {
 		this.renderer.setPixelRatio(ratio);
 		this.renderer.setSize(this.width, this.height, false);
 		this.under.setSize(Math.round(this.width * ratio), Math.round(this.height * ratio));
+		this.depths?.setSize(this.width * ratio, this.height * ratio);
 		this.post.setSize(this.width, this.height, ratio);
 		const aspect = this.width / this.height;
 		this.camera.aspect = aspect;
@@ -293,7 +347,7 @@ export class Pond {
 		this.ripples.resize(this.footprint().extent);
 	}
 
-	/** What the camera sees of the water : its middle and the side of a square around it */
+	/** What the camera sees of the water : its middle, the side of a square around it, its edges */
 	private footprint() {
 		let minX = Infinity;
 		let maxX = -Infinity;
@@ -313,7 +367,15 @@ export class Pond {
 			minZ = Math.min(minZ, hit.z);
 			maxZ = Math.max(maxZ, hit.z);
 		}
-		return { x: (minX + maxX) / 2, z: (minZ + maxZ) / 2, extent: Math.max(maxX - minX, maxZ - minZ) * 1.25 };
+		return {
+			x: (minX + maxX) / 2,
+			z: (minZ + maxZ) / 2,
+			extent: Math.max(maxX - minX, maxZ - minZ) * 1.25,
+			left: minX,
+			right: maxX,
+			top: minZ,
+			bottom: maxZ
+		};
 	}
 
 	private place() {
@@ -373,6 +435,7 @@ export class Pond {
 		}
 		this.ripples.push(hit.x, hit.z, 0.028, -0.0045);
 		this.fauna.startle(hit.x, hit.z);
+		this.life.startle(hit.x, hit.z);
 		this.bloom(hit.x, hit.z);
 	}
 
@@ -440,7 +503,7 @@ export class Pond {
 		const reach = Math.sqrt(Math.random()) * HOLD.jitter;
 		const x = hit.x + Math.sin(angle) * reach;
 		const z = hit.z + Math.cos(angle) * reach;
-		if (iceAt(x, z, pu.iceThreshold.value) > 0.2) return;
+		if (iceAt(x, z, pu.iceThreshold.value) > 0.2 || this.life.taken(x, z)) return;
 		if (this.flora.sprout(this.season, x, z, this.time)) this.ripples.push(x, z, 0.03, -0.0012);
 	}
 
@@ -451,7 +514,7 @@ export class Pond {
 			const reach = grown === 0 && i === 0 ? 0 : 0.04 + Math.sqrt(Math.random()) * BLOOM.reach;
 			const px = x + Math.sin(angle) * reach;
 			const pz = z + Math.cos(angle) * reach;
-			if (iceAt(px, pz, pu.iceThreshold.value) > 0.2) continue;
+			if (iceAt(px, pz, pu.iceThreshold.value) > 0.2 || this.life.taken(px, pz)) continue;
 			if (this.flora.sprout(this.season, px, pz, this.time + grown * BLOOM.stagger)) {
 				this.ripples.push(px, pz, 0.03, -0.0012);
 				grown++;
@@ -509,7 +572,7 @@ export class Pond {
 	/** The pond coming to be (before it shows) : the water alone, nothing in it yet */
 	public hold() {
 		this.flora.hold();
-		this.koi.hold();
+		this.life.hold();
 		this.fauna.hold();
 	}
 
@@ -520,7 +583,7 @@ export class Pond {
 	public unfold() {
 		const quick = this.reducedMotion;
 		this.flora.unfold(quick ? 0 : 0.8);
-		this.koi.enter(quick ? 0 : 2.6);
+		this.life.enter(quick ? 0 : 2.6);
 		this.fauna.enter(quick ? 0 : 3.4);
 	}
 
@@ -534,7 +597,12 @@ export class Pond {
 		if (this.warming) return this.warming;
 		this.warming = (async () => {
 			const device = (this.renderer.backend as unknown as { device: GPUDevice }).device;
+			const making: Promise<unknown>[] = [];
+			const make = (draw: () => void) => void making.push(drawnInBackground(this.renderer, draw));
 			const settle = async () => {
+				// (hurried : all of them being made at once, a task each, waited for together at the end)
+				if (this.hurried) return sleep(0);
+				await Promise.all(making.splice(0));
 				await device.queue.onSubmittedWorkDone();
 				// (only while the visitor is still : a stutter as they move would be felt)
 				await whenQuiet?.();
@@ -554,6 +622,7 @@ export class Pond {
 				[this.scene, this.post.target],
 				[this.underScene, this.under]
 			];
+			if (this.depths) places.push([this.depths.scene, this.depths.target]);
 			for (const [scene, target] of places) {
 				const all = drawn(scene);
 				for (const object of all) {
@@ -567,7 +636,7 @@ export class Pond {
 						}
 					all.forEach((other) => (other.visible = other === object));
 					object.frustumCulled = false;
-					await drawnInBackground(this.renderer, () => {
+					make(() => {
 						const before = this.renderer.getRenderTarget();
 						this.renderer.setRenderTarget(target);
 						this.renderer.render(scene, this.camera);
@@ -584,30 +653,42 @@ export class Pond {
 			const priming = this.shadows.prime(this.renderer, this.scene, [this.water]);
 			for (let done = false; !done; ) {
 				if (this.running) return;
-				await drawnInBackground(this.renderer, () => (done = !!priming.next().done));
+				make(() => (done = !!priming.next().done));
 				await settle();
 			}
 			const view = this.footprint();
 			_focus.set(view.x, 0, view.z);
 			const steps = [
-				() => drawnInBackground(this.renderer, () => this.shadows.update(this.renderer, this.scene, _focus, view.extent * 1.3, pu.sunDirection.value, [this.water])),
+				() => make(() => this.shadows.update(this.renderer, this.scene, _focus, view.extent * 1.3, pu.sunDirection.value, [this.water])),
 				() => this.ripples.compile(this.renderer),
 				() => this.drifts.compile(this.renderer),
-				() => drawnInBackground(this.renderer, () => this.post.render())
+				() => make(() => this.post.render())
 			];
 			for (const step of steps) {
 				if (this.running) return;
 				await step();
 				await settle();
 			}
+			await Promise.all(making);
 		})();
 		return this.warming;
 	}
 
 	private warming: Promise<void> | null = null;
+	private hurried = false;
+
+	/**
+	 * Its page asked for before all its shaders were made : the rest of them without waiting for quiet, for `most` (ms)
+	 * at the longest, what was there before still moving. Started at once, its first frame made them all, the page frozen
+	 * (six seconds on an Android phone, whose half-minute of quiet had not gone by)
+	 */
+	public async hurry(most: number) {
+		this.hurried = true;
+		await Promise.race([this.warm(), sleep(most)]);
+	}
 
 	public start() {
-		if (this.running) return;
+		if (this.running || this.lost) return;
 		this.running = true;
 		this.last = performance.now();
 		void this.renderer.setAnimationLoop(this.frame);
@@ -618,9 +699,26 @@ export class Pond {
 		void this.renderer.setAnimationLoop(null);
 	}
 
+	/** On a phone or a tablet, where both scenes at once are too much (`cross`) */
+	private readonly handheld: boolean = false;
+	private halved = false;
+	/** Its canvas given another size, emptied : drawn at the very next frame */
+	private resized = false;
+
+	/**
+	 * The lawn and the pond both drawn, one opening on the other : there, on a phone, the pond every other frame (a warm
+	 * iPhone drew both at forty a second ; its water, slow, shows nothing of it). Whether it is
+	 */
+	public cross(crossing: boolean) {
+		this.halved = crossing && this.handheld;
+		return this.halved;
+	}
+
 	private readonly frame = () => {
 		const now = performance.now();
 		const elapsed = (now - this.last) / 1000;
+		if (this.halved && elapsed < 1 / 40 && !this.resized) return;
+		this.resized = false;
 		const delta = Math.min(elapsed, 0.1);
 		this.last = now;
 		this.pace.beat(elapsed);
@@ -640,6 +738,7 @@ export class Pond {
 		pu.snow.value = this.change.snow;
 
 		this.shown = MathUtils.damp(this.shown, this.scroll, 8, delta);
+		this.title.update(delta, this.width, this.height, this.shown, this.viewHeight);
 		const omega = Math.PI * 2 * POND_CAMERA.parallaxFrequency;
 		for (const axis of ['x', 'y'] as const) {
 			const accel = (this.leanTarget[axis] - this.lean[axis]) * omega * omega - this.leanVelocity[axis] * 2 * omega;
@@ -665,6 +764,7 @@ export class Pond {
 							if (iceAt(x, z, pu.iceThreshold.value) < 0.5) this.ripples.push(x, z, 0.025, strength / Math.sqrt(steps));
 						}
 						this.fauna.near(hit.x, hit.z);
+						this.life.near(hit.x, hit.z);
 						this.flora.sweep(this.previous.x, this.previous.z, hit.x, hit.z, speed);
 						if (pu.snow.value > 0.01) this.drifts.stroke(this.previous.x, this.previous.z, hit.x, hit.z);
 						// (its way marked : the plants it passes give way, and spring back)
@@ -692,14 +792,18 @@ export class Pond {
 		const view = this.footprint();
 		this.air.update(delta, view.x, view.z, this.season);
 		this.fauna.update(delta, this.time, this.camera);
-		this.koi.update(delta, this.time, view.x, view.z, view.extent, pu.iceThreshold.value, this.reducedMotion);
+		this.life.update(delta, this.time, view, this.pointerOn && this.hadPrevious ? this.previous : null, this.reducedMotion);
+		const otter = this.life.passing;
+		if (otter) this.fauna.makeWay(otter.x, otter.z);
 		this.flora.update(delta, this.time);
+		this.flora.look(view);
 		this.ripples.update(this.renderer, delta, view.x, view.z);
 		// (wider than the view : seen in perspective, the far edge of the screen takes in more than its footprint)
 		this.drifts.update(this.renderer, delta, view.x, view.z, view.extent * 1.45);
 		_focus.set(view.x, 0, view.z);
 		this.shadows.update(this.renderer, this.scene, _focus, view.extent * 1.3, pu.sunDirection.value, [this.water]);
 		this.renderUnder();
+		this.depths?.render(this.renderer, this.camera);
 		// (the frost creeps in with the snow, and the pointer wipes it)
 		this.post.update(delta, this.change.snow, this.pointerOn ? { x: this.pointer.x / this.width, y: this.pointer.y / this.height } : null);
 		// (always through its pass : one set of shaders, made beforehand, whether the frost or the shore's round is on or not)
@@ -736,12 +840,14 @@ export class Pond {
 		gsap.killTweensOf(this.change);
 		gsap.killTweensOf(this.dusk);
 		this.ripples.dispose();
+		this.title.dispose();
 		this.drifts.dispose();
 		this.shadows.dispose();
 		this.flora.dispose();
 		this.fauna.dispose();
-		this.koi.dispose();
+		this.life.dispose();
 		this.water.geometry.dispose();
+		this.depths?.dispose();
 		this.renderer.dispose();
 	}
 }

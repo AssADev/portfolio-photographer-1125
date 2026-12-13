@@ -1,6 +1,8 @@
 import {
+	Continue,
 	Fn,
 	If,
+	Loop,
 	abs,
 	dot,
 	exp,
@@ -101,10 +103,13 @@ export class Field {
 	private flip = 0;
 	private hasStroke = false;
 
-	constructor() {
+	/** What the press was last drawn from : unchanged, it is not drawn again */
+	private readonly pressed = new Float32Array(MAX_RECTS * 8 + 7).fill(Number.NaN);
+
+	constructor(pressSize: number = FIELD.resolution) {
 		// (square, whatever the window's shape : resized, its texture was left stale in the materials that read it)
 		const size = FIELD.resolution;
-		this.press = makeTarget(size, size);
+		this.press = makeTarget(pressSize, pressSize);
 		this.trails = [makeTarget(size, size), makeTarget(size, size)];
 		this.press.texture.name = 'Garden.Press';
 		this.trails[0].texture.name = this.trails[1].texture.name = 'Garden.Trail';
@@ -182,9 +187,11 @@ export class Field {
 		this.quad.render(renderer);
 		this.trackFlip = 1 - this.trackFlip;
 
-		this.quad.material = this.pressMaterial;
-		renderer.setRenderTarget(this.press);
-		this.quad.render(renderer);
+		if (this.pressMoved()) {
+			this.quad.material = this.pressMaterial;
+			renderer.setRenderTarget(this.press);
+			this.quad.render(renderer);
+		}
 		renderer.setRenderTarget(target);
 
 		for (let i = 0; i < this.impulseCount; i++) this.impulses.array[i] = new Vector4();
@@ -268,6 +275,41 @@ export class Field {
 		})();
 	}
 
+	/** Whether anything the press is drawn from has moved since it was last drawn (sheets, the lawn's window, the sun) */
+	private pressMoved() {
+		const last = this.pressed;
+		const count = u.rectCount.value;
+		let moved = false;
+		let k = 0;
+		const keep = (value: number) => {
+			if (last[k] !== value) {
+				last[k] = value;
+				moved = true;
+			}
+			k++;
+		};
+		keep(count);
+		keep(u.fieldOrigin.value.x);
+		keep(u.fieldOrigin.value.y);
+		keep(u.fieldSize.value.x);
+		keep(u.fieldSize.value.y);
+		keep((u.shadowCast.value as Vector2).x);
+		keep((u.shadowCast.value as Vector2).y);
+		for (let i = 0; i < count; i++) {
+			const rect = u.rects.array[i] as Vector4;
+			const more = u.rectsMore.array[i] as Vector4;
+			keep(rect.x);
+			keep(rect.y);
+			keep(rect.z);
+			keep(rect.w);
+			keep(more.x);
+			keep(more.y);
+			keep(more.z);
+			keep(more.w);
+		}
+		return moved;
+	}
+
 	private ground = () => u.fieldOrigin.add(uv().mul(u.fieldSize));
 
 	private pressNode() {
@@ -278,7 +320,14 @@ export class Field {
 			const push = vec2(0).toVar();
 			const near = float(0).toVar();
 			const second = float(0).toVar();
-			const edgeOf = (i: number) => {
+			// (a sheet far from here touches nothing here : its press, its push and its shadow all lie within this of its
+			// middle)
+			const beyond = max(float(PRESS_REACH), length(u.shadowCast).mul(0.32).add(0.32));
+			const far = (i: Parameters<typeof u.rects.element>[0]) => {
+				const rect = u.rects.element(i);
+				return length(ground.sub(rect.xy)).greaterThan(length(rect.zw).add(beyond));
+			};
+			const edgeOf = (i: Parameters<typeof u.rects.element>[0]) => {
 				const rect = u.rects.element(i);
 				const more = u.rectsMore.element(i);
 				const offset = ground.sub(rect.xy);
@@ -295,7 +344,11 @@ export class Field {
 				return { band, away };
 			};
 
-			for (let i = 0; i < MAX_RECTS; i++) {
+			// (the sheets there only, not all the room for them)
+			Loop({ start: 0, end: u.rectCount, type: 'int', condition: '<' }, ({ i }) => {
+				If(far(i), () => {
+					Continue();
+				});
 				const rect = u.rects.element(i);
 				const more = u.rectsMore.element(i);
 				const lift = more.z;
@@ -330,13 +383,16 @@ export class Field {
 				const sz = smoothstep(soft.negate(), soft, rect.w.sub(abs(shadowLocal.y)));
 				const shade = sx.mul(sz).mul(more.w).mul(present.select(1, 0));
 				light.assign(light.mul(float(1).sub(shade.mul(mix(float(0.5), float(0.38), lift)))));
-			}
+			});
 
 			// Between two sheets apart the blades stand up ; sheets on one another push the same way
-			for (let i = 0; i < MAX_RECTS; i++) {
+			Loop({ start: 0, end: u.rectCount, type: 'int', condition: '<' }, ({ i }) => {
+				If(far(i), () => {
+					Continue();
+				});
 				const { band, away } = edgeOf(i);
 				second.assign(max(second, band.mul(dot(away, push).negate().mul(1.6).clamp(0, 1))));
-			}
+			});
 			const strength = near.mul(float(1).sub(second.div(near.max(1e-3)).min(1)));
 			return vec4(near.add(flat), light, push.mul(strength));
 		})();

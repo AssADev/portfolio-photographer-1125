@@ -113,7 +113,8 @@ const sheet = (width: number, height: number, scale: number) => {
 	const canvas = document.createElement('canvas');
 	canvas.width = Math.round(width * scale);
 	canvas.height = Math.round(height * scale);
-	return { canvas, context: canvas.getContext('2d')! };
+	// (kept off the GPU : drawn once, then copied to the garden's)
+	return { canvas, context: canvas.getContext('2d', { willReadFrequently: true })! };
 };
 
 /**
@@ -133,24 +134,52 @@ export function drawNote(item: GardenItem, lines: string[], width: number, heigh
 	context.lineWidth = Math.max(1, 0.5 * unit);
 	context.strokeRect(4.5 * unit, 4.5 * unit, canvas.width - 9 * unit, canvas.height - 9 * unit);
 
+	words(context, item, lines, unit, canvas.width);
+	return finish(canvas);
+}
+
+/**
+ * A note's words alone, on a clear `canvas` (resized to it) : laid by the page over the note's sheet, they stay sharp
+ * whatever the scene's resolution. The same drawings as `drawNote`'s, to the pixel
+ */
+export function drawNoteInk(
+	canvas: HTMLCanvasElement,
+	item: Pick<GardenItem, 'number'>,
+	lines: string[],
+	width: number,
+	height: number,
+	scale: number
+) {
+	canvas.width = Math.round(width * scale);
+	canvas.height = Math.round(height * scale);
+	const context = canvas.getContext('2d');
+	if (!context) return;
+	words(context, item, lines, scale * DRAWN_UNIT, canvas.width);
+}
+
+const words = (
+	context: CanvasRenderingContext2D,
+	item: Pick<GardenItem, 'number'>,
+	lines: string[],
+	unit: number,
+	width: number
+) => {
 	const pad = PAD * unit;
-	context.font = `500 ${6.4 * unit}px Roobert`;
-	spaced(context, unit);
+	// (some 9 px on a phone, as the project page's label has it : at 6.4, it could not be read)
+	context.font = `500 ${11.5 * unit}px Roobert`;
+	spaced(context, unit * 0.6);
 	context.fillStyle = MUTE;
-	context.fillText(`N° ${item.number}`, pad, 20 * unit);
+	context.fillText(`N° ${item.number}`, pad, 25 * unit);
 
 	context.fillStyle = INK;
 	spaced(context, TITLE_SPACING * unit);
 	// (its name on the lines its width was made for ; each shrunk only if it still does not fit)
-	const size = Math.min(
-		...lines.map((line) => fit(context, line, TITLE_FONT, TITLE_SIZE * unit, canvas.width - pad * 2))
-	);
+	const size = Math.min(...lines.map((line) => fit(context, line, TITLE_FONT, TITLE_SIZE * unit, width - pad * 2)));
 	context.font = TITLE_FONT(size);
 	// (a smaller name kept where the full one stands : its middle, not its baseline)
 	const baseline = 80 * unit - (TITLE_SIZE * unit - size) * 0.32;
 	lines.forEach((line, k) => context.fillText(line, pad - 1.5 * unit, baseline + k * TITLE_LINE * unit));
-	return finish(canvas);
-}
+};
 
 /**
  * The tag of a project's service, laid over its label's lower edge : one of the site's dark buttons, its name in
@@ -158,19 +187,35 @@ export function drawNote(item: GardenItem, lines: string[], width: number, heigh
  */
 export function drawTag(item: GardenItem, width: number, height: number, scale = SCALE) {
 	const { canvas, context } = sheet(width, height, scale);
-	const unit = canvas.height / 100;
-
 	context.fillStyle = '#1c1b19';
 	context.fillRect(0, 0, canvas.width, canvas.height);
+	label(context, item, canvas.width, canvas.height);
+	return finish(canvas);
+}
 
+/** A tag's words alone, on a clear `canvas` (resized to it) : as `drawNoteInk`, for its tag */
+export function drawTagInk(
+	canvas: HTMLCanvasElement,
+	item: Pick<GardenItem, 'service'>,
+	width: number,
+	height: number,
+	scale: number
+) {
+	canvas.width = Math.round(width * scale);
+	canvas.height = Math.round(height * scale);
+	const context = canvas.getContext('2d');
+	if (context) label(context, item, canvas.width, canvas.height);
+}
+
+const label = (context: CanvasRenderingContext2D, item: Pick<GardenItem, 'service'>, width: number, height: number) => {
+	const unit = height / 100;
 	context.textBaseline = 'alphabetic';
 	context.fillStyle = '#ffffff';
 	spaced(context, TAG.spacing * unit);
-	const label = item.service.toUpperCase();
+	const text = item.service.toUpperCase();
 	const left = TAG.before * unit;
-	fit(context, label, TAG_FONT, TAG.size * unit, canvas.width - left - TAG.after * unit);
+	fit(context, text, TAG_FONT, TAG.size * unit, width - left - TAG.after * unit);
 	// (its capitals centred on its height, as its dots are : measured on a plain one, an accent would lift them)
 	const capitals = context.measureText('H').actualBoundingBoxAscent;
-	context.fillText(label, left, (canvas.height + capitals) / 2);
-	return finish(canvas);
-}
+	context.fillText(text, left, (height + capitals) / 2);
+};

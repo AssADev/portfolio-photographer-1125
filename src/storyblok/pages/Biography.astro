@@ -1,23 +1,21 @@
 ---
 import type { StoryblokBiography } from '#types/component-types-sb.js';
-import type { SbBlokData } from '@storyblok/astro';
-import StoryblokComponent from '@storyblok/astro/StoryblokComponent.astro';
+import { storyblokEditable } from '#storyblok/helpers/storyblokEditable.ts';
+import { toBiographyPage } from '#storyblok/helpers/biographyPage.ts';
+import { getProjects } from '#storyblok/helpers/getProjects.ts';
+import { slimRelations } from '#storyblok/helpers/slimStory.ts';
+import BiographyPond from '#storyblok/modules/biography/BiographyPond.vue';
+import { getState } from '#utils/astro-state.ts';
+import locales from '#utils/locales.json';
 
 type Props = { blok: StoryblokBiography };
 
 const { blok } = Astro.props;
+const language = getState('language', locales[0]) as string;
+const { projects } = await getProjects(language, Astro.locals.isPreviewMode);
+const page = slimRelations(toBiographyPage(blok, projects, language));
 ---
 
-<div class="biography-modules" data-pond>
-	{blok.body?.map((blok) => {
-		return <StoryblokComponent blok={blok as SbBlokData} id={blok._uid} data-component-name={blok.component} />;
-	})}
+<div class="biography-page" data-pond {...storyblokEditable(blok, Astro.locals.isPreviewMode)}>
+	<BiographyPond page={page} identity={Astro.locals.siteConfig.identity} client:load />
 </div>
-
-<style>
-	/* (for now, while the pond is being debugged : the modules are there, scrolled through, but unseen and untouchable) */
-	.biography-modules {
-		opacity: 0;
-		pointer-events: none;
-	}
-</style>

@@ -5,12 +5,15 @@ import type Lenis from 'lenis';
 import { useLenis } from 'lenis/vue';
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
 
+import { clamp } from '#utils/math.ts';
+
 import Icon from '#components/utils/Icon.vue';
 
 import { $garden, $gardenQuads } from '#stores/garden.ts';
 
 import type { GardenItem, ScreenQuad } from '../../../garden/Garden';
 import { quadTransform } from '../../../garden/quad';
+import { drawNoteInk, drawTagInk } from '../../../garden/world/noteTexture';
 
 /**
  * « Le fil au jardin » : the projects lie in the garden's lawn, one after the other along the scroll. The page only
@@ -27,6 +30,8 @@ const markers = ref<HTMLElement[]>([]);
 const printLinks = ref<(HTMLAnchorElement | null)[]>([]);
 const noteLinks = ref<(HTMLAnchorElement | null)[]>([]);
 const tagLinks = ref<(HTMLAnchorElement | null)[]>([]);
+const inks = ref<(HTMLCanvasElement | null)[]>([]);
+const tagInks = ref<(HTMLCanvasElement | null)[]>([]);
 const lenis = useLenis();
 let unsubscribe: (() => void) | undefined;
 
@@ -38,7 +43,7 @@ const progressOf = (scroll: number) => {
 	if (!section) return 0;
 	const range = section.offsetHeight - innerHeight;
 	const local = range > 0 ? (scroll - section.offsetTop) / range : 0;
-	return Math.min(Math.max(local, 0), 1) * (items.length - 1);
+	return clamp(local, 0, 1) * (items.length - 1);
 };
 
 /** Back from a project : the path stays on its print until the page is scrolled to it (the scroll restored first is not where it is) */
@@ -62,12 +67,44 @@ const goTo = (index: number, immediate = false) => {
 	else scrollTo({ top, behavior: immediate ? 'auto' : 'smooth' });
 };
 
+/**
+ * A note's words, drawn here over its sheet : sharp at the screen's own resolution, whatever the scene's. Drawn at
+ * the size it shows at (its pixels per unit, in steps : redrawn only when that changes by a step)
+ */
+const INK_STEP = 1.08;
+const inked = new Map<HTMLCanvasElement, number>();
+const ink = (quad: ScreenQuad, shown: Set<HTMLElement>) => {
+	const canvas = (quad.kind === 'tag' ? tagInks : inks).value[quad.index];
+	const item = items[quad.index];
+	if (!canvas || !item || !quad.ink) return;
+	const { width, height, lines, amount } = quad.ink;
+	const points = quad.ink.points ?? quad.points;
+	const [[x0, y0], [x1, y1]] = points;
+	const across = Math.hypot(x1 - x0, y1 - y0) / width;
+	if (!(across > 1)) return;
+	const step = INK_STEP ** Math.round(Math.log(across) / Math.log(INK_STEP));
+	if (inked.get(canvas) !== step) {
+		const scale = step * Math.min(devicePixelRatio, 3);
+		if (quad.kind === 'tag') drawTagInk(canvas, item, width, height, scale);
+		else drawNoteInk(canvas, item, lines ?? [item.title], width, height, scale);
+		canvas.style.width = `${width * step}px`;
+		canvas.style.height = `${height * step}px`;
+		inked.set(canvas, step);
+	}
+	const transform = quadTransform(width * step, height * step, points);
+	if (!transform) return;
+	canvas.style.transform = transform;
+	canvas.style.opacity = `${amount}`;
+	shown.add(canvas);
+};
+
 // The links follow their sheets, every frame
 const visible = new Set<HTMLElement>();
 const place = (quads: readonly ScreenQuad[]) => {
 	const shown = new Set<HTMLElement>();
 	for (const quad of quads) {
 		if (quad.kind === 'extra') continue;
+		if (quad.ink) ink(quad, shown);
 		const links = quad.kind === 'print' ? printLinks : quad.kind === 'tag' ? tagLinks : noteLinks;
 		const element = links.value[quad.index];
 		if (!element) continue;
@@ -80,6 +117,7 @@ const place = (quads: readonly ScreenQuad[]) => {
 		if (shown.has(element)) continue;
 		element.classList.remove('is-shown');
 		element.style.transform = '';
+		if (element instanceof HTMLCanvasElement) element.style.opacity = '0';
 	}
 	for (const element of shown) if (!visible.has(element)) element.classList.add('is-shown');
 	visible.clear();
@@ -196,6 +234,7 @@ defineExpose({ goTo });
 					:ref="(element) => (printLinks[index] = element as HTMLAnchorElement | null)"
 					class="home-garden-print"
 					:href="item.href"
+					draggable="false"
 					:data-cursor-label="$t('discoverProject')"
 					:aria-label="`${item.title}, ${item.service} ${item.date}`"
 					@focus="live && goTo(index)"
@@ -207,6 +246,7 @@ defineExpose({ goTo });
 						:height="item.height"
 						loading="lazy"
 						alt=""
+						draggable="false"
 					/>
 				</a>
 				<a
@@ -219,6 +259,18 @@ defineExpose({ goTo });
 					<span class="home-garden-note-number">N° {{ item.number }}</span>
 					<span class="home-garden-note-title">{{ item.title }}</span>
 				</a>
+				<canvas
+					v-if="live"
+					:ref="(element) => (inks[index] = element as HTMLCanvasElement | null)"
+					class="home-garden-ink"
+					aria-hidden="true"
+				/>
+				<canvas
+					v-if="live && item.service"
+					:ref="(element) => (tagInks[index] = element as HTMLCanvasElement | null)"
+					class="home-garden-ink"
+					aria-hidden="true"
+				/>
 				<a
 					v-if="item.service"
 					:ref="(element) => (tagLinks[index] = element as HTMLAnchorElement | null)"
@@ -390,6 +442,17 @@ $blush: #d98ea4;
 			outline-offset: 1.2px;
 		}
 	}
+}
+
+// A note's words, sharp over its sheet (the scene leaves them out of it there)
+.home-garden-ink {
+	position: absolute;
+	top: 0;
+	left: 0;
+	pointer-events: none;
+	opacity: 0;
+	transform: translate3d(-300vw, 0, 0);
+	transform-origin: 0 0;
 }
 
 // Under a finger the tag's few pixels are too small a target : its box reaches further out, above and below it

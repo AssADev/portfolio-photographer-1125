@@ -49,6 +49,7 @@ import {
 } from 'three/webgpu';
 
 import type { Float, Vec2, Vec3, Vec4 } from '../garden/shared';
+import type { WaterTitle } from './WaterTitle';
 
 import { depthNode, driftNode } from './field';
 import { pu } from './looks';
@@ -96,7 +97,9 @@ export class SnowDrifts {
 
 	constructor(
 		private readonly maps: PondMaps,
-		shadows: Shadows
+		shadows: Shadows,
+		/** The page's title, dug into the snow */
+		private readonly title: WaterTitle
 	) {
 		const make = () => {
 			const target = new StorageTexture(TRACK_SIZE, TRACK_SIZE);
@@ -279,7 +282,7 @@ export class SnowDrifts {
 				.mul(float(1).sub(pu.night))
 				.mul(1.4);
 			const cold = lit.mul(mix(vec3(0.86, 0.93, 1.08), vec3(0.95, 0.99, 1.04), sunlit));
-			return vec4(grade(cold.add(vec3(sparkle)) as Vec3), thick);
+			return vec4(grade(cold.mul(this.title.carved(this.maps, world.xz as Vec2)).add(vec3(sparkle)) as Vec3), thick);
 		})();
 		return material;
 	}

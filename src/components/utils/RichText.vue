@@ -95,9 +95,16 @@ const markResolvers = {
 		return h(
 			'a',
 			{
-				href: href,
+				// (a form opens over the page, it has none of its own : an address there would lead the search engines to
+				// a 404)
+				...(isForm ? { role: 'button', tabindex: 0, style: { cursor: 'pointer' } } : { href }),
 				target: linkTarget,
 				rel: linkTarget === '_blank' ? 'noopener noreferrer' : undefined,
+				onKeydown: (e: KeyboardEvent) => {
+					if (!isForm || (e.key !== 'Enter' && e.key !== ' ')) return;
+					e.preventDefault();
+					(e.currentTarget as HTMLElement).click();
+				},
 				onClick: (e: MouseEvent) => {
 					if (isCurrentPage) {
 						e.preventDefault();

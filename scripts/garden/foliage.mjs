@@ -15,6 +15,7 @@
  */
 
 import { sharp, OUT, hash2, valueNoise, clamp, mix, smoothstep } from './lib.mjs';
+import { weather } from './weather.mjs';
 
 const SIZE = 4096;
 const GRID = 4;
@@ -462,6 +463,7 @@ async function bake(name, CELLS) {
 				detail[o + 3] = Math.round(clamp(a) * 255);
 			}
 		}
+		weather(color, detail, SIZE, CELL, index % GRID, Math.floor(index / GRID), 300 + index * 7, { petal: index < 8 || index === 14, dry: index < 8 ? 0.15 : 0.4 });
 		console.log(`[${name}] cell ${index + 1}/${CELLS.length}`);
 	});
 

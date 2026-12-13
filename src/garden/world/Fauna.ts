@@ -43,6 +43,9 @@ import {
 	type Vector4
 } from 'three/webgpu';
 
+import { between, ease } from '#utils/math.ts';
+
+import { random } from '../layout';
 import type { Season } from '../seasons';
 import { SEASON_LIFE } from '../seasons';
 import { SOWN } from '../sowing';
@@ -86,11 +89,6 @@ const _q2 = new Quaternion();
 const _q3 = new Quaternion();
 const _ndc = new Vector3();
 
-const random = (seed: number) => {
-	const x = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
-	return x - Math.floor(x);
-};
-const between = (min: number, max: number) => min + Math.random() * (max - min);
 
 /** A point in a mesh's own frame, followed as it moves */
 type Spot = { mesh: Mesh; local: Vector3; size?: Vector2 };
@@ -109,6 +107,35 @@ function clearSheet(position: Vector3, spot: Spot, amount: number) {
 	if (local.z >= least || local.z < -0.3) return;
 	local.z = least;
 	position.copy(spot.mesh.localToWorld(local));
+}
+
+type Sheet = { mesh: Mesh; size: Vector2 };
+/**
+ * Round the sheets on its way (prints, notes, tags), never through one : over it or under it, as it was when it came to
+ * its edge (`sides`), until it is past it. `but` : the one it lands on or leaves (`clearSheet`)
+ */
+const CLEARANCE = { margin: 0.34, over: 0.11, under: 0.14, below: 0.4 };
+function goRound(position: Vector3, sheets: Sheet[], sides: Map<Mesh, 1 | -1>, but: Mesh | null) {
+	for (const { mesh, size } of sheets) {
+		if (mesh === but) continue;
+		const local = mesh.worldToLocal(_sheet.copy(position));
+		const { margin, over, under } = CLEARANCE;
+		const near =
+			MathUtils.smoothstep(size.x / 2 + margin - Math.abs(local.x), 0, margin) *
+			MathUtils.smoothstep(size.y / 2 + margin - Math.abs(local.y), 0, margin);
+		if (near <= 0) {
+			sides.delete(mesh);
+			continue;
+		}
+		// (under it only from well below : a note lies over its print, no way between the two)
+		const side = sides.get(mesh) ?? (local.z >= -CLEARANCE.below ? 1 : -1);
+		sides.set(mesh, side);
+		// (eased toward it from its edge : its way bends over the sheet, it never hops)
+		const z = side > 0 ? Math.max(local.z, over) : Math.min(local.z, -under);
+		if (z === local.z) continue;
+		local.z = MathUtils.lerp(local.z, z, near);
+		position.copy(mesh.localToWorld(local));
+	}
 }
 
 const _edge = new Vector3();
@@ -328,6 +355,7 @@ class Insect {
 	private readonly before = new Vector3();
 	private readonly way = new Vector3(0, 0, -1);
 	private bank = 0;
+	private readonly sides = new Map<Mesh, 1 | -1>();
 
 	constructor(
 		name: InsectName,
@@ -410,7 +438,7 @@ class Insect {
 		this.group.visible = true;
 	}
 
-	public update(frame: FaunaFrame, light?: Vector3) {
+	public update(frame: FaunaFrame, sheets: Sheet[], light?: Vector3) {
 		const { delta, time } = frame;
 		const { beat, rest, span, flight } = this.look;
 		this.timer -= delta;
@@ -434,6 +462,7 @@ class Insect {
 			this.group.position.copy(this.along(this.from, target, t, time)).setY(this.group.position.y + lift * (1 - t));
 			// (never through the print it comes to, should it rise toward the eye meanwhile)
 			this.clear(1 - MathUtils.smoothstep(t, 0.72, 0.97));
+			goRound(this.group.position, sheets, this.sides, this.spot.mesh);
 			this.fly(delta, MathUtils.smoothstep(t, 0.78, 1), this.spot.mesh);
 			if (this.onFlower || t < 0.9) this.cast(span);
 			else this.shadow.visible = false;
@@ -463,11 +492,12 @@ class Insect {
 			const spot = this.spot;
 			if (spot) spot.mesh.localToWorld(this.from.copy(spot.local).setZ(0.02));
 			const off = Math.sin(Math.min(1, t * 2.5) * Math.PI * 0.5) * 0.22 * (1 - t);
-			this.group.position.copy(this.along(this.from, this.away, t * t * (3 - 2 * t), time));
+			this.group.position.copy(this.along(this.from, this.away, ease(t), time));
 			const normal = spot && !this.onFlower ? _w.set(0, 0, 1).applyQuaternion(spot.mesh.getWorldQuaternion(_q3)) : _up;
 			this.group.position.addScaledVector(normal, off);
 			this.group.position.y += lift;
 			this.clear(1);
+			goRound(this.group.position, sheets, this.sides, spot?.mesh ?? null);
 			this.fly(delta, 1 - MathUtils.smoothstep(t, 0, 0.2), spot?.mesh ?? null);
 			this.cast(span);
 			if (this.progress >= 1) {
@@ -485,6 +515,7 @@ class Insect {
 				light.y + 0.06 + Math.sin(time * 2.3 + this.seed) * 0.07 + lift,
 				light.z + Math.sin(this.orbit) * radius * (0.8 + 0.2 * Math.sin(time * 0.9))
 			);
+			goRound(this.group.position, sheets, this.sides, null);
 			this.fly(delta, 0, null);
 		}
 		this.group.scale.setScalar(span * this.scale);
@@ -524,7 +555,7 @@ class Insect {
 		const side = _w.copy(to).sub(from).cross(_up).normalize();
 		// (dying down at both ends : it leaves from, and comes to, the very points)
 		const loose = Math.sin(Math.PI * Math.min(1, t * 1.08)) ** 0.8;
-		let eased = t * t * (3 - 2 * t);
+		let eased = ease(t);
 		let aside = 0;
 		let up = 0;
 		if (flight === 'dart') {
@@ -945,6 +976,7 @@ class Ladybird {
 	public active = false;
 	private readonly mesh: Mesh;
 	private readonly wings: [Mesh, Mesh];
+	private readonly sides = new Map<Mesh, 1 | -1>();
 	private readonly cell = uniform(12);
 	private spot: Spot | null = null;
 	private state: 'arriving' | 'walking' | 'leaving' = 'walking';
@@ -1034,7 +1066,7 @@ class Ladybird {
 		this.reach = Math.max(1, this.away.distanceTo(this.from) / FLIGHT_REACH);
 	}
 
-	public update(delta: number, time: number, hovered: boolean, camera: PerspectiveCamera) {
+	public update(delta: number, time: number, hovered: boolean, camera: PerspectiveCamera, sheets: Sheet[]) {
 		if (!this.active || !this.spot) return;
 		const flying = this.state !== 'walking';
 		this.spot.mesh.getWorldQuaternion(this.group.quaternion);
@@ -1042,7 +1074,7 @@ class Ladybird {
 		const buzz = (from: Vector3, to: Vector3, t: number) => {
 			const loose = Math.sin(Math.PI * Math.min(1, t * 1.05)) ** 0.8;
 			const side = _w.copy(to).sub(from).cross(_up).normalize();
-			const eased = t * t * (3 - 2 * t);
+			const eased = ease(t);
 			return _p
 				.lerpVectors(from, to, eased)
 				.addScaledVector(side, (Math.sin(time * 2.6 + this.seed) * 0.16 + Math.sin(time * 7.1 + this.seed * 3) * 0.03) * loose)
@@ -1054,6 +1086,7 @@ class Ladybird {
 			const target = this.spot.mesh.localToWorld(_v.copy(this.start).setZ(0.018));
 			this.group.position.copy(buzz(this.from, target, this.progress));
 			clearSheet(this.group.position, this.spot, 1 - MathUtils.smoothstep(this.progress, 0.72, 0.97));
+			goRound(this.group.position, sheets, this.sides, this.spot.mesh);
 			if (this.progress >= 1) this.state = 'walking';
 		} else if (this.state === 'walking') {
 			this.walked += delta;
@@ -1073,6 +1106,7 @@ class Ladybird {
 			this.group.position.copy(buzz(this.from, this.away, t * t));
 			this.group.position.y += Math.sin(Math.min(1, t * 3) * Math.PI * 0.5) * 0.16 * (1 - t);
 			clearSheet(this.group.position, this.spot, 0.3 + 0.7 * MathUtils.smoothstep(t, 0, 0.1));
+			goRound(this.group.position, sheets, this.sides, this.spot.mesh);
 			if (this.progress >= 1) {
 				this.active = false;
 				this.group.visible = false;
@@ -1133,6 +1167,7 @@ export class Fauna {
 	private perchIn = 2;
 	/** Gone for now (the lawn drew in) : no one comes, the pollen thins out */
 	private resting = false;
+	private readonly sheets: Sheet[] = [];
 	private presence = 1;
 
 	constructor(season: Season, trail: () => Texture, wind: Wind) {
@@ -1230,6 +1265,7 @@ export class Fauna {
 		this.viewUp.value.setFromMatrixColumn(camera.matrixWorld, 1);
 		const dusk = u.dusk.value;
 		const calm = hovered !== null;
+		const sheets = prints.sheets(position, this.sheets);
 
 		this.presence = MathUtils.damp(this.presence, this.resting ? 0 : 1, 2.5, delta);
 		this.pollen.update(frame, this.life.pollen * (1 - dusk * 0.5) * this.presence);
@@ -1268,7 +1304,8 @@ export class Fauna {
 					if (startled) this.nextReturn = Math.min(this.nextReturn, between(6, 11));
 				}
 			}
-			insect.update(frame);
+			insect.update(frame, sheets);
+			if (insect.group.visible) prints.flyOver(insect.group.position, camera.position, position);
 		}
 
 		this.moths.forEach((moth, index) => {
@@ -1279,10 +1316,12 @@ export class Fauna {
 				moth.state = 'away';
 				moth.group.visible = false;
 			}
-			moth.update(frame, frame.glows[(index * 3 + 1) % frame.glows.length]);
+			moth.update(frame, sheets, frame.glows[(index * 3 + 1) % frame.glows.length]);
+			if (moth.group.visible) prints.flyOver(moth.group.position, camera.position, position);
 		});
 
-		this.ladybird.update(delta, frame.time, hovered !== null && hovered === Math.round(position), camera);
+		this.ladybird.update(delta, frame.time, hovered !== null && hovered === Math.round(position), camera, sheets);
+		if (this.ladybird.group.visible) prints.flyOver(this.ladybird.group.position, camera.position, position);
 	}
 
 	public dispose() {
@@ -1322,9 +1361,15 @@ export class Fauna {
 		const candidates = frame.prints.landable(frame.position).filter((index) => index !== frame.hovered);
 		if (!flower && !candidates.length) return;
 		const print = flower ? flower.id : candidates[Math.floor(Math.random() * candidates.length)];
-		const spot = flower
-			? { mesh: flower.seat, local: new Vector3() }
-			: frame.prints.frameSpot(print, Math.random() < 0.6 ? 'top' : 'chin', between(-0.9, 0.9));
+		const edge = () => {
+			for (let tries = 0; tries < 8; tries++) {
+				const side = Math.random() < 0.6 ? 'top' : 'chin';
+				const along = between(-0.9, 0.9);
+				if (frame.prints.bareEdge(print, side, along)) return frame.prints.frameSpot(print, side, along);
+			}
+			return null;
+		};
+		const spot = flower ? { mesh: flower.seat, local: new Vector3() } : edge();
 		if (!spot) return;
 		// (not twice the same one at once, when the season has two)
 		const out = this.fliers.filter((insect) => insect.state !== 'away').map((insect) => insect.name);
@@ -1341,7 +1386,9 @@ export class Fauna {
 		const candidates = frame.prints.landable(frame.position).filter((index) => index !== frame.hovered);
 		if (!candidates.length) return;
 		const print = candidates[Math.floor(Math.random() * candidates.length)];
-		const spot = frame.prints.frameSpot(print, 'chin', Math.random() < 0.5 ? -0.85 : 0.85);
+		// (the whole edge it walks along)
+		const side = (['chin', 'top'] as const).find((edge) => frame.prints.bareEdge(print, edge, -0.85, 0.85));
+		const spot = side && frame.prints.frameSpot(print, side, Math.random() < 0.5 ? -0.85 : 0.85);
 		if (spot) this.ladybird.walk(spot, cells[Math.floor(Math.random() * cells.length)], frame.camera);
 	}
 }

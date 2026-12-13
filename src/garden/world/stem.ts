@@ -1,4 +1,4 @@
-import { attribute, cameraPosition, cross, float, mix, normalize, pow, smoothstep, vec3 } from 'three/tsl';
+import { attribute, cameraPosition, cross, float, fract, mix, normalize, pow, sin, smoothstep, vec3 } from 'three/tsl';
 import { BufferAttribute, InstancedBufferGeometry } from 'three/webgpu';
 
 import { type Float, type Vec2, type Vec3, foliageLight } from '../shared';
@@ -50,7 +50,12 @@ export const stemAt = (foot: Vec3, head: Vec3, bow: Vec2, width: Float) => {
 
 /** A stem's colour, lit : darker and in the shade of the blades low down, paler and warmer up to the flower */
 export const stemColor = (t: Float, side: Float, world: Vec3, normal: Vec3, sunlit: Float) => {
-	const albedo = mix(vec3(0.07, 0.13, 0.035), vec3(0.2, 0.3, 0.07), smoothstep(0, 1, t)) as Vec3;
+	// (finely grooved along, its green uneven, reddened here and there)
+	const own = fract(world.x.mul(3.1).add(world.z.mul(2.3)).floor().mul(0.618)) as Float;
+	const groove = sin(side.mul(8).add(own.mul(6))).mul(0.1).add(1);
+	const patch = sin(t.mul(9).add(own.mul(12))).mul(sin(t.mul(23).add(side.mul(1.4)))).mul(0.5).add(0.5);
+	const green = mix(vec3(0.07, 0.13, 0.035), vec3(0.2, 0.3, 0.07), smoothstep(0, 1, t));
+	const albedo = mix(green.mul(0.86), mix(green, vec3(0.24, 0.17, 0.07), 0.35), patch.mul(patch)).mul(groove) as Vec3;
 	// (the blades close round its foot : little sky reaches it there)
 	const occlusion = mix(float(0.35), float(1), pow(t, 0.7)).mul(float(1).sub(side.mul(side).mul(0.25)));
 	const toEye = normalize(cameraPosition.sub(world)) as Vec3;

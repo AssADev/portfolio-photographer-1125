@@ -3,12 +3,32 @@
 export type Quality = 'high' | 'low';
 
 /**
- * `pixels` : the most it draws at first ; `minDensity` : how far its blades may thin to keep its frame rate. Its pixels
+ * `pixelRatio` : the finest it draws at (a phone : 2 on its ×3 screen, sharp where 1.5 was soft, at 60 frames a second
+ * on an iPhone, scrolled ; ×3 hardly finer for twice the pixels). `pixels` : the most it draws at first ; `minDensity` : how far its blades may thin to keep its frame rate. Its pixels
  * never go under the screen's own (`leastRatio`) : under them, all of it is blurred.
  */
+const TIERS = {
+	high: { density: 2600, pixelRatio: 2, pixels: 4.2e6, minDensity: 0.45, dofTaps: 48, samples: 4, press: 448 },
+	// (`press` : the lawn's press under the sheets, texels across ; smooth as it is, a third of them on a phone, whose
+	// GPU spent more on it than on all the rest of the scene)
+	low: { density: 1300, pixelRatio: 2, pixels: 2.4e6, minDensity: 0.4, dofTaps: 20, samples: 4, press: 288 }
+};
+
+type Tuning = Partial<(typeof TIERS)['low']> & { occlusionTaps?: number };
+
+/** (in development only : `localStorage['garden-tune']`, JSON over the tier's settings, to compare them on a device) */
+export const TUNING: Tuning = (() => {
+	if (!import.meta.env.DEV || typeof localStorage === 'undefined') return {};
+	try {
+		return JSON.parse(localStorage.getItem('garden-tune') ?? '{}') as Tuning;
+	} catch {
+		return {};
+	}
+})();
+
 export const QUALITY_SETTINGS = {
-	high: { density: 2600, pixelRatio: 2, pixels: 4.2e6, minDensity: 0.45, dofTaps: 48, samples: 4 },
-	low: { density: 1300, pixelRatio: 1.5, pixels: 2.4e6, minDensity: 0.4, dofTaps: 20, samples: 4 }
+	high: { ...TIERS.high, ...TUNING },
+	low: { ...TIERS.low, ...TUNING }
 } as const;
 
 /** The fewest pixels drawn per CSS px, out of `finest` : the screen's own, or on a dense screen 0.6 of its finest */
@@ -118,7 +138,7 @@ export const WIND = {
  * what is just under and around it is a little darker. Reach (units), the depth step that counts (units : nearer
  * than this is the same surface, farther is not touching), strength, taps
  */
-export const OCCLUSION = { reach: 0.22, touching: [0.008, 0.05], apart: [0.35, 0.9], strength: 0.62, taps: 16 } as const;
+export const OCCLUSION = { reach: 0.22, touching: [0.008, 0.05], apart: [0.35, 0.9], strength: 0.74, taps: 16 } as const;
 
 export const FIELD = {
 	resolution: 448,

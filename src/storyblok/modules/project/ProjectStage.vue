@@ -8,8 +8,12 @@ import { useEventListener } from '@vueuse/core';
 import gsap from 'gsap';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue';
 
+import { clamp } from '#utils/math.ts';
+import { reducedMotion } from '#utils/device.ts';
 import { cancelFlight, flying, landFlight } from '#utils/flight.ts';
 import { createLean, leanToward, leanTransform } from '#utils/lean.ts';
+import { leavesProjectLawn } from '#utils/leavingLawn.ts';
+import { fitQuote } from '#utils/fitQuote.ts';
 import { frameFractions, frameOf, pad, sizeIn, stageMetrics, stageSources } from '#utils/projectStage.ts';
 import { storyblokImage } from '#utils/storyblokImage.ts';
 
@@ -17,11 +21,13 @@ import Button from '#components/utils/Button.vue';
 import ProjectStageBack from '#storyblok/modules/project/ProjectStageBack.vue';
 import ProjectStageCount from '#storyblok/modules/project/ProjectStageCount.vue';
 import ProjectStageLabel from '#storyblok/modules/project/ProjectStageLabel.vue';
+import ProjectStageQuote from '#storyblok/modules/project/ProjectStageQuote.vue';
 
 import { $garden } from '#stores/garden.ts';
+import { lawnVeil } from '../../../garden/veil';
 import { $global } from '#stores/global.ts';
 import { $seamless } from '#stores/transit.ts';
-import type { ProjectPageData } from '#storyblok/helpers/projectPage.ts';
+import type { ProjectPageData, ProjectPicture, ProjectQuote } from '#storyblok/helpers/projectPage.ts';
 import { navigate } from 'astro:transitions/client';
 import type { TransitionBeforePreparationEvent, TransitionBeforeSwapEvent } from 'astro:transitions/client';
 
@@ -50,10 +56,20 @@ const pictures = computed(() => {
 	return [...project.pictures].sort((a, b) => at(a.file) - at(b.file));
 });
 const nextCover = computed(() => next?.pictures[0] ?? null);
-/** The line : its pictures, then the next project's cover (the same element as its first picture, once it is there) */
-const line = computed(() => [
-	...pictures.value.map((picture) => ({ picture, next: false })),
-	...(next && nextCover.value ? [{ picture: nextCover.value, next: true }] : [])
+type Entry = { key: string; picture: ProjectPicture | null; quote: ProjectQuote | null; next: boolean };
+/** Its pictures, what its clients said among them, where the CMS has it (never first : the home's print lands there) */
+const slides = computed<Entry[]>(() =>
+	pictures.value.flatMap((picture, index) => [
+		{ key: picture.file, picture, quote: null, next: false },
+		...project.quotes
+			.filter(({ after }) => Math.min(after, pictures.value.length) === index + 1)
+			.map((quote) => ({ key: quote.id, picture: null, quote, next: false }))
+	])
+);
+/** The line : its slides, then the next project's cover (the same element as its first picture, once it is there) */
+const line = computed<Entry[]>(() => [
+	...slides.value,
+	...(next && nextCover.value ? [{ key: nextCover.value.file, picture: nextCover.value, quote: null, next: true }] : [])
 ]);
 const count = computed(() => line.value.length);
 /** The networks a film can be watched on too, by their names */
@@ -76,6 +92,14 @@ let frames: (HTMLElement | null)[] = [];
 let sheets: (HTMLElement | null)[] = [];
 let tilts: (HTMLElement | null)[] = [];
 let videos: (HTMLVideoElement | null)[] = [];
+/** How wide each quote's label is (px), sized to its words (`fitQuote`) ; by its place in the line */
+let quoted: number[] = [];
+const fitQuotes = () => {
+	quoted = [];
+	line.value.forEach(({ quote }, index) => {
+		if (quote && items[index]) quoted[index] = fitQuote(items[index], metrics.value.main, metrics.value.widest);
+	});
+};
 const collect = () => {
 	items = [...(rootRef.value?.querySelectorAll<HTMLElement>('.project-stage-item') ?? [])];
 	const find = <T extends HTMLElement>(selector: string) => items.map((item) => item.querySelector<T>(selector));
@@ -83,17 +107,28 @@ const collect = () => {
 	sheets = find('.project-stage-sheet');
 	tilts = find('.project-stage-tilt');
 	videos = find<HTMLVideoElement>('video');
+	fitQuotes();
 };
 
 const ready = ref(false);
 const current = ref(0);
-const shown = computed(() => Math.min(current.value, pictures.value.length - 1));
+const shown = computed(() => Math.min(current.value, slides.value.length - 1));
 /** The number the count shows, held as the line moves to another project : it changes once, when that one is there */
 const held = ref<number | null>(null);
 const dragging = ref(false);
 
 const metrics = ref(stageMetrics(1440, 900));
+// (the lawn's blur follows the line of pictures : `lawnVeil`)
+watch(
+	metrics,
+	({ centre, main, bottom }) => Object.assign(lawnVeil, { top: centre - main / 2, bottom }),
+	{ immediate: true }
+);
 const sizeAt = (index: number) => {
+	if (line.value[index]?.quote) {
+		const high = metrics.value.main;
+		return { width: quoted[index] ?? Math.min(high * 0.84, metrics.value.widest), height: high };
+	}
 	const picture = pictureAt(index);
 	return sizeIn(picture ? picture.width / picture.height : 1, metrics.value.main, metrics.value.widest);
 };
@@ -118,10 +153,10 @@ let framing: { amount: number }[] = [];
 let middles: number[] = [0];
 let laid = false;
 
-const clampAim = (value: number) => Math.min(Math.max(value, 0), count.value - 1);
+const clampAim = (value: number) => clamp(value, 0, count.value - 1);
 /** Where `at` (an index) lies along the line (px), and back */
 const pixelsAt = (at: number) => {
-	const from = Math.min(Math.max(Math.floor(at), 0), middles.length - 1);
+	const from = clamp(Math.floor(at), 0, middles.length - 1);
 	const to = Math.min(from + 1, middles.length - 1);
 	return middles[from] + (middles[to] - middles[from]) * (at - from);
 };
@@ -153,6 +188,12 @@ const layout = () => {
 		if (!sheet) return;
 		const amount = framing[index]?.amount ?? 0;
 		const { side, top, chin } = frameOf(size.width, size.height);
+		// (a quote's label is its own paper : always there, it opens as a frame does, the same on every side)
+		if (line.value[index]?.quote) {
+			sheet.style.inset = `${(-side * 0.75 * amount).toFixed(2)}px`;
+			element.style.zIndex = amount > 0.002 ? `${sizes.length + 1}` : rightward ? `${sizes.length - index}` : '';
+			return;
+		}
 		sheet.style.inset = `${(-top * amount).toFixed(2)}px ${(-side * amount).toFixed(2)}px ${(-chin * amount).toFixed(2)}px`;
 		sheet.style.visibility = amount > 0.002 ? 'inherit' : 'hidden';
 		// (the links under a film lie in its chin, uncovered as it opens)
@@ -174,7 +215,10 @@ const finePointer = typeof matchMedia === 'function' && matchMedia('(hover: hove
 let leaning = -1;
 /** Its transform is the lean's (otherwise left to the entrance) */
 let leant = false;
+/** Its page going : the picture looked at leans no more, its transform is the leaving's (`leave`) */
+const departing = ref(false);
 const tilt = (delta: number) => {
+	if (departing.value) return;
 	// (the one leant goes on settling back flat, gliding along with the line, before another may lean)
 	if (leaning !== framed && !leant) leaning = framed;
 	const over =
@@ -308,11 +352,27 @@ const goTo = (index: number) => {
 	// (its figures roll once, to it : not through every picture on the way, one roll over the other)
 	if (Math.abs(target - current.value) > 1 && (held.value === null || headingTo !== null)) {
 		headingTo = target;
-		held.value = Math.min(target, pictures.value.length - 1);
+		held.value = Math.min(target, slides.value.length - 1);
 	}
 };
+/** A quote too long for its label, looked at : its words, scrolled before the line moves on */
+const longQuote = () => items[current.value]?.querySelector<HTMLElement>('.is-long .project-stage-quote-words') ?? null;
+const canScroll = (words: HTMLElement, way: number) =>
+	way > 0 ? words.scrollTop + words.clientHeight < words.scrollHeight - 1 : words.scrollTop > 1;
+/** Scrolled to its end, the same turn of the wheel does not carry on to the next picture (ms) */
+const READ_PAUSE = 260;
+let readAt = -Infinity;
 const onWheel = (event: WheelEvent) => {
 	if (!laid) return;
+	const words = longQuote();
+	if (words?.contains(event.target as Node) && Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+		const reading = canScroll(words, event.deltaY);
+		if (reading || performance.now() - readAt < READ_PAUSE) {
+			readAt = performance.now();
+			if (!reading) event.preventDefault();
+			return;
+		}
+	}
 	event.preventDefault();
 	const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
 	if (!delta) return;
@@ -368,6 +428,11 @@ const onItemClick = (index: number) => {
 	if (dragged) dragged = false;
 	else if (index !== current.value) goTo(index);
 };
+/** A quote clicked : the line goes to it, as to a picture (the count's ticks do it from the keyboard) */
+const onQuoteClick = (event: MouseEvent) => {
+	const item = (event.target as Element).closest('.project-stage-quote')?.closest<HTMLElement>('.project-stage-item');
+	if (item) onItemClick(items.indexOf(item));
+};
 const onKey = (event: KeyboardEvent) => {
 	if (!laid || event.metaKey || event.ctrlKey || event.altKey) return;
 	// (keys typed in a field, or in a panel over the page — the menu, the contact form — are theirs)
@@ -395,6 +460,9 @@ const onKey = (event: KeyboardEvent) => {
 	};
 	if (!(event.key in keys)) return;
 	event.preventDefault();
+	const way = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+	const words = longQuote();
+	if (way && words && canScroll(words, way)) return void words.scrollBy({ top: way * words.clientHeight * 0.6, behavior: 'smooth' });
 	goTo(keys[event.key]);
 };
 /** The count's range held (fractional), or let go (null) : the line follows it, then rests on the nearest */
@@ -408,6 +476,7 @@ const onScrub = (at: number | null) => {
 
 const onResize = () => {
 	metrics.value = stageMetrics();
+	fitQuotes();
 	layout();
 	countRef.value?.measure();
 };
@@ -429,12 +498,21 @@ const onBeforePreparation = (event: TransitionBeforePreparationEvent) => {
 		return;
 	}
 	chaining = unchaining = rightward = false;
-	leave(path === project.home.replace(/\/$/, ''));
+	const toHome = path === project.home.replace(/\/$/, '');
+	// (to the biography, a service… : the lawn goes after its page, once the last picture is off : `Garden`)
+	if (!toHome && leavesProjectLawn(event.from, event.to)) {
+		const gone = leave('lawn');
+		const load = event.loader;
+		event.loader = async () => {
+			await Promise.all([gone, load()]);
+		};
+	} else void leave(toHome ? 'home' : 'panels');
 	remember(shown.value);
 };
 /**
- * Home from the next project's cover : the line goes back to the last of its own pictures first, which then flies home
- * onto its print (the one it shows from then on) ; not the next project's cover flying onto it
+ * Home from the next project's cover, or from a client's words : the line goes back to the last of its own pictures
+ * before it first, which then flies home onto its print (the one it shows from then on) ; not the next project's cover
+ * flying onto it
  */
 const BACK_MOST = 800;
 let backing = false;
@@ -443,13 +521,13 @@ const onHomeClick = (event: MouseEvent) => {
 	const link = (event.target as Element | null)?.closest?.<HTMLAnchorElement>('a[href]');
 	if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
 		return;
-	if (!laid || !next || current.value !== count.value - 1 || reducedMotion() || pathOf(link.href) !== pathOf(project.home))
-		return;
+	const own = ownPicture(current.value);
+	if (!laid || own === current.value || reducedMotion() || pathOf(link.href) !== pathOf(project.home)) return;
 	event.preventDefault();
 	event.stopPropagation();
 	if (backing) return;
 	backing = true;
-	goTo(count.value - 2);
+	goTo(own);
 	const since = performance.now();
 	const wait = () => {
 		if (Math.abs(position - aim) > 0.06 && performance.now() - since < BACK_MOST) return void requestAnimationFrame(wait);
@@ -467,11 +545,17 @@ const onBeforeSwap = (event: TransitionBeforeSwapEvent) => {
 	transition.ready.catch(() => undefined);
 	transition.skipTransition();
 };
+/** The project's own picture at `index` of the line, or the nearest before (a quote, the next project's cover) */
+const ownPicture = (index: number) => {
+	let at = Math.min(index, slides.value.length - 1);
+	while (at > 0 && !line.value[at].picture) at--;
+	return at;
+};
 /** The picture `index` was looked at last : back on the home, its print shows it, and it comes first here next time */
 const remember = (index: number) => {
 	$garden.setKey('returnTo', project.href);
-	const picture = pictures.value[index];
-	if (!picture || index === 0) return;
+	const picture = pictureAt(ownPicture(index));
+	if (!picture || picture === pictures.value[0]) return;
 	const files = [picture.file, ...pictures.value.map(({ file }) => file).filter((file) => file !== picture.file)];
 	const { covers, orders } = $garden.get();
 	const nextCovers = { ...covers };
@@ -482,7 +566,6 @@ const remember = (index: number) => {
 };
 
 const ownerId = ++gardenOwner;
-const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 let entrance: gsap.core.Timeline | null = null;
 /**
  * Its cards, the way back home first, then the label, then the count, a moment apart : they wait for the lawn to have
@@ -555,7 +638,9 @@ const enter = (mode: 'flight' | 'drop' | 'plain') => {
 		entrance
 			.fromTo(frames[0], { autoAlpha: 0, scale: 0.94 }, { autoAlpha: 1, scale: 1, duration: 1.1, ease: 'power3.out' }, 0)
 			.to(framing[0], { amount: 1, duration: 1, ease: 'power3.out' }, 0.45);
-	entrance.fromTo(veilRef.value, { opacity: 0 }, { opacity: 1, duration: 1.4, ease: 'sine.inOut' }, 0);
+	// (its tint here, its blur in the garden's own depth of field : `lawnVeil`)
+	entrance.fromTo(veilRef.value, { '--veil': 0 }, { '--veil': 1, duration: 1.4, ease: 'sine.inOut' }, 0);
+	entrance.fromTo(lawnVeil, { amount: 0 }, { amount: 1, duration: 1.4, ease: 'sine.inOut' }, 0);
 	const others = { flight: 0.15, drop: IMPACT - 0.2, plain: 0.35 }[mode];
 	closingIn.forEach((tween) => tween.kill());
 	closingIn = [];
@@ -579,13 +664,20 @@ const enter = (mode: 'flight' | 'drop' | 'plain') => {
 const LEAVING = 0.55;
 /** Between two pictures going (s) */
 const LEAVING_APART = 0.06;
+/** How long the picture looked at then takes to go, the last (s) */
+const LAST_OFF = 0.6;
 
 /**
  * Going : its cards go the way they came, backwards ; its pictures slide off the screen, those before the one looked at
- * to the left, those after it to the right (the one looked at flies back home, or goes with the last of them)
+ * to the left, those after it to the right (the one looked at flies back home, or goes with the last of them). To a
+ * page the lawn goes for (`lawn`), the one looked at, the next project's cover too, goes last, alone : up off the
+ * screen, as the prints of the home do. Resolves once it has
  */
-const leave = (home = false) => {
-	if (reducedMotion()) return;
+const leave = async (toward: 'home' | 'lawn' | 'panels') => {
+	if (reducedMotion()) {
+		lawnVeil.amount = 0;
+		return;
+	}
 	laid = false;
 	stopGliding();
 	entrance?.kill();
@@ -593,17 +685,20 @@ const leave = (home = false) => {
 	deal((card) => {
 		if (card.time() > 0) card.timeScale(Math.max(1, card.time() / CARD_OUT)).reverse();
 	}, CARDS_APART.out);
-	gsap.to(veilRef.value, { opacity: 0, duration: LEAVING + 0.15, ease: 'sine.inOut', overwrite: true });
+	gsap.to(veilRef.value, { '--veil': 0, duration: LEAVING + 0.15, ease: 'sine.inOut', overwrite: true });
+	gsap.to(lawnVeil, { amount: 0, duration: LEAVING + 0.15, ease: 'sine.inOut', overwrite: true });
 	const lefts = layout();
 	entering = lefts.map((_, index) => entering[index] ?? { x: 0 });
 	const looked = Math.round(aim);
+	const last = toward === 'lawn' ? looked : -1;
+	departing.value = last >= 0;
 	const before = (index: number) => index < looked || (index === looked && looked === count.value - 1);
 	const edges = lefts.map((left, index) => {
 		const x = left + entering[index].x;
 		return [x, x + (items[index]?.offsetWidth ?? 0)];
 	});
-	const lefter = edges.filter((_, index) => before(index)).map(([, right]) => right);
-	const righter = edges.filter((_, index) => !before(index)).map(([left]) => left);
+	const lefter = edges.filter((_, index) => index !== last && before(index)).map(([, right]) => right);
+	const righter = edges.filter((_, index) => index !== last && !before(index)).map(([left]) => left);
 	const toLeft = -Math.max(0, ...lefter) - 60;
 	const toRight = innerWidth - Math.min(innerWidth, ...righter) + 60;
 	// (those on screen one after the other, the farthest first ; those off it go with the first, unseen)
@@ -612,9 +707,9 @@ const leave = (home = false) => {
 		Math.max(0, ...entering.map((_, index) => (seen(index) && before(index) === side ? Math.abs(index - looked) : 0)));
 	const reach = { left: farthest(true), right: farthest(false) };
 	// (home, a film playing on the picture looked at stays where it is : it fades onto its poster, which then flies)
-	const staying = home ? items.findIndex((item) => item.classList.contains('is-current') && item.querySelector('video.is-playing')) : -1;
+	const staying = toward === 'home' ? items.findIndex((item) => item.classList.contains('is-current') && item.querySelector('video.is-playing')) : -1;
 	entering.forEach((offset, index) => {
-		if (index === staying) return;
+		if (index === staying || index === last) return;
 		const away = before(index);
 		const far = away ? reach.left : reach.right;
 		const rank = seen(index) ? far - Math.abs(index - looked) : 0;
@@ -625,6 +720,16 @@ const leave = (home = false) => {
 			ease: 'power3.in',
 			overwrite: true
 		});
+	});
+	const sheet = tilts[last];
+	if (!sheet) return;
+	await gsap.to(sheet, {
+		y: -(sheet.getBoundingClientRect().bottom + 80),
+		rotation: -6,
+		duration: LAST_OFF,
+		delay: LEAVING - 0.1,
+		ease: 'power2.in',
+		overwrite: true
 	});
 };
 
@@ -810,6 +915,7 @@ let stopWaiting: (() => void) | undefined;
 if (typeof window !== 'undefined') {
 	useEventListener('wheel', onWheel, { passive: false });
 	useEventListener(rootRef, 'click', onSocialMargin);
+	useEventListener(rootRef, 'click', onQuoteClick);
 	useEventListener('pointermove', onPointerMove, { passive: true });
 	useEventListener(['pointerup', 'pointercancel'], onPointerUp, { passive: true });
 	useEventListener('keydown', onKey);
@@ -852,6 +958,8 @@ onMounted(async () => {
 	document.body.classList.remove('is-flight-landing', 'is-seamless');
 	$seamless.set(null);
 	playVideos();
+	// (sized again once its fonts are there)
+	void document.fonts?.ready.then(() => rootRef.value && fitQuotes());
 });
 
 onBeforeUnmount(() => {
@@ -865,6 +973,8 @@ onBeforeUnmount(() => {
 	gsap.killTweensOf(framing);
 	clearTimeout(settle);
 	if (gardenOwner === ownerId) $garden.set({ ...$garden.get(), backdrop: false, lawnHeld: false });
+	// (gone however it went : the lawn never kept blurred under the next page)
+	if (lawnVeil.amount > 0) gsap.to(lawnVeil, { amount: 0, duration: 0.5, ease: 'sine.inOut', overwrite: true });
 });
 </script>
 
@@ -872,7 +982,7 @@ onBeforeUnmount(() => {
 	<section
 		ref="root"
 		class="project-stage"
-		:class="{ 'is-ready': ready, 'is-dragging': dragging }"
+		:class="{ 'is-ready': ready, 'is-dragging': dragging, 'is-departing': departing }"
 		:style="{ '--line-bottom': `${metrics.bottom}px`, '--line-top': `${metrics.centre - metrics.main / 2}px` }"
 		:aria-label="project.title"
 		@pointerdown="onPointerDown"
@@ -884,16 +994,19 @@ onBeforeUnmount(() => {
 		<ol class="project-stage-line">
 			<li
 				v-for="(entry, index) in line"
-				:key="entry.picture.file"
+				:key="entry.key"
 				class="project-stage-item"
 				:class="{ 'is-current': index === current, 'is-next': entry.next }"
 			>
-				<span class="project-stage-tilt">
+				<div v-if="entry.quote" class="project-stage-tilt">
+					<ProjectStageQuote :quote="entry.quote" />
+				</div>
+				<span v-else-if="entry.picture" class="project-stage-tilt">
 					<span class="project-stage-sheet" aria-hidden="true" />
 					<button
 						type="button"
 						class="project-stage-frame"
-						:aria-label="entry.next ? undefined : `${pad(index + 1)} / ${pad(pictures.length)}`"
+						:aria-label="entry.next ? undefined : `${pad(index + 1)} / ${pad(slides.length)}`"
 						:aria-current="index === current ? 'true' : undefined"
 						:tabindex="entry.next || index !== current ? -1 : undefined"
 						@click="onItemClick(index)"
@@ -945,7 +1058,7 @@ onBeforeUnmount(() => {
 		</ol>
 
 		<ProjectStageLabel ref="label" class="project-stage-card" :project="labelled" />
-		<ProjectStageCount ref="count" class="project-stage-card" :shown="held ?? shown" :total="pictures.length" @go="goTo" @scrub="onScrub" />
+		<ProjectStageCount ref="count" class="project-stage-card" :shown="held ?? shown" :total="slides.length" @go="goTo" @scrub="onScrub" />
 	</section>
 </template>
 
@@ -976,12 +1089,11 @@ onBeforeUnmount(() => {
 .project-stage-veil {
 	--band: transparent calc(var(--line-top) - 170px), #000 calc(var(--line-top) - 20px),
 		#000 calc(var(--line-bottom) - 20px), transparent calc(var(--line-bottom) + 150px);
+	--veil: 0;
 
 	position: fixed;
 	inset: 0;
-	background: rgb(247 245 241 / 16%);
-	opacity: 0;
-	backdrop-filter: blur(4px) saturate(1.04);
+	background: rgb(247 245 241 / calc(16% * var(--veil)));
 	mask-image: linear-gradient(180deg, var(--band));
 }
 
@@ -1133,8 +1245,9 @@ body.is-flight-returning .project-stage-item[data-flown] > * {
 	visibility: hidden;
 }
 
-// Leaving for the home : its cards and its pictures go (`leave`), nothing is to be touched any more
-body.is-returning .project-stage {
+// Leaving for the home, or with the lawn : its cards and its pictures go (`leave`), nothing is to be touched any more
+body.is-returning .project-stage,
+.project-stage.is-departing {
 	pointer-events: none;
 }
 </style>
