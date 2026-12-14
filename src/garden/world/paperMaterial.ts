@@ -272,14 +272,15 @@ export function createPaperMaterial(map: Texture, kind: 'print' | 'note' | 'tag'
 
 export type PaperMaterial = ReturnType<typeof createPaperMaterial>;
 
-export const photoCrop = (photo: Vector2, imageAspect: number) => {
+/** `rise` : which part shows of a picture too tall for it (0 its foot, 1 its top) */
+export const photoCrop = (photo: Vector2, imageAspect: number, rise = 0.5) => {
 	const rectAspect = photo.x / photo.y;
 	if (imageAspect > rectAspect) {
 		const scale = rectAspect / imageAspect;
 		return new Vector4(scale, 1, (1 - scale) / 2, 0);
 	}
 	const scale = imageAspect / rectAspect;
-	return new Vector4(1, scale, 0, (1 - scale) / 2);
+	return new Vector4(1, scale, 0, (1 - scale) * rise);
 };
 
 export type { Vec2 };

@@ -1211,7 +1211,7 @@ export class Fauna {
 			return false;
 		});
 		this.perchIn -= frame.delta;
-		const front = Math.round(frame.position);
+		const front = frame.prints.nearest(frame.position);
 		const placement = frame.prints.placement(front);
 		if (this.perchIn > 0 || !placement || front === this.perchedAt) return;
 		// (only once the path rests on a print)
@@ -1320,7 +1320,7 @@ export class Fauna {
 			if (moth.group.visible) prints.flyOver(moth.group.position, camera.position, position);
 		});
 
-		this.ladybird.update(delta, frame.time, hovered !== null && hovered === Math.round(position), camera, sheets);
+		this.ladybird.update(delta, frame.time, hovered !== null && hovered === prints.nearest(position), camera, sheets);
 		if (this.ladybird.group.visible) prints.flyOver(this.ladybird.group.position, camera.position, position);
 	}
 

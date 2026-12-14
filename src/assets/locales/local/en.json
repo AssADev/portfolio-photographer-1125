@@ -25,10 +25,19 @@
 	"biographyStory2": "We cross paths with so many people without ever truly seeing them, yet each one has a story to tell.",
 	"biographyStory3": "For some people, it is the first time they see themselves as beautiful, confident or at peace.",
 	"biographyYou": "What about you?",
-	"biographyYouTitle": "Interested in a session?",
+	"biographyYouTitle": "Interested in a *session*?",
 	"biographyYouText": "Event, couple, family, portrait or pet: let’s talk about it, and plan a moment that suits you.",
 	"biographyContact": "Contact me",
 	"biographySignature": "From design to development, this universe was imagined and built",
 	"biographySignatureEnd": "by my own hands.",
-	"biographySeeProject": "See the project"
+	"biographySeeProject": "See the project",
+	"linksAbout": "Who I am",
+	"linksMail": "Email",
+	"linksServices": "My services",
+	"linksDiscover": "Discover",
+	"linksSee": "See",
+	"linksMeet": "What if we met",
+	"linksSession": "A session?",
+	"linksWrite": "Contact me",
+	"linkNewWindow": "new window"
 }

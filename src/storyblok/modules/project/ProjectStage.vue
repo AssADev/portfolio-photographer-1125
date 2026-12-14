@@ -309,7 +309,8 @@ const playVideos = () => {
 	watcher = new IntersectionObserver((entries) =>
 		entries.forEach(({ target, isIntersecting }) => {
 			const video = target as HTMLVideoElement;
-			if (isIntersecting) void video.play().catch(() => undefined);
+			// (it may not play, on a phone saving its battery : its photo then, plain)
+			if (isIntersecting) void video.play().catch((error) => error?.name === 'NotAllowedError' && video.classList.add('is-known'));
 			else video.pause();
 		})
 	);
@@ -317,7 +318,7 @@ const playVideos = () => {
 		if (!video) return;
 		watcher?.observe(video);
 		// (shown once it plays : it fades in over its poster, and away onto it going home)
-		video.onplaying = () => video.classList.add('is-playing');
+		video.onplaying = () => video.classList.add('is-playing', 'is-known');
 	});
 };
 // (the focus on a picture of the line follows the one looked at : what Enter acts on is what is shown)
@@ -990,7 +991,7 @@ onBeforeUnmount(() => {
 	>
 		<div ref="veil" class="project-stage-veil" aria-hidden="true" />
 
-		<ProjectStageBack ref="back" class="project-stage-card" :href="project.home" :files="project.pictures.map(({ file }) => file)" />
+		<ProjectStageBack ref="back" class="project-stage-card" :href="project.home" :files="project.pictures.filter(({ twin }) => !twin).map(({ file }) => file)" />
 
 		<ol class="project-stage-line">
 			<li
@@ -1022,7 +1023,7 @@ onBeforeUnmount(() => {
 							decoding="async"
 							draggable="false"
 						/>
-						<video v-if="entry.picture.video && !entry.next" :src="entry.picture.video" muted loop playsinline preload="none" />
+						<video v-if="entry.picture.video && !entry.next" :class="{ 'is-twin': entry.picture.twin && index > 0 }" :src="entry.picture.video" muted loop playsinline preload="none" />
 					</button>
 					<span
 						v-for="network in socials(entry.picture.links)"
@@ -1166,6 +1167,17 @@ onBeforeUnmount(() => {
 		&.is-playing {
 			opacity: 1;
 		}
+	}
+
+	// (its poster another of the pictures of the line : never shown twice, only its colours until the film is there ; the
+	// film over it, it is whole again, unseen, for the way home)
+	img {
+		transition: filter 0s 0.4s;
+	}
+
+	&:has(video.is-twin:not(.is-known)) img {
+		filter: blur(28px);
+		scale: 1.15;
 	}
 
 	// (as much as it is bare : `--bare`, from `layout`)

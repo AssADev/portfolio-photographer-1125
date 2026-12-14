@@ -61,6 +61,7 @@ export const PATH = {
 export const PRINT = {
 	photoPortrait: [0.92, 1.38],
 	photoLandscape: [1.38, 0.92],
+	photoSquare: [1.08, 1.08],
 	border: 0.042,
 	chin: 0.16,
 	note: { height: 0.34, extra: 0.06 },

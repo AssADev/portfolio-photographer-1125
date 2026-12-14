@@ -405,14 +405,14 @@ export class Garden {
 	public restingSheet(index: number) {
 		if (index < 0 || index >= this.count) return null;
 		// (the camera's drift as it is now : it barely moves meanwhile)
-		this.placeCamera(this.focusPoint(dwell(index)), this.sway, 0);
+		this.placeCamera(this.focusPoint(this.rest(this.prints.along(index))), this.sway, 0);
 		this.camera.updateMatrixWorld();
 		return this.prints.landing(index, this.camera);
 	}
 
 	public landing() {
 		if (!this.count) return null;
-		const front = MathUtils.clamp(Math.round(this.progress), 0, this.count - 1);
+		const front = this.prints.nearest(this.progress);
 		this.placeCamera(this.focusPoint(), _still.set(0, 0), 0);
 		this.camera.updateMatrixWorld();
 		return this.prints.landing(front, this.camera)?.points ?? null;
@@ -432,7 +432,7 @@ export class Garden {
 	}
 
 	public preload(timeout = 3000) {
-		const front = MathUtils.clamp(Math.round(this.progress), 0, Math.max(0, this.count - 1));
+		const front = this.prints.nearest(this.progress);
 		return Promise.race([this.prints.preload(front), new Promise<void>((done) => setTimeout(done, timeout))]);
 	}
 
@@ -442,10 +442,10 @@ export class Garden {
 	}
 
 	public setProgress(progress: number, immediate = false) {
-		const next = MathUtils.clamp(progress, 0, Math.max(0, this.count - 1));
+		const next = MathUtils.clamp(progress, 0, this.prints.end);
 		if (next !== this.progress) this.activeAt = performance.now();
 		this.progress = next;
-		if (immediate) this.position = dwell(this.progress);
+		if (immediate) this.position = this.rest(this.progress);
 	}
 
 	public setPointer(x: number, y: number, active = true) {
@@ -484,7 +484,7 @@ export class Garden {
 		gsap.killTweensOf(this.tweens, 'reveal,growth,spread,vignette');
 		this.stopSpread();
 		// (the camera never travels while the print falls)
-		this.position = dwell(this.progress);
+		this.position = this.rest(this.progress);
 		const start = delay;
 		this.tweens.reveal = 0;
 		this.tweens.spread = SPREAD.none;
@@ -535,7 +535,7 @@ export class Garden {
 			this.prints.hold(this.progress);
 			return;
 		}
-		this.position = dwell(this.progress);
+		this.position = this.rest(this.progress);
 		gsap.killTweensOf(this.tweens, 'reveal,growth,spread,vignette');
 		this.stopSpread();
 		this.meadowFrom = SPREAD.none;
@@ -565,7 +565,7 @@ export class Garden {
 		this.opened = true;
 		gsap.killTweensOf(this.tweens, 'reveal,growth,spread,vignette,meadow,band');
 		this.stopSpread();
-		this.progress = MathUtils.clamp(Math.round(this.progress), 0, Math.max(0, this.count - 1));
+		this.progress = this.prints.along(this.prints.nearest(this.progress));
 		// (beyond the screen's farthest corner the drawing in would not be seen)
 		this.meadowFrom = Math.min(this.tweens.spread, 1 + this.tweens.band);
 		this.meadowing = true;
@@ -607,7 +607,7 @@ export class Garden {
 		this.lifeHeld = false;
 		gsap.killTweensOf(this.tweens, 'reveal,growth,spread,vignette,meadow');
 		this.stopSpread();
-		this.position = dwell(this.progress);
+		this.position = this.rest(this.progress);
 		Object.assign(this.tweens, { reveal: 1, growth: GROWTH.full, spread: SPREAD.none, vignette: 0, band: GROWTH_BAND });
 		this.fauna.wake();
 		// (as slowly as the 404's meadow opens on the home)
@@ -662,7 +662,7 @@ export class Garden {
 		this.stillAt = this.position;
 		gsap.killTweensOf(this, 'stillAt');
 		if (toward !== null) {
-			const goal = dwell(MathUtils.clamp(toward, 0, Math.max(0, this.count - 1)));
+			const goal = this.rest(MathUtils.clamp(toward, 0, this.prints.end));
 			const distance = Math.abs(goal - this.position);
 			// (the home's own snap : `HomeGarden`'s `settle`)
 			if (distance > 1e-3)
@@ -693,7 +693,7 @@ export class Garden {
 	public settle(taken: number) {
 		this.still = false;
 		this.opened = true;
-		this.position = dwell(this.progress);
+		this.position = this.rest(this.progress);
 		this.prints.settle(this.position, taken);
 	}
 
@@ -705,7 +705,7 @@ export class Garden {
 	public gather(delay = 0) {
 		this.still = false;
 		this.opened = true;
-		this.position = dwell(this.progress);
+		this.position = this.rest(this.progress);
 		this.prints.drop(this.position, delay);
 	}
 
@@ -714,7 +714,7 @@ export class Garden {
 		this.meadowing = false;
 		this.meadowFrom = SPREAD.none;
 		this.lifeHeld = false;
-		this.position = dwell(this.progress);
+		this.position = this.rest(this.progress);
 		this.prints.dismiss(this.position);
 		if (!spread) {
 			gsap.killTweensOf(this.tweens, 'reveal,growth,spread,vignette,meadow');
@@ -1096,6 +1096,11 @@ export class Garden {
 
 		this.placeCamera(new Vector2(0, 0), new Vector2(), 0);
 		this.camera.updateMatrixWorld();
+		[[-1, 1], [1, 1], [1, -1], [-1, -1]].forEach(([x, y], corner) => {
+			_ray.setFromCamera(_ndc.set(x, y), this.camera);
+			const hit = _ray.ray.intersectPlane(new Plane(new Vector3(0, 1, 0), -PATH.rest), _hit);
+			if (hit) this.firstScreen[corner].copy(hit);
+		});
 		const min = new Vector2(Infinity, Infinity);
 		const max = new Vector2(-Infinity, -Infinity);
 		for (const [x, y] of [
@@ -1118,8 +1123,25 @@ export class Garden {
 		this.prints.detail = this.unitPixels() * this.maxPixelRatio;
 	}
 
+	/** Where the first screen lies on the lawn : the ground under its corners, from where the free path starts */
+	private readonly firstScreen = [0, 1, 2, 3].map(() => new Vector3());
+
+	/** The first screen as it lies on the lawn now, for what the page writes there */
+	private layLawn() {
+		if (!this.prints.free || this.position > 2.4) return;
+		const { start } = this.prints;
+		const points = this.firstScreen.map((corner): [number, number] => {
+			_project.copy(corner);
+			_project.x += start.x;
+			_project.z += start.y;
+			_project.project(this.camera);
+			return [(_project.x * 0.5 + 0.5) * this.width, (0.5 - _project.y * 0.5) * this.height];
+		});
+		this.quads.push({ index: -1, kind: 'lawn', points, depth: Infinity });
+	}
+
 	private frontEdge() {
-		const screen = this.prints.screenOf(MathUtils.clamp(Math.round(this.position), 0, this.count - 1));
+		const screen = this.prints.screenOf(this.prints.nearest(this.position));
 		if (!screen) return SPREAD.none;
 		const aspect = u.growthAspect.value;
 		return (Math.min(screen.z * aspect, screen.w) / u.growthReach.value) * 0.9;
@@ -1134,6 +1156,11 @@ export class Garden {
 		);
 	}
 
+	/** Where the path rests for a scroll to `progress` : it lingers at each evenly spaced print */
+	private rest(progress: number) {
+		return this.prints.free ? progress : dwell(progress);
+	}
+
 	private computePathX() {
 		let sum = 0;
 		for (let i = 0; i < this.count; i++) {
@@ -1145,6 +1172,7 @@ export class Garden {
 
 	/** Across, always the path's middle : the camera only moves forward and back */
 	private focusPoint(position = this.position) {
+		if (this.prints.free) return this.prints.start.clone().add(new Vector2(0, position * PATH.spacing));
 		const index = Math.floor(position);
 		const local = position - index;
 		const [ia, ib] = [MathUtils.clamp(index, 0, this.count - 1), MathUtils.clamp(index + 1, 0, this.count - 1)];
@@ -1256,7 +1284,7 @@ export class Garden {
 		u.windStrength.value = (0.4 + gust * 0.4) * motion;
 		u.windTravel.value += delta * WIND.speed * (0.6 + gust * 0.5) * motion;
 
-		const target = this.still ? this.stillAt : dwell(this.progress);
+		const target = this.still ? this.stillAt : this.rest(this.progress);
 		const before = this.position;
 		this.position = MathUtils.damp(this.position, target, 4, delta);
 		if (Math.abs(this.position - target) < 1e-4) this.position = target;
@@ -1362,6 +1390,7 @@ export class Garden {
 			this.hovered = hovered;
 			this.options.onHover?.(hovered);
 		}
+		this.layLawn();
 		this.options.onFrame?.(this.quads);
 
 		// (a project's page over it : its band blurred, in the depth of field)
@@ -1373,7 +1402,7 @@ export class Garden {
 			(lawnVeil.bottom + 150) / this.height
 		);
 
-		const focused = this.hovered ?? Math.round(this.position);
+		const focused = this.hovered ?? this.prints.nearest(this.position);
 		const focusTarget = this.prints.distance(focused, this.camera) ?? this.focusDistance;
 		this.post.focus.value = MathUtils.damp(this.post.focus.value, focusTarget, 6, delta);
 		this.post.aperture.value = MathUtils.damp(
@@ -1449,7 +1478,7 @@ export class Garden {
 		}
 		u.growthBand.value = this.tweens.band;
 		// (centred on the print as it lies, not as it falls)
-		const lying = this.prints.placement(MathUtils.clamp(Math.round(this.position), 0, this.count - 1));
+		const lying = this.prints.placement(this.prints.nearest(this.position));
 		// (no print at all, a project's page come to first : in the middle. Its shape follows the screen all the same : left
 		// as it was, the lawn withdrew in an oval, wider than the pond's round, the paper showing between the two)
 		if (lying) _project.set(lying.print.x, PATH.rest, lying.print.y).project(this.camera);
@@ -1465,7 +1494,7 @@ export class Garden {
 		_target.set(focus.x, 0, focus.y);
 		this.calm = MathUtils.damp(this.calm, this.hovered !== null ? 1 : 0, 2, delta);
 		this.air.update(this.time, delta, this.calm, _target, this.camera);
-		const lamped = this.prints.placement(MathUtils.clamp(Math.round(this.position), 0, this.count - 1));
+		const lamped = this.prints.placement(this.prints.nearest(this.position));
 		// (the lamp glides over to the print come in front, its pool following it across the grass : moved at once, it
 		// would light the new one all of a sudden)
 		if (lamped) {
@@ -1553,7 +1582,8 @@ export class Garden {
 				? quad.kind === 'tag'
 				: quad.depth < other.depth;
 		for (const quad of this.quads) {
-			if (!insideQuad(quad.points, x, y)) continue;
+			// (a label's line leads nowhere : what is under it answers)
+			if (quad.kind === 'lawn' || quad.kind === 'line' || !insideQuad(quad.points, x, y)) continue;
 			if (!best || over(quad, best)) best = quad;
 		}
 		return best;

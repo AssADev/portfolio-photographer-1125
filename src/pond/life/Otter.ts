@@ -1,16 +1,14 @@
-import { Discard, Fn, If, attribute, cameraPosition, length, mix, normalize, positionWorld, smoothstep, texture, varying, vec2, vec3, vec4 } from 'three/tsl';
-import { BufferAttribute, DynamicDrawUsage, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, NodeMaterial, Vector3 } from 'three/webgpu';
+import { mix, smoothstep, texture, vec2, vec3 } from 'three/tsl';
+import { Vector3 } from 'three/webgpu';
 
 import { between, ease } from '#utils/math.ts';
 
-import type { Float, Vec2, Vec3, Vec4 } from '../../garden/shared';
+import type { Vec2 } from '../../garden/shared';
 import { depthAt, iceAt } from '../field';
-import { pu } from '../looks';
 import type { PondMaps } from '../water';
 
 import { Beast, type Section, type Tint, standing } from './Beast';
 import { DIVE, type Surroundings, sectionAt } from './common';
-import { veiled } from './light';
 
 const SIZE = 0.82;
 const UP = new Vector3(0, 1, 0);
@@ -33,7 +31,6 @@ const SAG = 0.06;
 const TRAIL = 0.03;
 /** Diving, its nose down (rad, per m/s it sinks) */
 const NOSE_DOWN = 1.5;
-const BUBBLES = 64;
 /** Its coat : its back, its throat and its belly */
 const BROWN = [0.062, 0.036, 0.021];
 const CREAM = [0.27, 0.195, 0.13];
@@ -44,17 +41,12 @@ const coated = (pale: number, long: number): Tint => {
 
 /**
  * An otter, now and then, in any season : it crosses the pond from one side of the screen to the other, under the pads,
- * its long body rolling in waves, its back breaking the water halfway, a trail of silver bubbles behind it. Nothing
+ * its long body rolling in waves, its back breaking the water halfway. Nothing
  * stops it ; the fish get out of its way.
  */
 export class Otter {
 	public readonly body = new Beast();
-	public readonly bubbles: Mesh;
 	private readonly legs: { bones: number[]; side: number; front: boolean }[] = [];
-	private readonly drops = new InstancedBufferAttribute(new Float32Array(BUBBLES * 4), 4);
-	private readonly lives = Array.from({ length: BUBBLES }, () => ({ x: 0, y: 0, z: 0, size: 0, rise: 0 }));
-	private nextBubble = 0;
-	private bubbling = 0;
 	private crossing = false;
 	private wait = between(...LIFE.first);
 	private from: [number, number] = [0, 0];
@@ -211,40 +203,6 @@ export class Otter {
 			0,
 			{ layers: 9, long: 0.0165, rows: 38 }
 		);
-
-		const geometry = new InstancedBufferGeometry();
-		geometry.setAttribute('position', new BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
-		geometry.setIndex([0, 1, 2, 0, 2, 3]);
-		this.drops.setUsage(DynamicDrawUsage);
-		geometry.setAttribute('drop', this.drops);
-		geometry.instanceCount = BUBBLES;
-		const material = veiled(new NodeMaterial());
-		const corner = attribute('position', 'vec3') as Vec3;
-		const drop = attribute('drop', 'vec4') as Vec4;
-		const centre = vec3(drop.x, drop.y.mul(0.75), drop.z);
-		// (facing the eye)
-		const toEye = normalize(cameraPosition.sub(centre));
-		const right = normalize(vec3(toEye.z, 0, toEye.x.negate()));
-		material.positionNode = centre.add(right.mul(corner.x.mul(drop.w))).add(toEye.cross(right).mul(corner.y.mul(drop.w)));
-		const vCorner = varying(corner.xy) as Vec2;
-		const vDeep = varying(drop.y.negate()) as Float;
-		material.fragmentNode = Fn(() => {
-			const r = length(vCorner);
-			If(r.greaterThan(1), () => {
-				Discard();
-			});
-			// (a bead of air : its rim bright silver, the sky in its top)
-			const rim = smoothstep(0.45, 0.9, r);
-			const spark = smoothstep(0.35, 0.1, length(vCorner.sub(vec2(-0.3, 0.35))));
-			const light = pu.sunColor.mul(0.16).add(pu.skyZenith.mul(0.6)).add(pu.skyHorizon.mul(0.2));
-			const color = light.mul(rim.mul(0.75).add(spark.mul(1.5)).add(0.3)).add(positionWorld.x.mul(0));
-			return vec4(color, rim.mul(0.55).add(spark.mul(0.6)).add(0.16).min(0.9).mul(smoothstep(0.3, 0, vDeep).mul(0.6).add(0.4)));
-		})();
-		this.bubbles = new Mesh(geometry, material);
-		this.bubbles.name = 'Bubbles';
-		this.bubbles.frustumCulled = false;
-		this.bubbles.visible = false;
-		this.bubbles.renderOrder = 3;
 	}
 
 	public get present() {
@@ -254,8 +212,6 @@ export class Otter {
 	/** Its first crossing a while from now */
 	public hold() {
 		this.hide();
-		this.lives.forEach((drop) => (drop.size = 0));
-		this.bubbles.visible = false;
 		this.wait = between(...LIFE.first);
 	}
 
@@ -323,7 +279,6 @@ export class Otter {
 			if (this.wait < 0) this.cross(around);
 		}
 		if (this.crossing) this.swim(dt, around);
-		this.breathe(dt, around);
 	}
 
 	private swim(dt: number, around: Surroundings) {
@@ -458,19 +413,6 @@ export class Otter {
 			const along = between(-0.25, 0.3) * SIZE;
 			ripples.push(x + Math.sin(heading) * along + Math.cos(heading) * side * 0.07, z + Math.cos(heading) * along - Math.sin(heading) * side * 0.07, 0.04, -0.0024 * rolling);
 		}
-		// Its air : from its nose, and caught in its fur, let go along its body
-		if (over > 0.5) this.bubbling = 0.1;
-		this.bubbling -= dt;
-		while (this.bubbling < 0) {
-			this.bubbling += 0.045;
-			const along = Math.random() < 0.45 ? 0.46 : between(-0.2, 0.3);
-			const drop = this.lives[this.nextBubble++ % BUBBLES];
-			drop.x = x + Math.sin(heading) * SIZE * along + between(-0.035, 0.035);
-			drop.z = z + Math.cos(heading) * SIZE * along + between(-0.035, 0.035);
-			drop.y = Math.min(-0.012, this.at.y + between(0, 0.03));
-			drop.size = between(0.0022, 0.0062) * (Math.random() < 0.15 ? 1.6 : 1);
-			drop.rise = between(0.035, 0.075);
-		}
 	}
 
 	/** How far round its spine is at this bone (rad), its head the first to turn */
@@ -482,25 +424,7 @@ export class Otter {
 		return half * (ease(t) + (this.lying === 'home' ? 1 : 0));
 	}
 
-	/** The bubbles on their way up, gone at the face */
-	private breathe(dt: number, { time }: Surroundings) {
-		let any = false;
-		this.lives.forEach((drop, i) => {
-			if (drop.size > 0) {
-				drop.y += drop.rise * dt;
-				drop.x += Math.sin(time * 7 + i) * 0.006 * dt;
-				if (drop.y > -0.003) drop.size = 0;
-				else any = true;
-			}
-			this.drops.setXYZW(i, drop.x, drop.y, drop.z, drop.size);
-		});
-		this.bubbles.visible = any;
-		if (any) this.drops.needsUpdate = true;
-	}
-
 	public dispose() {
 		this.body.dispose();
-		this.bubbles.geometry.dispose();
-		(this.bubbles.material as NodeMaterial).dispose();
 	}
 }

@@ -25,10 +25,19 @@
 	"biographyStory2": "On croise tellement de personnes sans jamais vraiment les regarder, et pourtant chacun a quelque chose à raconter.",
 	"biographyStory3": "Pour certaines personnes, c’est la première fois qu’elles se découvrent belles, confiantes ou apaisées.",
 	"biographyYou": "Et vous ?",
-	"biographyYouTitle": "Une séance vous intéresse ?",
+	"biographyYouTitle": "Une *séance* vous intéresse ?",
 	"biographyYouText": "Évènement, couple, famille, portrait ou animal : discutons-en, et planifions un moment qui répondra à vos envies.",
 	"biographyContact": "Contactez-moi",
 	"biographySignature": "De la conception au développement, cet univers a été imaginé et construit",
 	"biographySignatureEnd": "par mes soins.",
-	"biographySeeProject": "Voir le projet"
+	"biographySeeProject": "Voir le projet",
+	"linksAbout": "Qui suis-je",
+	"linksMail": "E-mail",
+	"linksServices": "Mes prestations",
+	"linksDiscover": "Découvrir",
+	"linksSee": "Voir",
+	"linksMeet": "Et si on se rencontrait",
+	"linksSession": "Une séance ?",
+	"linksWrite": "Me contacter",
+	"linkNewWindow": "nouvelle fenêtre"
 }

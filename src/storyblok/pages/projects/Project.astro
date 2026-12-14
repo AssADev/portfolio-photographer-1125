@@ -6,6 +6,7 @@ import { getProjects } from '#storyblok/helpers/getProjects.ts';
 import { getServices } from '#storyblok/helpers/getServices.ts';
 import { nextProject, projectsOrder, toProjectPage } from '#storyblok/helpers/projectPage.ts';
 import { HOME_SLUG } from '#storyblok/helpers/specialSlugs.ts';
+import { readTwins } from '#storyblok/helpers/twinPictures.ts';
 import ProjectStage from '#storyblok/modules/project/ProjectStage.vue';
 import { getState } from '#utils/astro-state.ts';
 import locales from '#utils/locales.json';
@@ -24,6 +25,7 @@ const [{ projects }, services, home] = await Promise.all([
 	fetchStory(HOME_SLUG, language, preview).catch(() => null) as Promise<ISbStoryData<StoryblokHome> | null>
 ]);
 const order = projectsOrder(projects, home);
+await readTwins([story]);
 const { identity } = Astro.locals.siteConfig;
 const project = toProjectPage(story, order, services, language, identity);
 const following = nextProject(story, order);

@@ -49,7 +49,7 @@ export class PondLife {
 		this.frog = new Frog(maps);
 		this.turtle = new Turtle(maps);
 		this.otter = new Otter(maps);
-		underScene.add(this.shades.mesh, this.fishes.mesh, this.otter.bubbles);
+		underScene.add(this.shades.mesh, this.fishes.mesh);
 		for (const { body } of [...this.newts, this.frog, this.turtle, this.otter]) {
 			underScene.add(body.under);
 			if (body.underCoat) underScene.add(body.underCoat);

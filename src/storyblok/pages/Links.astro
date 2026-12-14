@@ -1,13 +1,25 @@
 ---
 import type { StoryblokLinks } from '#types/component-types-sb.js';
-import type { SbBlokData } from '@storyblok/astro';
-import StoryblokComponent from '@storyblok/astro/StoryblokComponent.astro';
+import { getProjects } from '#storyblok/helpers/getProjects.ts';
+import { getServices } from '#storyblok/helpers/getServices.ts';
+import { toLinksPage } from '#storyblok/helpers/linksPage.ts';
+import { readTwins } from '#storyblok/helpers/twinPictures.ts';
+import LinksGarden from '#storyblok/modules/links/LinksGarden.vue';
+import { getState } from '#utils/astro-state.ts';
+import locales from '#utils/locales.json';
 
 type Props = { blok: StoryblokLinks };
 
 const { blok } = Astro.props;
+const language = getState('language', locales[0]) as string;
+
+const preview = Astro.locals.isPreviewMode;
+const [{ projects }, services] = await Promise.all([
+	getProjects(language, preview),
+	getServices(undefined, language, preview)
+]);
+await readTwins(projects);
+const page = toLinksPage(blok, projects, services, Astro.locals.siteConfig, language);
 ---
 
-{blok.body?.map((blok) => {
-	return <StoryblokComponent blok={blok as SbBlokData} id={blok._uid} data-component-name={blok.component} />;
-})}
+<LinksGarden page={page} client:load data-component-name={blok.component} />

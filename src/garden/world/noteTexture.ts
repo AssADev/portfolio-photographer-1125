@@ -31,10 +31,9 @@ const fit = (
 	size: number,
 	max: number
 ) => {
-	for (; size > 8; size -= 2) {
-		context.font = font(size);
-		if (context.measureText(text).width <= max) break;
-	}
+	// (its font set whatever its size : far off, a tag's words are drawn at 7 px)
+	context.font = font(size);
+	for (const least = size / 4; size > least && context.measureText(text).width > max; context.font = font(size)) size *= 0.96;
 	return size;
 };
 
@@ -60,8 +59,15 @@ const TITLE_LINE = 56;
 /** What a second line of its name adds to its height (units) */
 export const NOTE_LINE = TITLE_LINE * DRAWN_UNIT;
 const MARGINS = (PAD * 2 + 8) * DRAWN_UNIT;
+/** Without its number its name stands higher, the label shorter as much (its own units, then the lawn's) */
+const LINE_LIFT = 6;
+export const NOTE_LIFT = LINE_LIFT * DRAWN_UNIT;
 
 let measurer: CanvasRenderingContext2D | null = null;
+/** Its number, over its name */
+const LINE_FONT = (size: number) => `500 ${size}px Roobert`;
+const LINE_SIZE = 11.5;
+const LINE_SPACING = 0.6;
 /** How wide a text of its name is as drawn (units) */
 const named = (text: string) => (measurer!.measureText(text).width / 100) * TITLE_SIZE * DRAWN_UNIT;
 
@@ -94,19 +100,25 @@ export const noteTitle = (title: string, max: number) => {
 /** The tag's drawings, in hundredths of its height : the room before its text (its dot), after it, its size, spacing */
 // (the site's dark button, in hundredths of its height : 30px high, its text 14px from 18px in, 8px left after it)
 const TAG = { before: 60, after: 26.7, size: 46.7, spacing: 0 };
+/** Its two looks : its service, a dark button with its dot ; its line, what kind of thing it is, a plain coloured one */
+const TAGS = {
+	service: { paper: '#1c1b19', ink: '#ffffff', before: TAG.before },
+	line: { paper: '#ede7db', ink: INK, before: TAG.after }
+} as const;
+export type TagKind = keyof typeof TAGS;
 const TAG_FONT = (size: number) => `500 ${size}px Roobert`;
 
 /**
- * How wide a tag `height` tall must be for its service (units) : its dot, its name, the room its name slides into as
+ * How wide a tag `height` tall must be for its words (units) : its dot, its name, the room its name slides into as
  * the other dot comes ; null while its font is not there yet
  */
-export const tagWidth = (service: string, height: number) => {
+export const tagWidth = (text: string, height: number, kind: TagKind = 'service') => {
 	if (typeof document === 'undefined' || !document.fonts.check(TAG_FONT(24))) return null;
 	measurer ??= document.createElement('canvas').getContext('2d');
 	if (!measurer) return null;
 	measurer.font = TAG_FONT(TAG.size);
 	spaced(measurer, TAG.spacing);
-	return ((TAG.before + TAG.after + measurer.measureText(service.toUpperCase()).width) / 100) * height;
+	return ((TAGS[kind].before + TAG.after + measurer.measureText(text.toUpperCase()).width) / 100) * height;
 };
 
 const sheet = (width: number, height: number, scale: number) => {
@@ -144,7 +156,7 @@ export function drawNote(item: GardenItem, lines: string[], width: number, heigh
  */
 export function drawNoteInk(
 	canvas: HTMLCanvasElement,
-	item: Pick<GardenItem, 'number'>,
+	item: Pick<GardenItem, 'number' | 'line'>,
 	lines: string[],
 	width: number,
 	height: number,
@@ -159,17 +171,18 @@ export function drawNoteInk(
 
 const words = (
 	context: CanvasRenderingContext2D,
-	item: Pick<GardenItem, 'number'>,
+	item: Pick<GardenItem, 'number' | 'line'>,
 	lines: string[],
 	unit: number,
 	width: number
 ) => {
 	const pad = PAD * unit;
 	// (some 9 px on a phone, as the project page's label has it : at 6.4, it could not be read)
-	context.font = `500 ${11.5 * unit}px Roobert`;
-	spaced(context, unit * 0.6);
+	context.font = LINE_FONT(LINE_SIZE * unit);
+	spaced(context, unit * LINE_SPACING);
 	context.fillStyle = MUTE;
-	context.fillText(`N° ${item.number}`, pad, 25 * unit);
+	// (its line is a tag of its own, over its upper edge : its name alone here)
+	if (!item.line) context.fillText(`N° ${item.number}`, pad, 25 * unit);
 
 	context.fillStyle = INK;
 	spaced(context, TITLE_SPACING * unit);
@@ -177,26 +190,28 @@ const words = (
 	const size = Math.min(...lines.map((line) => fit(context, line, TITLE_FONT, TITLE_SIZE * unit, width - pad * 2)));
 	context.font = TITLE_FONT(size);
 	// (a smaller name kept where the full one stands : its middle, not its baseline)
-	const baseline = 80 * unit - (TITLE_SIZE * unit - size) * 0.32;
+	const baseline = (item.line ? 80 - LINE_LIFT : 80) * unit - (TITLE_SIZE * unit - size) * 0.32;
 	lines.forEach((line, k) => context.fillText(line, pad - 1.5 * unit, baseline + k * TITLE_LINE * unit));
 };
 
 /**
  * The tag of a project's service, laid over its label's lower edge : one of the site's dark buttons, its name in
- * capitals (its square dots are drawn by its material : they turn when it is hovered)
+ * capitals (its square dots are drawn by its material : they turn when it is hovered) ; or the tag of its line, pinned
+ * over its upper edge
  */
-export function drawTag(item: GardenItem, width: number, height: number, scale = SCALE) {
+export function drawTag(item: GardenItem, kind: TagKind, width: number, height: number, scale = SCALE) {
 	const { canvas, context } = sheet(width, height, scale);
-	context.fillStyle = '#1c1b19';
+	context.fillStyle = TAGS[kind].paper;
 	context.fillRect(0, 0, canvas.width, canvas.height);
-	label(context, item, canvas.width, canvas.height);
+	label(context, item, kind, canvas.width, canvas.height);
 	return finish(canvas);
 }
 
 /** A tag's words alone, on a clear `canvas` (resized to it) : as `drawNoteInk`, for its tag */
 export function drawTagInk(
 	canvas: HTMLCanvasElement,
-	item: Pick<GardenItem, 'service'>,
+	item: Pick<GardenItem, TagKind>,
+	kind: TagKind,
 	width: number,
 	height: number,
 	scale: number
@@ -204,16 +219,22 @@ export function drawTagInk(
 	canvas.width = Math.round(width * scale);
 	canvas.height = Math.round(height * scale);
 	const context = canvas.getContext('2d');
-	if (context) label(context, item, canvas.width, canvas.height);
+	if (context) label(context, item, kind, canvas.width, canvas.height);
 }
 
-const label = (context: CanvasRenderingContext2D, item: Pick<GardenItem, 'service'>, width: number, height: number) => {
+const label = (
+	context: CanvasRenderingContext2D,
+	item: Pick<GardenItem, TagKind>,
+	kind: TagKind,
+	width: number,
+	height: number
+) => {
 	const unit = height / 100;
 	context.textBaseline = 'alphabetic';
-	context.fillStyle = '#ffffff';
+	context.fillStyle = TAGS[kind].ink;
 	spaced(context, TAG.spacing * unit);
-	const text = item.service.toUpperCase();
-	const left = TAG.before * unit;
+	const text = (item[kind] ?? '').toUpperCase();
+	const left = TAGS[kind].before * unit;
 	fit(context, text, TAG_FONT, TAG.size * unit, width - left - TAG.after * unit);
 	// (its capitals centred on its height, as its dots are : measured on a plain one, an accent would lift them)
 	const capitals = context.measureText('H').actualBoundingBoxAscent;

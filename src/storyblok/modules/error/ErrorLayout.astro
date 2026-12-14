@@ -7,6 +7,7 @@ import { toGardenItems } from '#storyblok/helpers/gardenItems.ts';
 import { getProjects } from '#storyblok/helpers/getProjects.ts';
 import { getServices } from '#storyblok/helpers/getServices.ts';
 import { homeProjects, projectNumbers, projectsOrder } from '#storyblok/helpers/projectPage.ts';
+import { readTwins } from '#storyblok/helpers/twinPictures.ts';
 import { HOME_SLUG } from '#storyblok/helpers/specialSlugs.ts';
 
 import { homePath } from '#utils/homePath.ts';
@@ -25,6 +26,7 @@ const [{ projects }, services, home] = await Promise.all([
 	fetchStory(HOME_SLUG, language, preview).catch(() => null) as Promise<ISbStoryData<StoryblokHome> | null>
 ]);
 const numbers = projectNumbers(projectsOrder(projects, home));
+await readTwins(homeProjects(projects, home));
 const items = toGardenItems(homeProjects(projects, home), language, services, numbers);
 ---
 

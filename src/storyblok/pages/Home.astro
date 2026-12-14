@@ -7,6 +7,7 @@ import { toGardenItems } from '#storyblok/helpers/gardenItems.ts';
 import { getProjects } from '#storyblok/helpers/getProjects.ts';
 import { getServices } from '#storyblok/helpers/getServices.ts';
 import { projectNumbers, projectsOrder } from '#storyblok/helpers/projectPage.ts';
+import { readTwins } from '#storyblok/helpers/twinPictures.ts';
 import { richTextToPlainText } from '#utils/richTextToPlainText.ts';
 import { getState } from '#utils/astro-state.ts';
 import locales from '#utils/locales.json';
@@ -28,6 +29,7 @@ const [services, { projects: all }] = await Promise.all([
 	getProjects(language, preview)
 ]);
 const numbers = projectNumbers(projectsOrder(all, { content: blok } as ISbStoryData<StoryblokHome>));
+await readTwins(projects.filter((project) => typeof project !== 'string'));
 const items = toGardenItems(projects, language, services, numbers);
 // (the plain list's pictures : much smaller than the garden's)
 const thumbnails = items.map((item) => resized(item.image, 840));

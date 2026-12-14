@@ -9,6 +9,8 @@ import { assetSize } from '#utils/storyblokImage.ts';
 
 import { type ProjectSeo, isWrittenAlt, projectPictureAlt, projectSeo, projectSummary } from '#storyblok/helpers/projectSeo.ts';
 
+import { twinsOf } from '#storyblok/helpers/twinPictures.ts';
+
 import type {
 	StoryblokAsset,
 	StoryblokHome,
@@ -27,6 +29,8 @@ export type ProjectPicture = {
 	height: number;
 	alt: string;
 	video?: string;
+	/** A film whose thumbnail is one of the project's photos over again : it shows its own first image instead */
+	twin?: boolean;
 	/** Where else a film can be watched (only the networks given) */
 	links?: Partial<Record<'instagram' | 'tiktok', string>>;
 };
@@ -188,9 +192,12 @@ export function toProjectPage(
 	const seo = projectSeo(story, language, identity, services);
 	// (the alt texts not written in the CMS are said from the project, not from the pictures' filenames)
 	const all = picturesOf(story);
-	const pictures = all.map((picture, index) =>
-		isWrittenAlt(picture.alt, picture.file, story) ? picture : { ...picture, alt: projectPictureAlt(seo, index, all.length) }
-	);
+	const twins = twinsOf(story);
+	const pictures = all.map((picture, index) => ({
+		...picture,
+		alt: isWrittenAlt(picture.alt, picture.file, story) ? picture.alt : projectPictureAlt(seo, index, all.length),
+		twin: (picture.video && twins.has(picture.file)) || undefined
+	}));
 
 	return {
 		slug: story.slug,

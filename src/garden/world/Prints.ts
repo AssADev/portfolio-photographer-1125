@@ -22,6 +22,7 @@ import { type Spring, spring } from '#utils/spring.ts';
 import { resized } from '#utils/storyblokImage.ts';
 
 import { PATH, PRINT } from '../config';
+import { nearestOf } from '../path';
 import {
 	type ExtraPlacement,
 	type GardenItem,
@@ -35,6 +36,7 @@ import { MAX_RECTS, u } from '../shared';
 import { drawNote, drawTag, loadNoteFonts } from './noteTexture';
 import { type PaperMaterial, createPaperMaterial, photoCrop } from './paperMaterial';
 import { printLook } from './printLook';
+import { drawProduct } from './productPhoto';
 
 const geometry = new PlaneGeometry(1, 1, 18, 28);
 
@@ -108,7 +110,11 @@ loader.setCrossOrigin('anonymous');
 /** The four corners of a sheet on screen (CSS px : clockwise from top left), for the links above it */
 export type ScreenQuad = {
 	index: number;
-	kind: 'print' | 'note' | 'tag' | 'extra';
+	/**
+	 * `line` : a label's coloured tag, over its upper edge (its words only : it leads nowhere) ; `lawn` : the whole first
+	 * screen, as it lies on the lawn (what the links' page writes there follows it)
+	 */
+	kind: 'print' | 'note' | 'tag' | 'line' | 'extra' | 'lawn';
 	points: [number, number][];
 	depth: number;
 	/** A print's photo, its four corners as the curled sheet holds them (where a picture flying to it lands) */
@@ -190,7 +196,7 @@ const sliding = (progress: number, from: number, to: number) => {
 export const SURROUNDINGS_START = Math.min(STAGES.under[0], STAGES.note[0]) * ARRIVAL;
 
 /** In sRGB, with mips, already the right way up */
-const photoTexture = (bitmap: ImageBitmap, anisotropy: number) => {
+const photoTexture = (bitmap: ImageBitmap | HTMLCanvasElement, anisotropy: number) => {
 	const texture = new Texture(bitmap as unknown as HTMLImageElement);
 	texture.colorSpace = SRGBColorSpace;
 	texture.flipY = false;
@@ -310,8 +316,14 @@ class Print {
 	public readonly print: Mesh;
 	public readonly note: Mesh;
 	public readonly tag: Mesh;
+	/** What it is, a coloured tag over its label's upper edge */
+	public readonly line: Mesh;
 	public readonly extras: Extra[];
 	public placement!: Placement;
+	/** How far along the path it lies, in spacings (evenly spaced : its index) */
+	public along: number;
+	/** No name : its print alone, no label by it */
+	public readonly bare: boolean;
 	/** Placed again once its label's font is there */
 	private placed: [number, number, Vector2] = [0, 1, new Vector2()];
 	public readonly lift: Spring = { value: 0, velocity: 0 };
@@ -355,6 +367,8 @@ class Print {
 	private noteMap: Texture | null = null;
 	private tagMap: Texture | null = null;
 	private tagPaper: PaperMaterial | null = null;
+	private lineMap: Texture | null = null;
+	private linePaper: PaperMaterial | null = null;
 	public tagHover = 0;
 	/** Springs, as the site's buttons */
 	public readonly dotLeft: Spring = { value: 1, velocity: 0 };
@@ -367,6 +381,8 @@ class Print {
 		public readonly index: number,
 		private readonly maxAnisotropy: number
 	) {
+		this.along = index;
+		this.bare = !item.title;
 		this.printPaper = createPaperMaterial(placeholder, 'print');
 		this.print = new Mesh(geometry, this.printPaper.material);
 		this.note = new Mesh(geometry, this.printPaper.material);
@@ -374,6 +390,10 @@ class Print {
 		this.tag.name = `Tag ${item.number}`;
 		this.tag.visible = false;
 		this.tag.renderOrder = 2;
+		this.line = new Mesh(geometry, this.printPaper.material);
+		this.line.name = `Line ${item.number}`;
+		this.line.visible = false;
+		this.line.renderOrder = 2;
 		this.print.name = `Print ${item.number}`;
 		this.note.name = `Note ${item.number}`;
 		this.print.visible = this.note.visible = false;
@@ -387,20 +407,20 @@ class Print {
 	public place(portrait: number, tagScale: number, origin: Vector2) {
 		this.placed = [portrait, tagScale, origin];
 		this.placement = placeItem(this.item, this.index, portrait, tagScale, origin);
+		const spot = this.item.at?.[portrait ? 'narrow' : 'wide'];
+		// (one laid before the path's start is faced from there)
+		this.along = spot ? Math.max(0, spot.z / PATH.spacing) : this.index;
 		const { size, photo } = this.placement;
 		const p = this.printPaper.uniforms;
 		p.size.value.copy(size);
-		p.photoRect.value.set(
-			PRINT.border / size.x,
-			PRINT.chin / size.y,
-			1 - PRINT.border / size.x,
-			1 - PRINT.border / size.y
-		);
-		p.photoCrop.value.copy(photoCrop(photo, this.item.width / this.item.height));
+		const [border, chin] = [PRINT.border, PRINT.chin].map((frame) => frame * (spot?.scale ?? 1));
+		p.photoRect.value.set(border / size.x, chin / size.y, 1 - border / size.x, 1 - border / size.y);
+		p.photoCrop.value.copy(photoCrop(photo, this.item.product ? photo.x / photo.y : this.item.width / this.item.height, this.item.crop));
 		p.curl.value = 0.15 + random(this.index + 11) * 0.25;
 		p.bow.value = (random(this.index + 13) - 0.5) * 0.4;
 		this.notePaper?.uniforms.size.value.copy(this.placement.noteSize);
 		this.tagPaper?.uniforms.size.value.copy(this.placement.tagSize);
+		this.linePaper?.uniforms.size.value.copy(this.placement.lineSize);
 		const extras = placeExtras(this.item, this.index, this.placement, portrait);
 		this.extras.forEach((extra, k) => extra.place(extras[k] ?? null));
 		if (this.loaded) this.extras.forEach((extra) => void extra.load(this.maxAnisotropy, this.detail));
@@ -437,12 +457,12 @@ class Print {
 		await loadNoteFonts();
 		if (turn !== this.turn) return;
 		// (its label as wide as its name, measured now its font is there)
-		if (!this.notePaper) this.place(...this.placed);
-		const { noteSize, noteLines, tagSize, photo } = this.placement;
+		if (!this.notePaper && !this.bare) this.place(...this.placed);
+		const { noteSize, noteLines, tagSize, lineSize, photo } = this.placement;
 		// (its words sharp are the page's, once it lies still : drawn here for it moving, a little blurred anyway — a
 		// smaller canvas, far quicker to draw and to send to the GPU)
 		const scale = MathUtils.clamp(this.detail, 420, this.inked ? 1000 : 1600);
-		if (!this.notePaper) {
+		if (!this.notePaper && !this.bare) {
 			this.noteMap = drawNote(this.item, noteLines, noteSize.x, noteSize.y, scale);
 			this.notePaper = createPaperMaterial(this.noteMap, 'note');
 			this.notePaper.uniforms.size.value.copy(noteSize);
@@ -451,12 +471,22 @@ class Print {
 			this.note.material = this.notePaper.material;
 		}
 		if (this.item.service && !this.tagPaper) {
-			this.tagMap = drawTag(this.item, tagSize.x, tagSize.y, Math.max(scale, 900));
+			this.tagMap = drawTag(this.item, 'service', tagSize.x, tagSize.y, Math.max(scale, 900));
 			this.tagPaper = createPaperMaterial(this.tagMap, 'tag');
 			this.tagPaper.uniforms.size.value.copy(tagSize);
 			this.tagPaper.uniforms.curl.value = 0.03;
 			this.tagPaper.uniforms.seed.value = random(this.index + 6) * 10;
 			this.tag.material = this.tagPaper.material;
+		}
+		if (this.item.line && !this.bare && !this.linePaper) {
+			this.lineMap = drawTag(this.item, 'line', lineSize.x, lineSize.y, Math.max(scale, 900));
+			this.linePaper = createPaperMaterial(this.lineMap, 'tag');
+			this.linePaper.uniforms.size.value.copy(lineSize);
+			this.linePaper.uniforms.curl.value = 0.03;
+			this.linePaper.uniforms.seed.value = random(this.index + 8) * 10;
+			// (no dot : it is no button)
+			this.linePaper.uniforms.dots.value.set(0, 0, 0);
+			this.line.material = this.linePaper.material;
 		}
 
 		try {
@@ -464,7 +494,10 @@ class Print {
 			const bitmap = await loader.loadAsync(source);
 			if (turn !== this.turn) return (bitmap as ImageBitmap).close();
 			this.source = source;
-			const texture = photoTexture(bitmap as ImageBitmap, this.maxAnisotropy);
+			const texture = photoTexture(
+				this.item.product ? drawProduct(bitmap as ImageBitmap, photo.x / photo.y) : (bitmap as ImageBitmap),
+				this.maxAnisotropy
+			);
 			this.photo = texture;
 			this.printPaper.map.value = texture;
 			this.loaded = true;
@@ -496,7 +529,7 @@ class Print {
 		this.landedOnce = true;
 		this.late = this.leaving = this.flownOver = this.taken = this.resting = false;
 		this.screen.set(0, 0, 1, 1);
-		this.print.visible = this.note.visible = this.tag.visible = false;
+		this.print.visible = this.note.visible = this.tag.visible = this.line.visible = false;
 		this.extras.forEach((extra) => extra.renew());
 	}
 
@@ -506,6 +539,10 @@ class Print {
 
 	public get tagPaperUniforms() {
 		return this.tagPaper?.uniforms;
+	}
+
+	public get linePaperUniforms() {
+		return this.linePaper?.uniforms;
 	}
 
 	public get notePaperUniforms() {
@@ -518,6 +555,8 @@ class Print {
 		this.noteMap?.dispose();
 		this.tagMap?.dispose();
 		this.tagPaper?.material.dispose();
+		this.lineMap?.dispose();
+		this.linePaper?.material.dispose();
 		this.printPaper.material.dispose();
 		this.notePaper?.material.dispose();
 		this.extras.forEach((extra) => extra.dispose());
@@ -552,6 +591,8 @@ export class Prints {
 	private aside: Print[] = [];
 	private portrait = 0;
 	private tagScale = 1;
+	/** How much the path rests (0..1) */
+	private calm = 0;
 	/** Where on the lawn the path starts (`shift`) */
 	private readonly origin = new Vector2();
 	private readonly landed: ((x: number, z: number) => void)[] = [];
@@ -588,6 +629,31 @@ export class Prints {
 		return this.prints.length;
 	}
 
+	/** Its prints lie where each was told to (the links' page), not evenly spaced (the home) */
+	public get free() {
+		return !!this.prints[0]?.item.at;
+	}
+
+	/** How far along the path the last one lies */
+	public get end() {
+		return this.prints.at(-1)?.along ?? 0;
+	}
+
+	/** Where the path starts on the lawn */
+	public get start() {
+		return this.origin;
+	}
+
+	/** The print lying nearest to `position` */
+	public nearest(position: number) {
+		return this.free ? nearestOf(this.prints, position) : MathUtils.clamp(Math.round(position), 0, Math.max(0, this.count - 1));
+	}
+
+	/** How far along the path the print `index` lies */
+	public along(index: number) {
+		return this.prints[index]?.along ?? index;
+	}
+
 	/**
 	 * The same prints serve again : made anew at each page change, their photos were sent to the GPU, their labels drawn
 	 * and their shaders built again, in the middle of the transition
@@ -617,7 +683,7 @@ export class Prints {
 		before.forEach((print) => !kept.has(print) && print.dispose());
 		this.prints.forEach((print) => {
 			print.place(this.portrait, this.tagScale, this.origin);
-			this.group.add(print.print, print.note, print.tag, ...print.extras.map((extra) => extra.mesh));
+			this.group.add(print.print, print.note, print.tag, print.line, ...print.extras.map((extra) => extra.mesh));
 		});
 	}
 
@@ -715,7 +781,7 @@ export class Prints {
 	 * that print's sheet is gone at once (its photo flies to its project page)
 	 */
 	public dismiss(position: number, taken: number | null = null) {
-		const front = Math.round(position);
+		const front = this.nearest(position);
 		this.prints.forEach((print) => {
 			// (still falling, or going already : it keeps its way, never thrown to the other side)
 			if (!print.leaving && print.drop >= STAGES.print[1]) print.from = print.index <= front ? 'top' : 'below';
@@ -733,7 +799,7 @@ export class Prints {
 
 	/** The prints around `position` are held above the screen, until `drop` lets them fall */
 	public hold(position: number) {
-		const front = Math.round(position);
+		const front = this.nearest(position);
 		this.prints.forEach((print) => {
 			print.leaving = false;
 			if (Math.abs(print.index - front) > 2) return;
@@ -745,7 +811,7 @@ export class Prints {
 	}
 
 	public drop(position: number, delay = 0) {
-		const front = Math.round(position);
+		const front = this.nearest(position);
 		this.prints.forEach((print) => {
 			print.leaving = false;
 			print.taken = false;
@@ -779,7 +845,7 @@ export class Prints {
 		// (warm from the hands, as its picture flying back : winter's rime creeps back over it slowly, never there at once)
 		print.thaw = 1;
 		// (held up as it will be, still : the picture lands on it, not after it)
-		print.lift.value = MathUtils.smoothstep(1 - Math.abs(print.index - position) * 1.25, 0, 1);
+		print.lift.value = MathUtils.smoothstep(1 - Math.abs(print.along - position) * 1.25, 0, 1);
 		print.lift.velocity = 0;
 		// (from where its note is about to show from under it : what is hidden under it is skipped)
 		print.drop = RETURN_FROM;
@@ -800,15 +866,19 @@ export class Prints {
 		this.eye.copy(camera.position);
 		this.up.setFromMatrixColumn(camera.matrixWorld, 1);
 		let rect = 0;
+		// (several labels read at once on a free path : their words sharp whenever it rests)
+		const still = Math.abs(frame.speed) < 0.015;
+		this.calm = MathUtils.clamp(this.calm + (still ? delta / 0.25 : -delta / 0.06), 0, 1);
 
 		for (const print of this.prints) {
-			const distance = print.index - position;
+			const distance = print.along - position;
 			const near = Math.abs(distance) < 3.2;
 			// (gone off the screen : not drawn, wherever the path goes then)
 			const shown = near && !(print.leaving && print.drop <= 0);
-			print.note.visible = shown;
+			print.note.visible = shown && !print.bare;
 			print.print.visible = shown && !print.taken;
 			print.tag.visible = shown && !!print.tagPaperUniforms;
+			print.line.visible = shown && !!print.linePaperUniforms;
 			for (const extra of print.extras) extra.mesh.visible = shown && !!extra.placement;
 			if (Math.abs(distance) < LOAD) void print.load(this.detail);
 			else if (Math.abs(distance) > KEEP) print.unload();
@@ -914,7 +984,7 @@ export class Prints {
 				print.note.position.addScaledVector(_toCamera, amount * 0.025);
 				print.note.updateMatrixWorld();
 			}
-			if (noteFall > 0.999) print.note.visible = print.tag.visible = false;
+			if (noteFall > 0.999) print.note.visible = print.tag.visible = print.line.visible = false;
 			const tagUniforms = print.tagPaperUniforms;
 			if (tagUniforms) {
 				const over = frame.hoveredTag === print.index;
@@ -926,27 +996,17 @@ export class Prints {
 					MathUtils.clamp(print.dotRight.value, 0, 1.3),
 					print.tagHover
 				);
-				// (pinned to its note : laid where it lies on it, then carried along as the note slides, turns and leans ;
-				// down onto it as it goes under the print, under it as the note is)
-				this.placeSheet(_noteAtRest, placement.note, placement.noteYaw, PATH.rest + 0.07, lift * 0.94, 0, print, camera, 0.4);
-				// (laid at the note's own height : any height between them, once pinned, would slide it up the note)
-				this.placeSheet(print.tag, placement.tag, placement.tagYaw, PATH.rest + 0.07, lift * 0.94, 0, print, camera, 0.4);
+				this.pin(print.tag, placement.tag, placement.tagYaw, lift, print, camera);
 				camera.getWorldDirection(_toCamera).negate();
-				_undo.copy(_noteAtRest.quaternion).invert();
-				_pinned.subVectors(print.tag.position, _noteAtRest.position).applyQuaternion(_undo);
-				// (flat on it, as on a project's page : as its leaning turns it, the tag stays on it, never hovering off it ;
-				// above the note's curl at its lower edge, which would show through it)
-				_pinned.z = 0.007;
-				_pinnedTurn.copy(_undo).multiply(print.tag.quaternion);
-				print.tag.position
-					.copy(_pinned.applyQuaternion(print.note.quaternion).multiplyScalar(print.note.scale.x))
-					.add(print.note.position);
-				print.tag.scale.copy(print.note.scale);
-				print.tag.quaternion.copy(print.note.quaternion).multiply(_pinnedTurn);
 				print.tag.position.addScaledVector(_toCamera, print.tagHover * 0.006);
 				print.tag.updateMatrixWorld();
 				tagUniforms.lying.value = 1 - MathUtils.clamp(lift, 0, 1);
 				tagUniforms.lift.value = 0;
+			}
+			const lineUniforms = print.linePaperUniforms;
+			if (lineUniforms) {
+				this.pin(print.line, placement.line, placement.lineYaw, lift, print, camera);
+				lineUniforms.lying.value = 1 - MathUtils.clamp(lift, 0, 1);
 			}
 			print.print.scale.set(1, 1, 1);
 			const noteUniforms = print.notePaperUniforms;
@@ -960,7 +1020,13 @@ export class Prints {
 				print.ink =
 					print.note.visible && !print.leaving && !print.taken
 						? (1 - MathUtils.smoothstep(noteFall, 0.002, 0.03)) *
-							(1 - MathUtils.smoothstep(Math.abs(distance), 0.04, 0.14))
+							(this.free
+								? // (one gone by may lie under the next, held up over it : its words are its sheet's again ;
+									// at once, or the path resting halfway would leave them pale)
+									this.calm *
+									(1 - MathUtils.smoothstep(distance, 1, 1.015)) *
+									MathUtils.smoothstep(distance, -0.4, -0.385)
+								: 1 - MathUtils.smoothstep(Math.abs(distance), 0.04, 0.14))
 						: 0;
 				print.overflown = MathUtils.damp(print.overflown, print.flownOver ? 1 : 0, print.flownOver ? 16 : 6, frame.delta);
 				print.flownOver = false;
@@ -969,6 +1035,7 @@ export class Prints {
 				// (its tag's too, but while hovered : its words slide then, the sheet's own)
 				print.tagInk = print.ink * (1 - MathUtils.smoothstep(print.tagHover, 0.01, 0.1));
 				if (print.tagPaperUniforms) print.tagPaperUniforms.inkless.value = this.inking ? print.tagInk : 0;
+				if (lineUniforms) lineUniforms.inkless.value = this.inking ? print.ink : 0;
 			}
 
 			print.extras.forEach((extra, k) => {
@@ -1001,18 +1068,26 @@ export class Prints {
 				const along = (PATH.rest - this.eye.y) / Math.min(_toSheet.y, -1e-3);
 				_shadowAt.set(this.eye.x + _toSheet.x * along, this.eye.z + _toSheet.z * along);
 				if (fall <= 0) _shadowAt.copy(placement.print);
-				this.setRect(rect++, _shadowAt, placement.size, placement.yaw, lift, settledOf(fall));
-				// (the grass lies down under them little by little as they slide out : a lawn pushed aside in a blink
-				// read as a bug)
 				this.setRect(
 					rect++,
-					_slid,
-					placement.noteSize,
-					MathUtils.lerp(placement.noteYaw, placement.yaw, slide),
-					Math.max(lift * 0.94, ease(noteFall)),
-					(noteFall > 0.995 ? 0 : 1 - ease(noteFall)),
-					true
+					_shadowAt,
+					placement.size,
+					placement.yaw,
+					lift,
+					settledOf(fall)
 				);
+				// (the grass lies down under them little by little as they slide out : a lawn pushed aside in a blink
+				// read as a bug)
+				if (!print.bare)
+					this.setRect(
+						rect++,
+						_slid,
+						placement.noteSize,
+						MathUtils.lerp(placement.noteYaw, placement.yaw, slide),
+						Math.max(lift * 0.94, ease(noteFall)),
+						(noteFall > 0.995 ? 0 : 1 - ease(noteFall)),
+						true
+					);
 				for (const extra of print.extras) {
 					if (!extra.placement) continue;
 					const { size, yaw } = extra.placement;
@@ -1030,6 +1105,7 @@ export class Prints {
 
 			if (Math.abs(distance) < 2.2) {
 				quads.push(this.project(print.print, placement.size, print.index, 'print', camera));
+				if (print.bare) continue;
 				const noteQuad = this.project(print.note, placement.noteSize, print.index, 'note', camera);
 				if (this.inking && print.ink > 0)
 					noteQuad.ink = {
@@ -1051,6 +1127,11 @@ export class Prints {
 						};
 					quads.push(tagQuad);
 				}
+				if (print.line.visible && this.inking && print.ink > 0) {
+					const lineQuad = this.project(print.line, placement.lineSize, print.index, 'line', camera);
+					lineQuad.ink = { amount: print.ink, width: placement.lineSize.x, height: placement.lineSize.y };
+					quads.push(lineQuad);
+				}
 				for (const extra of print.extras) {
 					if (extra.placement)
 						quads.push(this.project(extra.mesh, extra.placement.size, print.index, 'extra', camera));
@@ -1062,6 +1143,29 @@ export class Prints {
 		for (; rect < MAX_RECTS; rect++) {
 			(u.rects.array[rect] as Vector4).set(0, 0, 0, 0);
 		}
+	}
+
+	/**
+	 * A tag pinned to its note : laid where it lies on it, then carried along as the note slides, turns and leans ; down
+	 * onto it as it goes under the print, under it as the note is
+	 */
+	private pin(tag: Mesh, at: Vector2, yaw: number, lift: number, print: Print, camera: PerspectiveCamera) {
+		const { placement, note } = print;
+		this.placeSheet(_noteAtRest, placement.note, placement.noteYaw, PATH.rest + 0.07, lift * 0.94, 0, print, camera, 0.4);
+		// (laid at the note's own height : any height between them, once pinned, would slide it up the note)
+		this.placeSheet(tag, at, yaw, PATH.rest + 0.07, lift * 0.94, 0, print, camera, 0.4);
+		_undo.copy(_noteAtRest.quaternion).invert();
+		_pinned.subVectors(tag.position, _noteAtRest.position).applyQuaternion(_undo);
+		// (flat on it, as on a project's page : as its leaning turns it, the tag stays on it, never hovering off it ;
+		// above the note's curl at its edge, which would show through it)
+		_pinned.z = 0.007;
+		_pinnedTurn.copy(_undo).multiply(tag.quaternion);
+		// (turned in its plane only : tipped from it the least, its far end went through it)
+		_pinnedTurn.set(0, 0, _pinnedTurn.z, _pinnedTurn.w).normalize();
+		tag.position.copy(_pinned.applyQuaternion(note.quaternion).multiplyScalar(note.scale.x)).add(note.position);
+		tag.scale.copy(note.scale);
+		tag.quaternion.copy(note.quaternion).multiply(_pinnedTurn);
+		tag.updateMatrixWorld();
 	}
 
 	/** A point on a print's frame where something may land : its top border or chin (`along` -1..1), followed as it moves */
@@ -1076,7 +1180,13 @@ export class Prints {
 
 	public landable(position: number) {
 		return this.prints
-			.filter((print) => print.print.visible && print.drop >= 1 && print.loaded && Math.abs(print.index - position) < 1.6)
+			.filter(
+				(print) =>
+					print.print.visible &&
+					print.drop >= 1 &&
+					print.loaded &&
+					Math.abs(print.along - position) < 1.6
+			)
 			.map((print) => print.index);
 	}
 
@@ -1108,11 +1218,12 @@ export class Prints {
 	/** The sheets an insect has to fly round, about the print looked at : each print, its note, its tag */
 	public sheets(position: number, out: { mesh: Mesh; size: Vector2 }[]) {
 		out.length = 0;
-		for (const { print, note, tag, placement, index } of this.prints) {
-			if (Math.abs(index - position) > 1.6) continue;
+		for (const { print, note, tag, line, placement, along } of this.prints) {
+			if (Math.abs(along - position) > 1.6) continue;
 			if (print.visible) out.push({ mesh: print, size: placement.size });
 			if (note.visible) out.push({ mesh: note, size: placement.noteSize });
 			if (tag.visible) out.push({ mesh: tag, size: placement.tagSize });
+			if (line.visible) out.push({ mesh: line, size: placement.lineSize });
 		}
 		return out;
 	}
@@ -1120,7 +1231,7 @@ export class Prints {
 	/** An insect at `point`, seen from `eye` : before a note, its words are drawn on its sheet, under it */
 	public flyOver(point: Vector3, eye: Vector3, position: number) {
 		for (const print of this.prints) {
-			if (!print.note.visible || Math.abs(print.index - position) > 1) continue;
+			if (!print.note.visible || Math.abs(print.along - position) > 1) continue;
 			const { noteSize } = print.placement;
 			const from = print.note.worldToLocal(_flier.copy(point));
 			if (from.z <= 0) continue;

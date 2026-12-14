@@ -101,10 +101,37 @@ let alive = true;
 const unlisteners: (() => void)[] = [];
 let drift: gsap.Context | undefined;
 
-/** The pond there and the loader gone : the first title comes up, the first prints come down */
+/**
+ * The portrait, with two prints under it, their edges showing : they come out on either side of it while the mouse is on
+ * them (on a touch screen, the portrait touched ; touched again, they go back)
+ */
+const peeking = ref(false);
+const fanned = ref(false);
+let peek: gsap.core.Tween | undefined;
+let folding: ReturnType<typeof setTimeout> | undefined;
+/** Left for another page : they stay as they are, each going its own way off */
+let left = false;
+const inFan = (target: EventTarget | null) => target instanceof Element && !!target.closest('[data-fan]');
+const onFanOver = (event: PointerEvent) => {
+	if (event.pointerType === 'touch' || left || !inFan(event.target)) return;
+	clearTimeout(folding);
+	fanned.value = true;
+};
+const onFanOut = (event: PointerEvent) => {
+	if (event.pointerType === 'touch' || left || inFan(event.relatedTarget)) return;
+	clearTimeout(folding);
+	// (the time to cross from one to the next)
+	folding = setTimeout(() => (fanned.value = false), 160);
+};
+const onFanTap = () => {
+	if (matchMedia('(hover: none)').matches) fanned.value = !fanned.value;
+};
+
+/** The pond there and the loader gone : the first title comes up, the first prints come in */
 const begin = () => {
 	if (ready.value) return;
 	ready.value = true;
+	peek = gsap.delayedCall(PEEK_AFTER, () => (peeking.value = true));
 	gsap.to(opening, { amount: 1, duration: 2.4, delay: 0.5, ease: 'sine.inOut', onUpdate: write });
 };
 
@@ -271,6 +298,8 @@ const onLeaving = (event: TransitionBeforePreparationEvent) => {
 	// (to a page without the lawn : under the panels)
 	const { pond, status } = $garden.get();
 	if (!isOnLawn(event.to) || !pond || status === 'unsupported' || reducedMotion()) return;
+	left = true;
+	clearTimeout(folding);
 	const toProject = isProjectUrl(event.to);
 	const print = toProject ? printTo(event) : null;
 	if (toProject) spreadLawn();
@@ -335,6 +364,8 @@ onMounted(async () => {
 onBeforeUnmount(() => {
 	alive = false;
 	clearTimeout(resizing);
+	clearTimeout(folding);
+	peek?.kill();
 	gsap.killTweensOf([opening, staying]);
 	document.removeEventListener('astro:before-preparation', onLeaving, { capture: true });
 	drift?.revert();
@@ -354,9 +385,19 @@ const place = ({ x, y, w, turn, pace = 9 }: Place) => ({
 	'--pace': `${pace}s`
 });
 
-/** Each story its own way of laying its two films and its label about its title */
-const STORIES: { films: (Place & { side: 1 | -1 })[]; note: Place; height: number }[] = [
+/**
+ * Each story its own way of laying its title, its two films and its label : `sides` (the title in the middle, a film on
+ * either side of it), `pair` (the title on the left, the films one over the other on the right), `close` (the title on the right, a large film on the left, a small one laid on its corner)
+ */
+type Story = {
+	lay: 'sides' | 'pair' | 'close';
+	films: (Place & { side: 1 | -1 })[];
+	note: Place;
+	height: number;
+};
+const STORIES: Story[] = [
 	{
+		lay: 'sides',
 		films: [
 			{ x: -37.5, y: 92, w: 18.5, turn: -4, side: -1, pace: 10 },
 			{ x: 37, y: 112, w: 16.5, turn: 5, side: 1, pace: 8 }
@@ -365,27 +406,34 @@ const STORIES: { films: (Place & { side: 1 | -1 })[]; note: Place; height: numbe
 		height: 232
 	},
 	{
+		lay: 'pair',
 		films: [
-			{ x: 37, y: 118, w: 18.5, turn: 4, side: 1, pace: 9 },
-			{ x: -37, y: 140, w: 16.5, turn: -6, side: -1, pace: 11 }
+			{ x: 18, y: 100, w: 19, turn: -5, side: -1, pace: 9 },
+			{ x: 34, y: 126, w: 17.5, turn: 6, side: 1, pace: 11 }
 		],
-		note: { x: 9, y: 178, w: 27, turn: 1.5, pace: 10 },
-		height: 262
+		note: { x: -25, y: 172, w: 33, turn: 1.5, pace: 10 },
+		height: 256
 	},
 	{
+		lay: 'close',
 		films: [
-			{ x: -34, y: 94, w: 16.5, turn: 4, side: -1, pace: 8 },
-			{ x: 37, y: 108, w: 18.5, turn: 5, side: 1, pace: 10 }
+			{ x: -28, y: 96, w: 25, turn: 3, side: -1, pace: 11 },
+			{ x: -11, y: 148, w: 14, turn: -7, side: 1, pace: 8 }
 		],
-		note: { x: -20, y: 160, w: 27, turn: -2, pace: 9 },
-		height: 232
+		note: { x: 25, y: 166, w: 26, turn: -2.5, pace: 9 },
+		height: 250
 	}
 ];
+const storyAt = (index: number) => STORIES[index % STORIES.length];
 
-const HERO_PRINTS: Place[] = [
-	{ x: -14.4, y: 7, w: 13.2, turn: -7, pace: 8 },
-	{ x: 14, y: 7.5, w: 12.4, turn: 8, pace: 11 }
+/** Under the portrait, which side each comes out from */
+const HERO_PRINTS: (Place & { side: 1 | -1 })[] = [
+	{ x: 0, y: 6.5, w: 13.2, turn: 0, side: -1, pace: 8 },
+	{ x: 0, y: 7, w: 12.8, turn: 0, side: 1, pace: 11 }
 ];
+/** The portrait comes first (s) ; once it is there, the two under it show their edges */
+const PORTRAIT_AFTER = 0.7;
+const PEEK_AFTER = PORTRAIT_AFTER + 1.5;
 
 /** The prints that part before the last question : which side each goes off to */
 const PARTING: (Place & { away: 1 | -1 })[] = [
@@ -413,14 +461,21 @@ const parting = computed(() => {
 			<div class="biography-title-frame">
 				<h1 class="biography-title is-name" data-title>{{ identity }}</h1>
 			</div>
-			<div class="biography-things">
+			<div
+				class="biography-things"
+				:class="{ 'is-peeking': peeking, 'is-fanned': fanned }"
+				@pointerover="onFanOver"
+				@pointerout="onFanOut"
+			>
 				<BiographyAfloat
 					v-for="(print, index) in heroPrints"
 					:key="print.file"
 					class="biography-thing is-behind"
-					:style="place(HERO_PRINTS[index])"
-					:delay="1.15 + index * 0.16"
+					:style="{ ...place(HERO_PRINTS[index]), '--side': HERO_PRINTS[index].side }"
+					:delay="PEEK_AFTER"
+					from="under"
 					:ready
+					data-fan
 				>
 					<BiographyPrint
 						:picture="print"
@@ -434,8 +489,11 @@ const parting = computed(() => {
 					v-if="page.portrait"
 					class="biography-thing is-portrait"
 					:style="place({ x: 0, y: 3.5, w: 16.6, turn: -2, pace: 10 })"
-					:delay="0.9"
+					:delay="PORTRAIT_AFTER"
+					from="top"
 					:ready
+					data-fan
+					@click="onFanTap"
 				>
 					<BiographyPrint
 						:picture="{ ...page.portrait, alt: page.portrait.alt || identity }"
@@ -501,7 +559,8 @@ const parting = computed(() => {
 			v-for="(story, index) in page.stories"
 			:key="story.id"
 			class="biography-scene is-story"
-			:style="{ '--height': STORIES[index % STORIES.length].height }"
+			:class="`is-${storyAt(index).lay}`"
+			:style="{ '--height': storyAt(index).height }"
 			data-scene
 		>
 			<div class="biography-title-frame">
@@ -518,14 +577,14 @@ const parting = computed(() => {
 					:key="film.video"
 					class="biography-thing is-film"
 					:class="{ 'is-second': filmIndex % 2 === 1 }"
-					:style="place(STORIES[index % STORIES.length].films[filmIndex % 2])"
+					:style="place(storyAt(index).films[filmIndex % 2])"
 					:ready
 				>
-					<BiographyFilm :film="film" :side="STORIES[index % STORIES.length].films[filmIndex % 2].side" />
+					<BiographyFilm :film="film" :side="storyAt(index).films[filmIndex % 2].side" />
 				</BiographyAfloat>
 				<BiographyAfloat
 					class="biography-thing is-note"
-					:style="place(STORIES[index % STORIES.length].note)"
+					:style="place(storyAt(index).note)"
 					:ready
 				>
 					<BiographyNote :text="story.text" />
@@ -559,7 +618,7 @@ const parting = computed(() => {
 					class="biography-thing is-note is-contact"
 					:style="place({ x: 0, y: 158, w: 28, turn: -1.5, pace: 10 })"
 				>
-					<BiographyAfloat class="biography-contact" :ready>
+					<BiographyAfloat class="biography-contact" from="bottom" :ready>
 						<BiographyNote :title="$t('biographyYouTitle')" :text="$t('biographyYouText')">
 							<Button
 								v-if="page.contact"
@@ -627,6 +686,21 @@ const parting = computed(() => {
 			padding-top: 17svh;
 		}
 	}
+
+	// (held near its films on a wide screen : they are no wider than it is tall)
+	.is-pair &,
+	.is-close & {
+		@include mq($from: tablet) {
+			justify-content: flex-start;
+			padding-inline: max(5vw, 50vw - 96svh);
+		}
+	}
+
+	.is-close & {
+		@include mq($from: tablet) {
+			justify-content: flex-end;
+		}
+	}
 }
 
 .biography-title {
@@ -659,6 +733,16 @@ const parting = computed(() => {
 	// (on two lines or three between the films, rather than one long one lying under both)
 	.is-story & {
 		max-width: 72vw;
+	}
+
+	// (beside its films, not between them : smaller, its lines from its own edge)
+	.is-pair &,
+	.is-close & {
+		@include mq($from: tablet) {
+			max-width: 46vw;
+			font-size: min(8.4vw, 17svh);
+			text-align: left;
+		}
 	}
 
 	// (a longer question, in another language : smaller, still on its line)
@@ -744,6 +828,34 @@ const parting = computed(() => {
 .biography-contact {
 	position: sticky;
 	top: 63svh;
+}
+
+// The two under the portrait : hidden by it, then their edges past it, then out on either side (× their own width)
+.is-hero .biography-thing.is-behind {
+	--out: 0;
+	--lean: 0;
+	--aside: calc(var(--side) * var(--out) * 1%);
+
+	rotate: calc(var(--side) * var(--lean) * 1deg);
+	translate: var(--aside) 0;
+	transition:
+		translate 0.9s $power3Out,
+		rotate 0.9s $power3Out;
+
+	@media (prefers-reduced-motion: reduce) {
+		transition-duration: 0.01s;
+	}
+}
+
+.biography-things.is-peeking .biography-thing.is-behind {
+	--out: 25;
+	--lean: 7;
+}
+
+.biography-things.is-peeking.is-fanned .biography-thing.is-behind,
+.biography-things.is-peeking:has(.is-behind :deep(a:focus-visible)) .biography-thing.is-behind {
+	--out: 111;
+	--lean: 8;
 }
 
 // On a phone : one under the other, left then right, the water between them
@@ -836,6 +948,28 @@ const parting = computed(() => {
 		}
 	}
 
+	// (the two films one over the other, the second laid on the first's corner)
+	.is-pair .biography-thing.is-film {
+		width: min(56vw, 42svh);
+
+		&.is-second {
+			margin-top: -42svh;
+		}
+	}
+
+	// (one large, the other small on its corner)
+	.is-close .biography-thing.is-film {
+		align-self: center;
+		width: min(74vw, 54svh);
+		margin-inline: 0;
+
+		&.is-second {
+			align-self: flex-end;
+			width: min(38vw, 28svh);
+			margin-top: -32svh;
+		}
+	}
+
 	.is-learnt .biography-thing.is-behind {
 		align-self: flex-end;
 		width: 40vw;
@@ -864,10 +998,10 @@ const parting = computed(() => {
 			}
 
 			&.is-behind {
-				top: 9svh;
-				left: calc(50% + var(--x) * 1.9vw);
-				width: min(26vw, 13svh);
-				translate: -50% 0;
+				top: 8svh;
+				left: 50%;
+				width: min(34vw, 16svh);
+				translate: calc(var(--aside) - 50%) 0;
 			}
 
 			&.is-note {
@@ -877,6 +1011,11 @@ const parting = computed(() => {
 				translate: -50% 0;
 			}
 		}
+	}
+
+	// (as far out as the screen lets them)
+	.biography-things.is-peeking.is-fanned .biography-thing.is-behind {
+		--out: 96;
 	}
 
 	.is-you {

@@ -159,8 +159,11 @@ const fill = () => {
 /**
  * The loader stays in the middle of the screen ; the garden's first print lands about there (`landing` : its sheet's
  * corners on screen). Its bar is only made as short as it must be to lie wholly under the print : the widest that
- * fits, the initials at its ends
+ * fits, the initials at its ends. A print landing aside (the links' portrait) hides it at no length : it keeps
+ * the widest
  */
+const WIDEST = 170;
+let hides = true;
 const fit = (landing: readonly (readonly [number, number])[] | null) => {
 	const elements = parts();
 	if (!elements || !landing?.length) return;
@@ -169,7 +172,7 @@ const fit = (landing: readonly (readonly [number, number])[] | null) => {
 	const letters = left.offsetWidth + right.offsetWidth + gap * 2;
 	const [cx, cy] = [innerWidth / 2, innerHeight / 2];
 	const half = content.offsetHeight / 2 + MARGIN;
-	for (let bar = 170; bar >= 50; bar -= 10) {
+	for (let bar = WIDEST; bar >= 50; bar -= 10) {
 		const reach = (bar + letters) / 2 + MARGIN * 2;
 		const under = [
 			[cx - reach, cy - half],
@@ -177,10 +180,13 @@ const fit = (landing: readonly (readonly [number, number])[] | null) => {
 			[cx + reach, cy + half],
 			[cx - reach, cy + half]
 		].every(([x, y]) => insideQuad(landing, x, y));
-		if (!under && bar > 50) continue;
+		if (!under) continue;
+		hides = true;
 		content.style.setProperty('--bar', `${bar}px`);
 		return;
 	}
+	hides = false;
+	content.style.setProperty('--bar', `${WIDEST}px`);
 };
 
 const end = () => {
@@ -224,8 +230,9 @@ const fallOn = (quad: () => [number, number][] | null, timeout: number) => {
 
 /** The garden's print in front */
 const fallOnGarden = () => {
-	const front = Math.round($garden.get().progress);
-	fallOn(() => printCorners(front), 1250);
+	const front = $garden.get().items?.[0]?.at ? 0 : Math.round($garden.get().progress);
+	// (a print landing well aside hides nothing : they go as it comes)
+	fallOn(() => printCorners(front), hides ? 1250 : 60);
 };
 
 /** The first picture of a project's page, in its frame (`ProjectStage` drops it once `opened`) */

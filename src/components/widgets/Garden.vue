@@ -9,7 +9,7 @@ import { leavesProjectLawn } from '#utils/leavingLawn.ts';
 import { frameFractions, stageLanding, stageSources } from '#utils/projectStage.ts';
 import { onceQuiet } from '#utils/stillness.ts';
 import { resized } from '#utils/storyblokImage.ts';
-import { isHomeUrl } from '#utils/homePath.ts';
+import { isHomeUrl, isProjectUrl } from '#utils/homePath.ts';
 
 import { $garden, $gardenQuads, $lawnCircle } from '#stores/garden.ts';
 import { $global } from '#stores/global.ts';
@@ -231,6 +231,17 @@ const onScene = async () => {
 		return;
 	}
 	shownItems = items;
+	// From one path to another : the lawn is there, where it was ; their prints fall on it
+	if ($seamless.get() === 'stroll') {
+		$seamless.set(null);
+		if (visible.value) {
+			backdropped = false;
+			created.rejoin((laid = covered(items!)), garden.value.progress);
+			created.gather(0.1);
+			$garden.setKey('visible', true);
+			return;
+		}
+	}
 	if ($seamless.get() === 'home') {
 		$seamless.set(null);
 		document.body.classList.remove('is-returning');
@@ -411,7 +422,8 @@ const onClick = (event: MouseEvent) => {
 		return;
 	const index = instance.value?.click(event.clientX, event.clientY) ?? null;
 	const item = index === null ? null : garden.value.items?.[index];
-	if (item) void navigate(item.href);
+	// (an object, the mail : their own links, laid over them)
+	if (item?.href.startsWith('/')) void navigate(item.href);
 };
 const onResize = () => {
 	instance.value?.resize();
@@ -459,7 +471,7 @@ const FILM_FADE = 380;
 /**
  * The lawn goes for the page loaded. To the page that does not exist, it does not withdraw : it draws in to the round in
  * the middle of the screen, where the 4 — 4 comes back. To the pond, it stays until the pond is there, then withdraws as
- * it opens (`watch` of `pond`). Both known once the page is there
+ * it opens (`watch` of `pond`). To another path through the garden (`data-lawn`), it stays. All known once the page is there
  */
 const goFor = async (created: Garden, event: TransitionBeforePreparationEvent, gone?: Promise<void>) => {
 	if (!reducedMotion() && event.newDocument?.querySelector('.error-page')) {
@@ -470,6 +482,10 @@ const goFor = async (created: Garden, event: TransitionBeforePreparationEvent, g
 		$seamless.set('pond');
 		created.scatter();
 		// (its prints off the screen first : the pond opening under the one in the middle cut through it)
+		await gone;
+	} else if (!reducedMotion() && event.newDocument?.querySelector('[data-lawn]')) {
+		$seamless.set('stroll');
+		created.scatter();
 		await gone;
 	} else await created.leave(null);
 };
@@ -540,7 +556,7 @@ const onBeforePreparation = (event: TransitionBeforePreparationEvent) => {
 		};
 		return;
 	}
-	if ($seamless.get() === 'meadow') $seamless.set(null);
+	if ($seamless.get() === 'meadow' || $seamless.get() === 'stroll') $seamless.set(null);
 	if ($seamless.get() === 'home') {
 		document.body.classList.remove('is-returning');
 		$seamless.set(null);
@@ -563,7 +579,9 @@ const onBeforePreparation = (event: TransitionBeforePreparationEvent) => {
 	}
 	const items = $garden.get().items;
 	if (!created || !visible.value || !items?.length) return;
-	const index = items.findIndex((item) => item.href === event.to.pathname.replace(/\/$/, ''));
+	const index = isProjectUrl(event.to)
+		? items.findIndex((item) => item.href === event.to.pathname.replace(/\/$/, ''))
+		: -1;
 	const shown = index < 0 ? null : covered(items)[index];
 	const photo = !shown || reducedMotion() ? null : photoOf(shown, index);
 	let flown: Promise<void> | null = null;

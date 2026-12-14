@@ -50,6 +50,8 @@ const PATIENCE = 8;
 const BACK = [0.2, 3] as const;
 /** A new season's : once those before are on their way (s) */
 const AFTER_CHANGE = 3.4;
+/** The tightest it turns, swimming on : its turn's radius (× its length) ; never a pivot on the spot */
+const TIGHTEST = 0.55;
 
 type Fish = {
 	name: SpeciesName;
@@ -57,8 +59,14 @@ type Fish = {
 	x: number;
 	z: number;
 	heading: number;
-	/** How fast it turns (rad/s), eased toward what it wants */
+	/** How fast it would turn, how fast it does (rad/s) : the one eased toward what it wants, the other toward the first */
+	steer: number;
 	turn: number;
+	/** How its body is bent (its turn over a length, rad) : its head first, into the turn, its tail following its path */
+	lead: number;
+	trail: number;
+	/** How hard it swims (0 : gliding, 1 : at full stroke) */
+	effort: number;
 	speed: number;
 	cruise: number;
 	depth: number;
@@ -95,7 +103,7 @@ type Arrival = { name: SpeciesName; skin: number; delay: number; angle: number }
 
 /**
  * The fish, the koi and each season's own, drawn at once : each a body swimming by the wave running down it (its tail
- * beating the faster the faster it goes), turning smoothly, wandering where the pond is deep enough, or keeping its
+ * beating the faster the faster it goes), turning along wide arcs, its body bowed along them, wandering where the pond is deep enough, or keeping its
  * place in its shoal. The season turning, those that are not of it leave (out past the edge near them, else down into
  * the depths), the new ones swim in. Drawn with
  * what lies under the water : the water veils them the deeper they are.
@@ -109,7 +117,8 @@ export class Fishes {
 	private readonly motions = new InstancedBufferAttribute(new Float32Array(MAX * 4), 4);
 	private readonly shapes = new InstancedBufferAttribute(new Float32Array(MAX * 4), 4);
 	private readonly finnings = new InstancedBufferAttribute(new Float32Array(MAX * 4), 4);
-	private readonly pitches = new InstancedBufferAttribute(new Float32Array(MAX), 1);
+	/** How much it leans, how its head and its tail are bent, how far it sways */
+	private readonly poses = new InstancedBufferAttribute(new Float32Array(MAX * 4), 4);
 	private readonly geometry: InstancedBufferGeometry;
 	private season: Season = 'spring';
 	private held = false;
@@ -120,7 +129,7 @@ export class Fishes {
 		this.geometry.setAttribute('fishMotion', this.motions);
 		this.geometry.setAttribute('fishShape', this.shapes);
 		this.geometry.setAttribute('fishFins', this.finnings);
-		this.geometry.setAttribute('fishPitch', this.pitches);
+		this.geometry.setAttribute('fishPose', this.poses);
 		this.geometry.instanceCount = 0;
 		this.mesh = new Mesh(this.geometry, this.material());
 		this.mesh.frustumCulled = false;
@@ -243,7 +252,11 @@ export class Fishes {
 			x,
 			z,
 			heading: there ? Math.random() * Math.PI * 2 : Math.atan2(to[0] - x, to[1] - z),
+			steer: 0,
 			turn: 0,
+			lead: 0,
+			trail: 0,
+			effort: 0.5,
 			speed: cruise,
 			cruise,
 			depth: between(...species.depth),
@@ -270,15 +283,20 @@ export class Fishes {
 		return between(...species.cruise) * (this.season === 'winter' && species === SPECIES.koi ? 0.55 : 1);
 	}
 
-	/** Where `who` would go : somewhere in sight, deep enough, not under the ice if it can, away from the others */
-	private spot(around: Surroundings, who: object, species: Species) {
+	/**
+	 * Where `who` would go : somewhere in sight, deep enough, not under the ice if it can, away from the others ; `from`,
+	 * a fish on its way : rather ahead of it than behind, and some way off
+	 */
+	private spot(around: Surroundings, who: object, species: Species, from?: Fish) {
 		return apart(
 			around,
 			who,
 			() => around.view.somewhere(),
 			(x, z) => {
 				const depth = depthAt(x, z) - (iceAt(x, z, around.threshold) > 0.5 ? 0.5 : 0);
-				return depth > species.shallow + 0.1 ? 0 : depth - 1.5;
+				const behind = from ? Math.max(0, Math.abs(wrapAngle(Math.atan2(x - from.x, z - from.z) - from.heading)) - 0.8) * 0.3 : 0;
+				const close = from ? Math.max(0, 1 - Math.hypot(x - from.x, z - from.z) / (from.length * 3)) * 0.6 : 0;
+				return (depth > species.shallow + 0.1 ? 0 : depth - 1.5) - behind - close;
 			}
 		);
 	}
@@ -384,8 +402,10 @@ export class Fishes {
 			hurry = Math.min(1.9, Math.max(0.45, Math.hypot(px - fish.x, pz - fish.z) / 0.17));
 		} else if (!fish.leaving) {
 			const away = Math.hypot(fish.x - view.x, fish.z - view.z);
-			if (fish.until <= 0 || Math.hypot(fish.toX - fish.x, fish.toZ - fish.z) < 0.12 || away > reach * 1.3) {
-				[fish.toX, fish.toZ] = this.spot(around, fish, species);
+			const lost = away > reach * 1.3 && Math.hypot(fish.toX - view.x, fish.toZ - view.z) > reach;
+			// (there as soon as it is within its turn : it would circle round it)
+			if (fish.until <= 0 || Math.hypot(fish.toX - fish.x, fish.toZ - fish.z) < Math.max(0.12, fish.length) || lost) {
+				[fish.toX, fish.toZ] = this.spot(around, fish, species, fish);
 				// (long enough to cross the screen)
 				fish.until = between(9, 18);
 				fish.cruise = this.pace(species);
@@ -395,11 +415,20 @@ export class Fishes {
 			}
 		}
 		let want = Math.atan2(fish.toX - fish.x, fish.toZ - fish.z);
+		// (alone, never quite straight to it)
+		if (!shoal && !going) want += Math.sin(around.time * 0.23 + fish.seed * 60) * 0.2;
 
-		// (never into the shallows : it feels the bed rising ahead and turns aside, the way it is already turning)
-		const ahead = fish.length * 1.2;
-		if (!going && depthAt(fish.x + Math.sin(fish.heading) * ahead, fish.z + Math.cos(fish.heading) * ahead) < species.shallow)
-			want = fish.heading + (fish.turn >= 0 ? 1.4 : -1.4);
+		// (never into the shallows : it feels the bed rising ahead and turns aside, the way it is already turning, else to the
+		// deeper side ; then off to another place, rather than back at the shore)
+		let tightest = TIGHTEST;
+		const ahead = fish.length * 1.5;
+		const deepAt = (aside: number) => depthAt(fish.x + Math.sin(fish.heading + aside) * ahead, fish.z + Math.cos(fish.heading + aside) * ahead);
+		if (!going && deepAt(0) < species.shallow) {
+			const side = Math.abs(fish.steer) > 0.05 ? Math.sign(fish.steer) : deepAt(0.9) > deepAt(-0.9) ? 1 : -1;
+			want = fish.heading + side * 1.4;
+			tightest = 0.4;
+			if (!shoal) fish.until = Math.min(fish.until, 1.4);
+		}
 		// (nor through another : it gives way to the one ahead)
 		for (const other of this.fish) {
 			if (other === fish) continue;
@@ -429,19 +458,32 @@ export class Fishes {
 			hurry = Math.max(hurry, 1 + fish.fright * 2.4);
 			nimble *= 1 + fish.fright;
 			maxTurn *= 1 + fish.fright * 1.2;
+			tightest /= 1 + fish.fright * 1.5;
 		}
 
-		const wantTurn = Math.max(-maxTurn, Math.min(maxTurn, wrapAngle(want - fish.heading) * 0.9 * Math.sqrt(nimble) * 1.2));
-		fish.turn += (wantTurn - fish.turn) * (1 - Math.exp(-dt * 1.6 * nimble));
+		// Its turn : an arc it swims along, as wide as its pace makes it ; coming on and letting go slowly
+		const off = wrapAngle(want - fish.heading);
+		const most = Math.min(maxTurn, Math.max(fish.speed / (fish.length * tightest), maxTurn * 0.2));
+		const wantTurn = Math.max(-most, Math.min(most, off * 0.85 * Math.sqrt(nimble)));
+		fish.steer += (wantTurn - fish.steer) * (1 - Math.exp(-dt * 2.2 * nimble));
+		fish.turn += (fish.steer - fish.turn) * (1 - Math.exp(-dt * 2 * nimble));
 		fish.heading += fish.turn * dt;
+		// (its head goes into it first, its body bends after it, its tail passes where its head did : a length further on)
+		const arc = (turn: number) => Math.max(-2, Math.min(2, (turn * fish.length) / Math.max(fish.speed, fish.length * 0.12)));
+		fish.lead += (arc(fish.steer) - fish.lead) * (1 - Math.exp(-dt * 4));
+		fish.trail += (arc(fish.turn) - fish.trail) * (1 - Math.exp(-dt / Math.max(0.12, Math.min(0.7, (fish.length * 0.3) / fish.speed))));
 
-		// Its pace : an unhurried cruise, slowing as it turns
-		const target = fish.cruise * hurry * (1 - Math.min(0.5, (Math.abs(fish.turn) / species.turn) * 0.3));
+		// Its pace : an unhurried cruise, a few strokes then a glide, never a steady engine ; it swims harder through a turn
+		const { seed } = fish;
+		const mood = 0.5 + Math.sin(around.time * (0.42 + seed * 0.2) + seed * 40) * 0.34 + Math.sin(around.time * 1.13 + seed * 90) * 0.16;
+		const effort = Math.min(1.3, mood + Math.min(0.5, Math.abs(off) * 0.35) + fish.fright * 0.6);
+		fish.effort += (effort - fish.effort) * (1 - Math.exp(-dt * 1.8 * nimble));
+		const target = fish.cruise * hurry * (0.7 + fish.effort * 0.6);
 		fish.speed += (target - fish.speed) * (1 - Math.exp(-dt * 0.8 * nimble));
 		fish.x += Math.sin(fish.heading) * fish.speed * dt;
 		fish.z += Math.cos(fish.heading) * fish.speed * dt;
-		// (its tail beats with its pace)
-		fish.phase += dt * (species.beat[0] + fish.speed * species.beat[1]);
+		// (its tail beats with its pace, and as hard as it swims)
+		fish.phase += dt * (species.beat[0] + fish.speed * species.beat[1]) * (0.7 + fish.effort * 0.5);
 
 		// (always under the face ; never below the bed, never out of the water)
 		const floor = depthAt(fish.x, fish.z) - 0.05;
@@ -458,16 +500,15 @@ export class Fishes {
 		this.fish.forEach((fish, i) => {
 			const { body, fins }: Species = SPECIES[fish.name];
 			this.bodies.setXYZW(i, fish.x, fish.depth, fish.z, fish.heading);
-			// (its turn as a koi's would bend it : the nimblest never fold in two)
-			this.motions.setXYZW(i, fish.phase, Math.max(-1.1, Math.min(1.1, fish.turn)), fish.length, fish.skin + fish.seed * 0.98);
-			this.pitches.setX(i, fish.pitch);
+			this.motions.setXYZW(i, fish.phase, fish.turn, fish.length, fish.skin + fish.seed * 0.98);
+			this.poses.setXYZW(i, fish.pitch, fish.lead, fish.trail, 0.5 + fish.effort * 0.7);
 			this.shapes.setXYZW(i, ...body);
 			this.finnings.setXYZW(i, ...fins);
 			shades.lay(fish.x, fish.z, fish.depth, fish.heading, fish.length * 0.5, fish.length * body[0] * 0.9, threshold);
 		});
 		this.geometry.instanceCount = this.fish.length;
 		this.mesh.visible = this.fish.length > 0;
-		for (const attribute of [this.bodies, this.motions, this.shapes, this.finnings, this.pitches]) attribute.needsUpdate = true;
+		for (const attribute of [this.bodies, this.motions, this.shapes, this.finnings, this.poses]) attribute.needsUpdate = true;
 	}
 
 	/** Those in the water, for `?debug` and the tests */
@@ -501,19 +542,26 @@ export class Fishes {
 		const heading = body.w;
 		const level = vec3(sin(heading), 0, cos(heading));
 		// (nose down as it dives)
-		const pitch = attribute('fishPitch', 'float') as Float;
-		const forward = level.mul(cos(pitch)).sub(vec3(0, sin(pitch), 0));
-		const right = vec3(cos(heading), 0, sin(heading).negate());
+		const pose = attribute('fishPose', 'vec4') as Vec4;
+		const pitch = pose.x;
+		const ahead = level.mul(cos(pitch)).sub(vec3(0, sin(pitch), 0));
+		const across = vec3(cos(heading), 0, sin(heading).negate());
 		const up = level.mul(sin(pitch)).add(vec3(0, cos(pitch), 0));
-		// The wave down its spine : nothing at its head, more down to its tail ; its turn bends it whole
-		const bendAt = (at: Float) =>
-			min(at, 1.3)
-				.add(0.12)
-				.mul(min(at, 1.3).add(0.12))
+		// How far aside its spine lies (× its length) : a wave down it, nothing at its head, more down to its tail ; turning, it
+		// is bowed along its path, its head and its tail both to the inside (straight on past its body : never curled up)
+		const bendAt = (at: Float) => {
+			const reach = min(at, 1.3).add(0.12);
+			const before = max(float(0.3).sub(at), 0);
+			const behind = max(at.sub(0.3), 0);
+			const bowed = min(behind, 0.75);
+			return reach
+				.mul(reach)
 				.mul(sin(phase.sub(at.mul(5.2))))
 				.mul(fins.w)
-				.add(turn.mul(at.sub(0.3)).mul(abs(at.sub(0.3))).mul(-0.42))
-				.mul(L) as Float;
+				.mul(pose.w)
+				.add(pose.y.mul(before).mul(before).mul(0.5))
+				.add(pose.z.mul(bowed.mul(bowed).add(behind.sub(bowed).mul(1.5))).mul(0.22)) as Float;
+		};
 		const isBody = step(part, 0.5);
 		const isTail = step(0.5, part).mul(step(part, 1.5));
 		const isFin = step(1.5, part).mul(step(part, 3.5));
@@ -522,13 +570,11 @@ export class Fishes {
 		// Body : an ellipse round its spine, a little taller than wide at the shoulders
 		const w = Fishes.width(u, shape).mul(L);
 		const bodyLocal = vec3(w.mul(cos(a)), w.mul(shape.w).mul(sin(a)), float(0.3).sub(u).mul(L));
-		const bodyBend = bendAt(u);
 		// Tail fin : a fan spread behind its end, forked, waving on with the spine
 		const tailAt = float(1).add(u.mul(fins.x).mul(1.15));
 		// (spreading from its narrow root, its two lobes longer than its middle : forked)
 		const tailReach = u.mul(L.mul(fins.x)).mul(float(0.6).add(abs(a).mul(0.4)));
 		const tailLocal = vec3(a.mul(L).mul(u.mul(fins.y).add(shape.x.mul(0.14))), sin(phase.mul(0.6).sub(u.mul(4)).add(a.mul(2))).mul(L).mul(u).mul(fins.x).mul(0.08), float(0.3 - 0.97).mul(L).sub(tailReach));
-		const tailBend = bendAt(tailAt);
 		// Pectoral fins : a pair of fans behind its head, sculling
 		const sideOf = part.sub(2.5).sign();
 		// (a rounded fan from its root at the body's side, swept back, sculling slowly)
@@ -540,20 +586,25 @@ export class Fishes {
 				u.mul(L).mul(fins.z).mul(float(1.3).sub(a.mul(a).mul(0.45)).sub(a.mul(0.22)))
 			)
 		);
-		const finBend = bendAt(float(0.24));
 		// Dorsal fin : a low crest along its back, rising and falling, leaning back
 		const dorsalU = mix(float(0.32), float(0.66), u);
 		const dorsalLocal = vec3(0, Fishes.width(dorsalU, shape).mul(L).mul(0.8).add(a.mul(L).mul(0.055).mul(sin(u.mul(3.1416)).max(0).pow(0.6))), float(0.3).sub(dorsalU).mul(L).sub(a.mul(L).mul(0.03)));
-		const dorsalBend = bendAt(dorsalU);
 
 		const local = bodyLocal.mul(isBody).add(tailLocal.mul(isTail)).add(finLocal.mul(isFin)).add(dorsalLocal.mul(isDorsal)) as Vec3;
-		const bend = bodyBend.mul(isBody).add(tailBend.mul(isTail)).add(finBend.mul(isFin)).add(dorsalBend.mul(isDorsal));
+		// (each slice of it square to its spine there : bent, it keeps its girth)
+		const along = u.mul(isBody).add(tailAt.mul(isTail)).add(isFin.mul(0.24)).add(dorsalU.mul(isDorsal)) as Float;
+		const bend = bendAt(along).mul(L);
+		const slope = bendAt(along.add(0.02) as Float).sub(bendAt(along.sub(0.02) as Float)).div(0.04);
+		const square = float(1).div(slope.mul(slope).add(1).sqrt());
+		const right = across.add(ahead.mul(slope)).mul(square);
+		const forward = ahead.sub(across.mul(slope)).mul(square);
 		// (seen through the face, it looks nearer than it is : a quarter higher, as the stems)
 		const centre = vec3(body.x, body.y.mul(-0.75), body.z);
 		material.positionNode = centre
-			.add(right.mul(local.x.add(bend)))
+			.add(across.mul(bend))
+			.add(right.mul(local.x))
 			.add(up.mul(local.y))
-			.add(forward.mul(local.z));
+			.add(ahead.mul(local.z));
 		const bodyNormal = right.mul(cos(a)).add(up.mul(sin(a).div(shape.w)));
 		const vNormal = varying(normalize(mix(up, bodyNormal, isBody)));
 		const vForward = varying(forward);

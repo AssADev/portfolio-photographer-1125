@@ -9,6 +9,7 @@ import type { StoryblokAsset, StoryblokProject, StoryblokService } from '#types/
 
 import type { GardenItem } from '../../garden/layout';
 import { localizedSlug } from './projectPage';
+import { twinsOf } from './twinPictures';
 
 /**
  * The widths the garden's items name their pictures at : the largest it may ever show them (it asks for the size its
@@ -26,11 +27,11 @@ const extrasCount = (slug: string) => EXTRAS[0] + Math.floor(seededRandom(slug)(
 
 /**
  * The other pictures of a project (its layouts' pictures and video thumbnails), each once : its covers left out, and
- * a picture the project shows several times kept once
+ * a picture the project shows several times kept once (a film's thumbnail may be one of its photos : `twinsOf`)
  */
 const extrasOf = (story: ISbStoryData<StoryblokProject>, covers: string[]) => {
 	const assets: StoryblokAsset[] = [];
-	const seen = new Set(covers);
+	const seen = new Set([...covers, ...twinsOf(story)]);
 	for (const block of story.content.body ?? []) {
 		if (block.component !== 'ProjectLayout') continue;
 		for (const item of block.items ?? []) {

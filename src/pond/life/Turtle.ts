@@ -1,6 +1,7 @@
 import { abs, atan, float, floor, fract, length, max, min, mix, select, sin, smoothstep, texture, vec2, vec3 } from 'three/tsl';
 
 import { between, ease } from '#utils/math.ts';
+import { type Spring, spring } from '#utils/spring.ts';
 
 import type { Vec2 } from '../../garden/shared';
 import { depthAt } from '../field';
@@ -55,6 +56,9 @@ export class Turtle {
 	private rise = between(3, 7);
 	private stays = 8;
 	private look = 0;
+	/** How far up it is, how far its head is drawn into its shell (0..1) : followed, never cut short */
+	private readonly lift: Spring = { value: 0, velocity: 0 };
+	private readonly tuck: Spring = { value: 0, velocity: 0 };
 
 	constructor(maps: PondMaps) {
 		const { body } = this;
@@ -204,6 +208,7 @@ export class Turtle {
 			[this.x, this.z] = there ? apart(around, this, () => view.somewhere()) : view.beyond(angle, SIZE);
 			this.heading = angle + Math.PI;
 			this.y = -LIFE.deep;
+			for (const state of [this.lift, this.tuck]) state.value = state.velocity = 0;
 		}
 		this.state = 'here';
 		this.way = null;
@@ -260,17 +265,21 @@ export class Turtle {
 		const barred = this.rise < 0 && covered(0.02, SIZE * 0.6);
 		if (barred && -this.rise < 2 + this.stays) this.rise = -2 - this.stays;
 		this.rise -= dt;
-		let up = 0;
+		let wanted = 0;
 		if (this.rise < 0) {
 			const t = -this.rise;
-			up = ease(t / 2) * (1 - ease((t - 2 - this.stays) / 2));
+			wanted = ease(t / 2) * (1 - ease((t - 2 - this.stays) / 2));
 			if (t - dt < 1.7 && t >= 1.7) ripples.push(this.x, this.z, 0.07, 0.0035);
 			if (t > 4 + this.stays || (this.fright > 0.6 && t > 2) || leaving) {
-				if (up > 0.4) ripples.push(this.x, this.z, 0.07, -0.004);
+				if (this.lift.value > 0.4) ripples.push(this.x, this.z, 0.07, -0.004);
 				this.rise = between(...LIFE.up);
 				this.stays = between(...LIFE.stays);
 			}
 		}
+		// (sent down halfway through its look around, it sinks as smoothly as it came)
+		spring(this.lift, wanted, dt, 0.75, 1);
+		spring(this.tuck, this.fright > 0 ? Math.min(1, this.fright * 1.6) : 0, dt, 0.6, 1);
+		const up = Math.max(0, Math.min(1, this.lift.value));
 		const pace = barred && !leaving && this.y > -0.06 ? 0 : (leaving ? LIFE.leave : LIFE.cruise * (1 - up * 0.85)) + this.fright * (LIFE.flee - LIFE.cruise);
 		const wantTurn = Math.max(-0.9, Math.min(0.9, wrapAngle(want - this.heading) * 0.9)) * (1 - up * 0.8) * (1 + this.fright);
 		this.turn += (wantTurn - this.turn) * (1 - Math.exp(-dt * 2.2));
@@ -303,8 +312,10 @@ export class Turtle {
 		const raised = up * 0.5;
 		body.joints[this.neck].turn.set(-raised, this.look * 0.6, 0);
 		body.joints[this.head].turn.set(raised * 0.8, this.look * 0.6, 0);
-		const tucked = 1 - this.fright * 0.35;
-		body.joints[this.neck].scale.set(1, 1, tucked);
+		// (frightened, its neck slides back into its shell, its head after it : never squashed)
+		const tucked = Math.max(0, Math.min(1, this.tuck.value));
+		body.joints[this.neck].slid = -0.1 * tucked;
+		body.joints[this.head].slid = -0.06 * tucked;
 		body.joints[this.tail].turn.y = Math.sin(this.row * 0.5) * 0.25;
 		body.pose(standing(this.x, this.y, this.z, this.heading, up * 0.06 + Math.sin(this.row) * 0.02 - this.sink * 1.3, -this.turn * 0.18, SIZE));
 		body.show(true, this.y > -0.055);

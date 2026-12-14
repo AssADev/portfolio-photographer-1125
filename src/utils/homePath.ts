@@ -16,5 +16,8 @@ export const isHomeUrl = (url: URL) => barePath(url) === '';
 /** Whether an address is a project's page */
 export const isProjectUrl = (url: URL) => /^\/projects\/[^/]+$/.test(barePath(url));
 
-/** Whether its page lies on the garden's lawn : a home, or a project's page, veiled over it */
-export const isOnLawn = (url: URL) => isHomeUrl(url) || isProjectUrl(url);
+/** Whether an address is the links' page, its path through the garden */
+export const isLinksUrl = (url: URL) => barePath(url) === '/links';
+
+/** Whether its page lies on the garden's lawn : a home, the links' page, or a project's page, veiled over it */
+export const isOnLawn = (url: URL) => isHomeUrl(url) || isLinksUrl(url) || isProjectUrl(url);

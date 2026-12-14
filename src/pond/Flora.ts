@@ -768,13 +768,13 @@ export class Flora {
 		this.target.crowns.push([x, z, reach]);
 	}
 
-	/** Whether a pad of `size` at (x, z) would lie mostly over others already there (a light overlap is fine) */
-	/** Whether (x, z) lies within `margin` of a pad's rim, or inside it */
-	public onPad(x: number, z: number, margin = 0) {
-		return this.target.pads.some(([px, pz, ps]) => Math.hypot(px - x, pz - z) < ps + margin);
+	/** Whether (x, z) lies within `margin` of a pad's rim, or inside it (`raised` : of a raised leaf's or a flower's too) */
+	public onPad(x: number, z: number, margin = 0, raised = false) {
+		const near = ([px, pz, ps]: number[]) => Math.hypot(px - x, pz - z) < ps + margin;
+		return this.target.pads.some(near) || (raised && this.target.crowns.some(near));
 	}
 
-	/** (`ownFrom` : the pads from there on are the plant's own, not counted) */
+	/** Whether a pad of `size` at (x, z) would lie mostly over others already there (a light overlap is fine ; `ownFrom` : the pads from there on are the plant's own, not counted) */
 	public crowded(x: number, z: number, size: number, ownFrom = Infinity) {
 		const near = ([px, pz, ps]: number[]) => Math.hypot(px - x, pz - z) < (ps + size) * 0.85;
 		return this.target.pads.some((pad, i) => i < ownFrom && near(pad)) || this.target.crowns.some(near);
@@ -1707,20 +1707,22 @@ const marigold: Recipe = (flora, x, z) => {
 };
 
 const lotus: Recipe = (flora, x, z) => {
-	// (its flowers' stalks first, out of the open water : its leaves afloat then keep off them, never pierced)
+	// (its flowers' stalks first, together in its middle, out of the open water : its leaves then lie round them, those
+	// afloat and those raised alike, never pierced)
 	const stalks: [number, number, number][] = [];
 	const flowers = Math.round(between(1, 3));
 	for (let tries = 0; stalks.length < flowers && tries < flowers * 16; tries++) {
 		const a = random() * Math.PI * 2;
-		const fx = x + Math.sin(a) * between(0.03, 0.2);
-		const fz = z + Math.cos(a) * between(0.03, 0.2);
-		if (flora.onPad(fx, fz, 0.02) || stalks.some(([sx, sz]) => Math.hypot(sx - fx, sz - fz) < 0.12)) continue;
+		const d = between(0.02, 0.12);
+		const fx = x + Math.sin(a) * d;
+		const fz = z + Math.cos(a) * d;
+		if (flora.onPad(fx, fz, 0.045, true) || stalks.some(([sx, sz]) => Math.hypot(sx - fx, sz - fz) < 0.12)) continue;
 		stalks.push([fx, fz, a]);
 	}
 	const leaves = Math.round(between(4, 9));
-	for (let i = 0, tries = 0; i < leaves && tries < leaves * 6; tries++) {
+	for (let i = 0, tries = 0; i < leaves && tries < leaves * 14; tries++) {
 		const a = random() * Math.PI * 2;
-		const d = Math.sqrt(random()) * 0.38;
+		const d = between(0.14, 0.46);
 		const px = x + Math.sin(a) * d;
 		const pz = z + Math.cos(a) * d;
 		const raised = random() < 0.7;
@@ -1728,13 +1730,18 @@ const lotus: Recipe = (flora, x, z) => {
 		const size = between(0.13, 0.22);
 		// (side by side, a little over one another at most : never a pile)
 		if (flora.crowded(px, pz, size * 0.75)) continue;
-		if (!raised && stalks.some(([sx, sz]) => Math.hypot(sx - px, sz - pz) < size + 0.02)) continue;
+		const lean = between(0, 0.15);
+		const [ox, , oz] = raised ? stalkAt({ x: px, z: pz, height: h, lean, yaw: a }) : [px, h, pz];
+		// (a flower's stalk leans and sways : a little more than its own width kept clear of it)
+		if (stalks.some(([sx, sz]) => Math.hypot(sx - ox, sz - oz) < size + 0.045)) continue;
 		i++;
-		const [lx, ly, lz] = raised ? stalkAt(flora.blade(px, pz, a, h, 0.008, between(0, 0.15), 1, rgb('#5a7a34'), rgb('#6f8f40'))) : [px, h, pz];
+		const [lx, ly, lz] = raised ? stalkAt(flora.blade(px, pz, a, h, 0.008, lean, 1, rgb('#5a7a34'), rgb('#6f8f40'))) : [px, h, pz];
 		flora.leaf(lx, ly, lz, random() * Math.PI * 2, size, size, raised ? between(-0.15, 0.15) : 0, 1, rgb('#567f3a', 0.15), rgb('#8aa65a'), !raised, raised ? 0.06 : 0.02);
 		if (raised) flora.perch(lx, ly + 0.02, lz);
 	}
 	for (const [sx, sz, a] of stalks) {
+		// (nor by the leaves of the plants laid after it)
+		flora.bloomed(sx, sz, 0.13);
 		const [fx, h, fz] = stalkAt(flora.blade(sx, sz, a, between(0.45, 0.7), 0.009, 0.05, 1, rgb('#5a7a34'), rgb('#6f8f40')));
 		const turn = random() * Math.PI;
 		[

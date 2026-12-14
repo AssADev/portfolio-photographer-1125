@@ -18,6 +18,8 @@ const garden = useStore($garden);
 const hydrated = ref(false);
 onMounted(() => (hydrated.value = true));
 const listed = computed(() => (hydrated.value ? garden.value.items || [] : []));
+// (the index is the projects' : the links' page has none)
+const indexed = computed(() => items.value.length > 1 && !items.value[0].at);
 // (the last projects listed stay while the buttons go : the index's would else be gone at once, the others shifting
 // into its place)
 const items = shallowRef<typeof listed.value>([]);
@@ -254,7 +256,7 @@ onKeyStroke('Escape', () => (indexOpen.value = false));
 			</button>
 
 			<button
-				v-if="!pond && items.length > 1"
+				v-if="!pond && indexed"
 				class="control"
 				:class="{ 'is-on': indexOpen }"
 				type="button"
