@@ -13,7 +13,7 @@ import type { Float, Vec3, Vec4 } from './shared';
 export const DUSK_TIME = 2.6;
 
 /** A firefly's light : warm */
-export const FIREFLY_LIGHT = [1, 0.78, 0.32] as const;
+const FIREFLY_LIGHT = [1, 0.78, 0.32] as const;
 
 /** How bright a firefly is at `time` (`index`, `seed` : its own) : always aglow, now and then brighter, never out */
 export const fireflyGlow = (time: number, index: number, seed: number) =>
@@ -43,7 +43,9 @@ export const glowsOf = (glows: Glows, count: number, world: Vec3, scale: number,
 	const one = (glow: Vec4) => {
 		const offset = world.sub(glow.xyz);
 		const squared = dot(offset, offset).div(scale * scale);
-		const falloff = float(1).div(squared.mul(4).add(1)).mul(smoothstep(2.2, 0.4, squared));
+		const falloff = float(1)
+			.div(squared.mul(4).add(1))
+			.mul(smoothstep(2.2, 0.4, squared));
 		return vec3(...FIREFLY_LIGHT).mul(glow.w.mul(falloff).mul(strength));
 	};
 	if (!gated) {
@@ -73,7 +75,11 @@ export const graded = (
 	const grey = luminance(mapped);
 	const saturated = mix(vec3(grey), mapped, float(look.saturation).sub(look.night.mul(0.1))) as Vec3;
 	const split = look.split
-		? (mix(saturated.mul(vec3(0.93, 0.99, 1.05)), saturated.mul(vec3(1.07, 1.0, 0.88)), smoothstep(0.1, 0.7, grey)) as Vec3)
+		? (mix(
+				saturated.mul(vec3(0.93, 0.99, 1.05)),
+				saturated.mul(vec3(1.07, 1.0, 0.88)),
+				smoothstep(0.1, 0.7, grey)
+			) as Vec3)
 		: saturated;
 	const curved = mix(split, split.mul(split).mul(float(3).sub(split.mul(2))), look.curve) as Vec3;
 	const night = mix(vec3(luminance(curved)), curved, 0.82).mul(vec3(0.94, 0.98, 1.06));

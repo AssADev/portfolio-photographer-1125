@@ -1,6 +1,7 @@
 import {
 	Fn,
 	If,
+	cos,
 	dot,
 	float,
 	floor,
@@ -15,7 +16,6 @@ import {
 	saturate,
 	select,
 	sin,
-	cos,
 	smoothstep,
 	sqrt,
 	step,
@@ -27,9 +27,6 @@ import {
 	vec3,
 	vec4
 } from 'three/tsl';
-
-import { GRASS } from './config';
-import { RESTING_RHYTHM, glowsOf, graded } from './dusk';
 import {
 	AddEquation,
 	Color,
@@ -46,6 +43,8 @@ import {
 	ZeroFactor
 } from 'three/webgpu';
 
+import { GRASS } from './config';
+import { RESTING_RHYTHM, glowsOf, graded } from './dusk';
 import { SEASON_LOOKS, type SeasonLook } from './seasons';
 
 export type Float = Node<'float'>;
@@ -54,7 +53,7 @@ export type Vec3 = Node<'vec3'>;
 export type Vec4 = Node<'vec4'>;
 
 /** A print and its label, two prints while the path goes from one to the next */
-export const MAX_HELD = 4;
+const MAX_HELD = 4;
 export const MAX_RECTS = 48;
 export const MAX_GLOWS = 8;
 export const SEASON_BAND = 4.5;
@@ -190,7 +189,9 @@ export const FALL_BAND = 2.2;
  */
 export const bloomShare = (ground: Vec2, jitter: Float) => {
 	const ragged = sampleNoise(ground.mul(0.09)).r.sub(0.5).mul(3);
-	const distance = length(ground.sub(u.frontOrigin)).add(ragged).add(jitter.sub(0.5).mul(SEASON_BAND * 0.8));
+	const distance = length(ground.sub(u.frontOrigin))
+		.add(ragged)
+		.add(jitter.sub(0.5).mul(SEASON_BAND * 0.8));
 	return smoothstep(u.front, u.front.add(SEASON_BAND * FALL_BAND), distance);
 };
 
@@ -203,7 +204,10 @@ export const seasonFall = (ground: Vec2) => {
 export const seasonValue = <K extends SeasonKey>(key: K, share: Float) => {
 	const { from, to } = seasonUniforms[key];
 	const value = mix(from, to, share);
-	return (key === 'length' ? value.mul(u.grassHeight) : value) as unknown as K extends 'root' | 'mid' | 'tip' | 'dry' | 'soil' ? Vec3 : Float;
+	return (key === 'length' ? value.mul(u.grassHeight) : value) as unknown as K extends
+		'root' | 'mid' | 'tip' | 'dry' | 'soil'
+		? Vec3
+		: Float;
 };
 
 export const snowAt = (ground: Vec2, share: Float) => {
@@ -249,11 +253,14 @@ export const restingSpot = (cell: Vec2) => {
 	const breath = sin(u.time.mul(random(4).mul(breathing[1]).add(breathing[0])).add(random(3).mul(20)))
 		.mul(depth)
 		.add(1 - depth);
-	const glow = smoothstep(from, to, stay).mul(breath).mul(step(0.5, random(3))).mul(u.resting) as Float;
+	const glow = smoothstep(from, to, stay)
+		.mul(breath)
+		.mul(step(0.5, random(3)))
+		.mul(u.resting) as Float;
 	return { ground, glow };
 };
 
-export const restingAt = Fn(([world]: [Vec3]) => {
+const restingAt = Fn(([world]: [Vec3]) => {
 	const total = float(0).toVar();
 	If(u.resting.greaterThan(0.002), () => {
 		const base = floor(world.xz.div(RESTING.cell).sub(0.5));
@@ -263,9 +270,7 @@ export const restingAt = Fn(([world]: [Vec3]) => {
 				const offset = world.sub(vec3(ground.x, RESTING.height, ground.y));
 				const squared = dot(offset, offset);
 				total.addAssign(
-					glow
-						.mul(float(1).div(squared.mul(9).add(1)))
-						.mul(smoothstep(0.92, 0.3, sqrt(squared)))
+					glow.mul(float(1).div(squared.mul(9).add(1))).mul(smoothstep(0.92, 0.3, sqrt(squared)))
 				);
 			}
 		}
@@ -304,7 +309,9 @@ export const foliageLight = Fn(
 		const wrap = saturate(dot(n, L).add(0.14).div(1.14));
 		// (light bounced from leaf to leaf : what is hidden from the sky goes deep in its own colour, never to a flat grey)
 		const bounced = albedo.mul(1.6).add(0.62).min(1) as Vec3;
-		const hidden = vec3(1).sub(vec3(1).sub(bounced).mul(float(1).sub(occlusion))).mul(occlusion) as Vec3;
+		const hidden = vec3(1)
+			.sub(vec3(1).sub(bounced).mul(float(1).sub(occlusion)))
+			.mul(occlusion) as Vec3;
 		const skyAmount = hidden.mul(n.y.mul(0.45).add(0.55));
 		const sky = (u.skyColor as unknown as Vec3).mul(skyAmount);
 		const bounce = u.bounceColor.mul(n.y.negate().mul(0.5).add(0.5)).mul(occlusion);
@@ -329,7 +336,7 @@ export const foliageLight = Fn(
 	}
 );
 
-export const lampAt = (world: Vec3, n: Vec3) => {
+const lampAt = (world: Vec3, n: Vec3) => {
 	const offset = u.lamp.xyz.sub(world);
 	const distanceSq = dot(offset, offset);
 	const facing = saturate(dot(n, normalize(offset)).mul(0.6).add(0.4));
@@ -340,7 +347,13 @@ export const lampAt = (world: Vec3, n: Vec3) => {
 export const glowsAt = (world: Vec3) => glowsOf(u.glows, MAX_GLOWS, world, 1, 2.6);
 
 export const grade = (color: Vec3) =>
-	graded(color, { exposure: u.exposure as unknown as Float, night: u.dusk as unknown as Float, saturation: 1.24, curve: 0.35, split: true });
+	graded(color, {
+		exposure: u.exposure as unknown as Float,
+		night: u.dusk as unknown as Float,
+		saturation: 1.24,
+		curve: 0.35,
+		split: true
+	});
 
 export const output = (color: Vec3) => {
 	const distance = viewDistance();

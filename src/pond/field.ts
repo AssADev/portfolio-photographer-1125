@@ -18,7 +18,7 @@ const DEPTH: Wave[] = [
 	[0.06, 3.1, -2.4, 1.3]
 ];
 const DEPTH_BASE = 0.66;
-export const DEPTH_RANGE = [0.1, 1.35] as const;
+const DEPTH_RANGE = [0.1, 1.35] as const;
 
 /** Where the ice sets first : its own patches, the shallows sooner */
 const ICE: Wave[] = [
@@ -29,9 +29,13 @@ const ICE: Wave[] = [
 	[0.05, 6.1, 4.7, 0.4]
 ];
 
-const sum = (waves: Wave[], x: number, z: number) => waves.reduce((total, [a, kx, kz, p]) => total + a * Math.sin(kx * x + kz * z + p), 0);
+const sum = (waves: Wave[], x: number, z: number) =>
+	waves.reduce((total, [a, kx, kz, p]) => total + a * Math.sin(kx * x + kz * z + p), 0);
 const sumNode = (waves: Wave[], p: Vec2) =>
-	waves.reduce<Float>((total, [a, kx, kz, ph]) => total.add(sin(p.x.mul(kx).add(p.y.mul(kz)).add(ph)).mul(a)) as Float, float(0));
+	waves.reduce<Float>(
+		(total, [a, kx, kz, ph]) => total.add(sin(p.x.mul(kx).add(p.y.mul(kz)).add(ph)).mul(a)) as Float,
+		float(0)
+	);
 
 /** The first depth wave is the product of the first two : broad basins, not stripes */
 export function depthAt(x: number, z: number) {
@@ -40,7 +44,9 @@ export function depthAt(x: number, z: number) {
 }
 
 export const depthNode = (p: Vec2) => {
-	const basins = sin(p.x.mul(DEPTH[0][1]).add(DEPTH[0][3])).mul(sin(p.y.mul(DEPTH[1][2]).add(DEPTH[1][3]))).mul(0.6);
+	const basins = sin(p.x.mul(DEPTH[0][1]).add(DEPTH[0][3]))
+		.mul(sin(p.y.mul(DEPTH[1][2]).add(DEPTH[1][3])))
+		.mul(0.6);
 	return clamp(sumNode(DEPTH.slice(2), p).add(basins).add(DEPTH_BASE), DEPTH_RANGE[0], DEPTH_RANGE[1]) as Float;
 };
 
@@ -51,11 +57,12 @@ export const depthNode = (p: Vec2) => {
  */
 export const iceThreshold = (freeze: number) => MathUtils.lerp(1.56, 0.68, freeze);
 
-export function iceFieldAt(x: number, z: number) {
+function iceFieldAt(x: number, z: number) {
 	return 0.5 + sum(ICE, x, z) + (0.5 - depthAt(x, z)) * 0.45;
 }
 
-export const iceFieldNode = (p: Vec2, depth: Float) => sumNode(ICE, p).add(0.5).add(float(0.5).sub(depth).mul(0.45)) as Float;
+export const iceFieldNode = (p: Vec2, depth: Float) =>
+	sumNode(ICE, p).add(0.5).add(float(0.5).sub(depth).mul(0.45)) as Float;
 
 /** 0 open water, 1 ice ; a thin margin where it is still setting */
 export function iceAt(x: number, z: number, threshold: number) {

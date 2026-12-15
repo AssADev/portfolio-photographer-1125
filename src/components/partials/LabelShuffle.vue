@@ -192,7 +192,7 @@ onUnmounted(() => {
 	<div ref="rootEl" class="partials-label-shuffle" :data-cursor-snap="!noSnap ? true : null">
 		<span class="sr-only">{{ label }}</span>
 		<span
-			v-for="(letter, index) in originalLetters"
+			v-for="(_, index) in originalLetters"
 			:key="index"
 			ref="letterRefs"
 			class="letter-wrapper"

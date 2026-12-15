@@ -1,7 +1,50 @@
-import { texture } from 'three/tsl';
-import { CanvasTexture, DataTexture, LinearFilter, NoColorSpace } from 'three/webgpu';
+import {
+	abs,
+	exp,
+	float,
+	log,
+	max,
+	min,
+	mix,
+	saturate,
+	smoothstep,
+	step,
+	texture,
+	uniform,
+	vec2,
+	vec3
+} from 'three/tsl';
+import { CanvasTexture, type Color, DataTexture, LinearFilter, NoColorSpace, type UniformNode } from 'three/webgpu';
 
+import type { Float, Vec2, Vec3 } from '../shared';
 import { loadTiled } from '../textures';
+
+/** The winter frost on the lens (the garden's and the pond's) : lengths in 1080p px. Ice creeps in from the edges, breaking and veiling the image along its cracks */
+export const FROST = {
+	/** Reach (px), how much deeper in the corners (×), its front's depth and wavering (× reach) */
+	reach: 124,
+	corners: 2.1,
+	front: 0.7,
+	waver: 0.3,
+	waverTile: 900,
+	waverMax: 0.6,
+	/** Turned (rad), a tile per this many px, offset (tiles) */
+	angle: 0.35,
+	tile: 540,
+	offset: [0.37, 0.71],
+	edge: 0.08,
+	thickness: 0.5,
+	film: 0.25,
+	bendFilm: 0.4,
+	matteFrom: 0.5,
+	matte: 0.3,
+	white: 0.25,
+	scratches: 0.42,
+	refraction: 7,
+	gain: 1.25,
+	light: 0.12,
+	tint: [0.93, 0.953, 0.973]
+} as const;
 
 /** Until the ice is there : nothing frozen */
 const NO_ICE = new DataTexture(new Uint8Array([0, 255, 128, 128]), 1, 1);
@@ -53,7 +96,66 @@ export class Frost {
 	}
 
 	/** The screen's aspect : the mask keeps it (its texels square) */
-	public setAspect(aspect: number) {
+	/** How far down its mipmaps the ice is read, for the screen's size : as sharp as it is drawn, never finer */
+	private readonly iceLevel = uniform(0);
+
+	public setSize(width: number, height: number, pixelRatio: number) {
+		this.iceLevel.value = Math.max(0, Math.log2((1080 / (height * pixelRatio)) * (512 / FROST.tile)));
+		this.setAspect(width / height);
+	}
+
+	/**
+	 * The screen seen through it (inside a post's `Fn`) : `p` the screen in 1080p px, `size` its size, `reach` how far
+	 * in it creeps (px), `waver` a noise at `p` its front wavers by (0 to 1), `bending` how much of its bending is
+	 * kept. Where to read the scene (bent by the ice, mirrored at the edges), how veiled it is there, its scratches
+	 */
+	public look(screen: Vec2, p: Vec2, size: Vec2, reach: Float, waver: Float, bending: Float = float(1)) {
+		const edges = min(p, size.sub(p));
+		const k = max(reach.mul((FROST.corners - 1) / Math.LN2), 1);
+		// (a soft minimum : lower than both where they are alike, along the corners)
+		const distance = min(edges.x, edges.y).sub(log(exp(abs(edges.x.sub(edges.y)).div(k).negate()).add(1)).mul(k));
+		const wavering = waver.sub(0.5).mul(6);
+		const front = reach.mul(wavering.mul(FROST.waver).clamp(-FROST.waverMax, FROST.waverMax).add(1));
+		const wiped = texture(this.texture, screen).a;
+		const depth = saturate(front.sub(distance).div(max(reach.mul(FROST.front), 1))).mul(wiped);
+		const icy = step(1e-4, depth);
+		const [cos, sin] = [Math.cos(FROST.angle), Math.sin(FROST.angle)];
+		const q = vec2(p.x.mul(cos).sub(p.y.mul(sin)), p.x.mul(sin).add(p.y.mul(cos)))
+			.div(FROST.tile)
+			.add(vec2(FROST.offset[0], FROST.offset[1]));
+		const ice = this.ice.sample(q).level(this.iceLevel);
+		const frozen = saturate(depth.sub(ice.g).div(FROST.edge).add(0.5)).mul(icy);
+		const thick = saturate(depth.sub(this.ice.sample(q).level(this.iceLevel.add(2)).g).div(FROST.thickness));
+		const matte = smoothstep(FROST.matteFrom, 1, depth).mul(FROST.matte);
+		const veil = saturate(
+			frozen
+				.mul(FROST.film)
+				.add(thick.mul(1 - FROST.film))
+				.add(matte)
+		)
+			.mul(FROST.white)
+			.mul(icy);
+		const scratches = ice.r.mul(frozen).mul(FROST.scratches);
+		const slope = ice.zw.mul(2).sub(1);
+		const bend = vec2(slope.x.mul(cos).add(slope.y.mul(sin)), slope.y.mul(cos).sub(slope.x.mul(sin)));
+		const shift = bend
+			.mul(frozen.mul(thick.mul(1 - FROST.bendFilm).add(FROST.bendFilm)).mul(bending.mul(FROST.refraction)))
+			.div(size);
+		// (mirrored at the edges : a read pushed past them shows the frame continued)
+		const uv = vec2(1).sub(abs(vec2(1).sub(abs(screen.add(shift))))) as Vec2;
+		return { uv, veil, scratches };
+	}
+
+	/** `seen` under the frost : its light scattered in the ice, with the sky's (`sky`) */
+	public over(seen: Vec3, sky: UniformNode<'color', Color>, veil: Float, scratches: Float) {
+		const scattered = vec3(seen.dot(vec3(0.2126, 0.7152, 0.0722)))
+			.mul(FROST.gain)
+			.add(sky.mul(FROST.light))
+			.mul(vec3(...FROST.tint));
+		return mix(seen, scattered, veil).add(scattered.mul(scratches)) as Vec3;
+	}
+
+	private setAspect(aspect: number) {
 		const height = Math.max(8, Math.round(WIDTH / Math.max(aspect, 0.2)));
 		if (height === this.canvas.height) return;
 		this.canvas.height = height;

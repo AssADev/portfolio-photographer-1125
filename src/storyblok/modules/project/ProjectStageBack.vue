@@ -19,6 +19,27 @@ const PRINTS = [
 	{ rotation: 3, x: 0, y: 0 },
 	{ rotation: 8, x: 2, y: 2 }
 ];
+/** Its prints rising into their places, the one at the back first (new each time : gsap writes in what it is given) */
+const rise = (): [gsap.TweenVars, gsap.TweenVars] => [
+	{
+		autoAlpha: 0,
+		x: (index) => PRINTS[index].x,
+		y: 26,
+		scale: 0.82,
+		rotation: (index) => PRINTS[index].rotation * 0.4
+	},
+	{
+		autoAlpha: 1,
+		x: (index) => PRINTS[index].x,
+		y: (index) => PRINTS[index].y,
+		scale: 1,
+		rotation: (index) => PRINTS[index].rotation,
+		duration: 0.85,
+		ease: 'back.out(1.4)',
+		stagger: 0.12,
+		clearProps: 'transform'
+	}
+];
 
 /**
  * Laid down : the label, its prints rising into their places one after the other (the one at the back first), its
@@ -30,28 +51,7 @@ const enter = (timeline: gsap.core.Timeline, at: number) => {
 	if (!card) return;
 	laid = true;
 	layCard(timeline, card, at, 2.2, false)
-		.fromTo(
-			card.querySelectorAll('.project-stage-back-prints > span'),
-			{
-				autoAlpha: 0,
-				x: (index) => PRINTS[index].x,
-				y: 26,
-				scale: 0.82,
-				rotation: (index) => PRINTS[index].rotation * 0.4
-			},
-			{
-				autoAlpha: 1,
-				x: (index) => PRINTS[index].x,
-				y: (index) => PRINTS[index].y,
-				scale: 1,
-				rotation: (index) => PRINTS[index].rotation,
-				duration: 0.85,
-				ease: 'back.out(1.4)',
-				stagger: 0.12,
-				clearProps: 'transform'
-			},
-			at + 0.2
-		)
+		.fromTo(card.querySelectorAll('.project-stage-back-prints > span'), ...rise(), at + 0.2)
 		.fromTo(
 			card.querySelector('.project-stage-back-kicker'),
 			{ autoAlpha: 0, y: 16 },
@@ -82,12 +82,26 @@ watch(wanted, async () => {
 	const going = printsOf().reverse();
 	gsap.killTweensOf(going);
 	const loaded = Promise.race([
-		Promise.all(now.map((file) => Object.assign(new Image(), { src: storyblokImage(file, 120) }).decode().catch(() => undefined))),
+		Promise.all(
+			now.map((file) =>
+				Object.assign(new Image(), { src: storyblokImage(file, 120) })
+					.decode()
+					.catch(() => undefined)
+			)
+		),
 		new Promise((resolve) => setTimeout(resolve, 1200))
 	]);
 	await Promise.all([
 		gsap
-			.to(going, { autoAlpha: 0, y: -22, scale: 0.9, rotation: '+=6', duration: 0.4, ease: 'power2.in', stagger: 0.06 })
+			.to(going, {
+				autoAlpha: 0,
+				y: -22,
+				scale: 0.9,
+				rotation: '+=6',
+				duration: 0.4,
+				ease: 'power2.in',
+				stagger: 0.06
+			})
 			.then(),
 		loaded
 	]);
@@ -95,21 +109,7 @@ watch(wanted, async () => {
 	pile.value = turn;
 	prints.value = now;
 	await nextTick();
-	gsap.fromTo(
-		printsOf(),
-		{ autoAlpha: 0, x: (index) => PRINTS[index].x, y: 26, scale: 0.82, rotation: (index) => PRINTS[index].rotation * 0.4 },
-		{
-			autoAlpha: 1,
-			x: (index) => PRINTS[index].x,
-			y: (index) => PRINTS[index].y,
-			scale: 1,
-			rotation: (index) => PRINTS[index].rotation,
-			duration: 0.85,
-			ease: 'back.out(1.4)',
-			stagger: 0.12,
-			clearProps: 'transform'
-		}
-	);
+	gsap.fromTo(printsOf(), ...rise());
 });
 
 defineExpose({ enter });

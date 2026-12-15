@@ -225,7 +225,7 @@ onUnmounted(() => {
 			</div>
 			<div v-if="projects.length > 1" class="slideshow-navigation">
 				<button
-					v-for="(project, index) in projects"
+					v-for="(_, index) in projects"
 					:key="index"
 					:ref="(el) => (progressBars[index] = el as HTMLElement)"
 					class="progress-bar"

@@ -18,4 +18,4 @@ export const getLinkAttributes = (
 	return attrs;
 };
 
-export const isInternalLink = (url: string) => url.startsWith('/');
+const isInternalLink = (url: string) => url.startsWith('/');

@@ -33,7 +33,8 @@ const fit = (
 ) => {
 	// (its font set whatever its size : far off, a tag's words are drawn at 7 px)
 	context.font = font(size);
-	for (const least = size / 4; size > least && context.measureText(text).width > max; context.font = font(size)) size *= 0.96;
+	for (const least = size / 4; size > least && context.measureText(text).width > max; context.font = font(size))
+		size *= 0.96;
 	return size;
 };
 
@@ -85,7 +86,8 @@ export const noteTitle = (title: string, max: number) => {
 	const room = max - MARGINS;
 	const whole = named(title);
 	const words = title.split(' ');
-	if (whole * TITLE_SHRINK <= room || words.length < 2) return { width: Math.min(whole, room) + MARGINS, lines: [title] };
+	if (whole * TITLE_SHRINK <= room || words.length < 2)
+		return { width: Math.min(whole, room) + MARGINS, lines: [title] };
 	// (cut after a comma where both lines then fit, else where they are the most even)
 	let best = { width: Infinity, lines: [title], score: Infinity };
 	for (let at = 1; at < words.length; at++) {
@@ -105,7 +107,7 @@ const TAGS = {
 	service: { paper: '#1c1b19', ink: '#ffffff', before: TAG.before },
 	line: { paper: '#ede7db', ink: INK, before: TAG.after }
 } as const;
-export type TagKind = keyof typeof TAGS;
+type TagKind = keyof typeof TAGS;
 const TAG_FONT = (size: number) => `500 ${size}px Roobert`;
 
 /**

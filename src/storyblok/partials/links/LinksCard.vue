@@ -182,11 +182,19 @@ defineExpose({ enter, leave });
 	transition: translate 0.5s $power3Out;
 }
 
+// (a line's mask room for its accents and tails, given back by its margins : each word's baseline stays where it is
+// once the lines are gone, its row lined up the same way ; a column, so that these margins add up instead of
+// overlapping)
+.links-card-about,
+.links-card-label,
+.links-card-detail {
+	display: flex;
+	flex-direction: column;
+}
+
 .links-card-sheet :deep(.links-card-line-mask) {
-	position: relative;
-	top: -0.14em;
 	padding: 0.14em 0.1em 0.2em;
-	margin: 0 -0.1em -0.34em;
+	margin: -0.14em -0.1em -0.2em;
 }
 
 .links-card-tag {

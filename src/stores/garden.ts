@@ -4,7 +4,7 @@ import type { GardenItem, ScreenQuad } from '../garden/Garden';
 import type { GardenPicture } from '../garden/layout';
 import { type Season, seasonOf } from '../garden/seasons';
 
-export type GardenStore = {
+type GardenStore = {
 	/** The garden runs (WebGPU), or it couldn't : the pages show their plain fallback */
 	status: 'idle' | 'loading' | 'ready' | 'unsupported';
 	/** The prints of the page showing the garden, or none : the garden sleeps */
@@ -40,6 +40,8 @@ export type GardenStore = {
 	lawnHeld: boolean;
 	/** Its lawn has spread over the whole screen (nearly) : the site's buttons come then, not over the bare paper */
 	grown: boolean;
+	/** Its lawn covers the middle of the screen, round the print it spread from : what the page writes there comes then */
+	rooted: boolean;
 	/**
 	 * The picture each project's print shows instead of its cover (by its address) : the one last looked at on its page,
 	 * if another than its cover
@@ -52,6 +54,8 @@ export type GardenStore = {
 	orders: Record<string, string[]>;
 	/** The project whose page was left last (its address) : the home, if it comes next, opens at its print */
 	returnTo: string | null;
+	/** Further screens of the path the page writes on (how far along each lies, units) : its titles on the lawn */
+	writings: Record<'wide' | 'narrow', number>[];
 	/** The pond runs under the page (the biography's) : the season and the dusk buttons are its */
 	pond: boolean;
 };
@@ -73,10 +77,12 @@ export const $garden = map<GardenStore>({
 	backdrop: false,
 	lawnHeld: false,
 	grown: false,
+	rooted: false,
 	covers: {},
 	orders: {},
 	returnTo: null,
-	pond: false
+	pond: false,
+	writings: []
 });
 
 /** The sheets on screen this frame, for the links laid over them (an atom : read every frame, never stored) */

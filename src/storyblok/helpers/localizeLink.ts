@@ -4,7 +4,7 @@ import type { StoryblokMultilink, StoryblokMultilinkStory } from '#types/compone
 
 import { removeHomeSlug } from '#storyblok/helpers/specialSlugs';
 
-export const removeLinkFields = ['prep'] as const;
+const removeLinkFields = ['prep'] as const;
 
 /**
  * Localizes a Storyblok multilink based on the specified language.

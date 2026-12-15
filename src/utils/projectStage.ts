@@ -42,7 +42,10 @@ export function stageMetrics(width = innerWidth, height = innerHeight) {
 	// screen the pictures are smaller, never the label lying over the bar)
 	const below = mobile ? BELOW.mobile : BELOW.desktop;
 	const roomy = (height * (1 - middle) - below) / ROOM;
-	const main = Math.max(Math.min(mobile ? Math.min(height * 0.42, width * 1.05) : Math.min(height * 0.54, width * 0.36), roomy), height * 0.3);
+	const main = Math.max(
+		Math.min(mobile ? Math.min(height * 0.42, width * 1.05) : Math.min(height * 0.54, width * 0.36), roomy),
+		height * 0.3
+	);
 	const centre = height * middle - (main * (CHIN - SIDE)) / 2;
 	return {
 		main,
@@ -57,7 +60,7 @@ export function stageMetrics(width = innerWidth, height = innerHeight) {
  * How wide a picture of `ratio` (width / height) shows on the line, as an `<img>`'s `sizes` : the same as `stageMetrics`
  * and `sizeIn`, in CSS. The browser takes its file from it at once, the screen's density counted, before any script
  */
-export const stageSizes = (ratio: number) => {
+const stageSizes = (ratio: number) => {
 	const width = (mobile: boolean) => {
 		const middle = mobile ? MIDDLE.mobile : MIDDLE.desktop;
 		const below = mobile ? BELOW.mobile : BELOW.desktop;

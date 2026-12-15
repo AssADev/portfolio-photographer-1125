@@ -92,7 +92,7 @@ export type PondLook = {
 };
 
 /** The water itself, whatever the season : how clear, its colour, its bed ; how much litter, weed and trees in it */
-export type WaterStyle = {
+type WaterStyle = {
 	absorb?: [number, number, number];
 	scatter?: string;
 	bottom?: string;
@@ -102,7 +102,14 @@ export type WaterStyle = {
 };
 
 /** (a third of the way from a clear water to a deep blue) */
-export const WATER: WaterStyle = { absorb: [2.133, 0.763, 0.46], scatter: '#04202f', bottom: '#8a806a', algae: 0.033, litter: 0.233, canopy: 0.467 };
+export const WATER: WaterStyle = {
+	absorb: [2.133, 0.763, 0.46],
+	scatter: '#04202f',
+	bottom: '#8a806a',
+	algae: 0.033,
+	litter: 0.233,
+	canopy: 0.467
+};
 
 /** A season's look in a given water */
 export function styled(look: PondLook, water: WaterStyle): PondLook {

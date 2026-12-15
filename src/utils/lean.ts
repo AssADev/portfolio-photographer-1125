@@ -1,13 +1,13 @@
 import gsap from 'gsap';
-import { onBeforeUnmount, type Ref } from 'vue';
+import { type Ref, onBeforeUnmount } from 'vue';
 
 import { reducedMotion } from '#utils/device.ts';
 import { clamp } from '#utils/math.ts';
 import { type Spring, spring } from '#utils/spring.ts';
 
-export type Lean = { x: Spring; y: Spring; lift: Spring };
+type Lean = { x: Spring; y: Spring; lift: Spring };
 /** How far it leans : its turns at the edges (deg), how much it rises (scale), its depth (px) */
-export type Strength = { x: number; y: number; lift: number; depth: number };
+type Strength = { x: number; y: number; lift: number; depth: number };
 
 export const createLean = (): Lean => ({
 	x: { value: 0, velocity: 0 },

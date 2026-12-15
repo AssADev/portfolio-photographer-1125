@@ -22,7 +22,6 @@ import { type Spring, spring } from '#utils/spring.ts';
 import { resized } from '#utils/storyblokImage.ts';
 
 import { PATH, PRINT } from '../config';
-import { nearestOf } from '../path';
 import {
 	type ExtraPlacement,
 	type GardenItem,
@@ -32,6 +31,7 @@ import {
 	placeItem,
 	random
 } from '../layout';
+import { nearestOf } from '../path';
 import { MAX_RECTS, u } from '../shared';
 import { drawNote, drawTag, loadNoteFonts } from './noteTexture';
 import { type PaperMaterial, createPaperMaterial, photoCrop } from './paperMaterial';
@@ -130,7 +130,6 @@ export type ScreenQuad = {
 		points?: [number, number][];
 	};
 };
-
 
 const ARRIVAL = 4.2;
 /** Back from a project : how much quicker its print's note and pictures come out, and the prints around come in */
@@ -415,7 +414,9 @@ class Print {
 		p.size.value.copy(size);
 		const [border, chin] = [PRINT.border, PRINT.chin].map((frame) => frame * (spot?.scale ?? 1));
 		p.photoRect.value.set(border / size.x, chin / size.y, 1 - border / size.x, 1 - border / size.y);
-		p.photoCrop.value.copy(photoCrop(photo, this.item.product ? photo.x / photo.y : this.item.width / this.item.height, this.item.crop));
+		p.photoCrop.value.copy(
+			photoCrop(photo, this.item.product ? photo.x / photo.y : this.item.width / this.item.height, this.item.crop)
+		);
 		p.curl.value = 0.15 + random(this.index + 11) * 0.25;
 		p.bow.value = (random(this.index + 13) - 0.5) * 0.4;
 		this.notePaper?.uniforms.size.value.copy(this.placement.noteSize);
@@ -523,7 +524,15 @@ class Print {
 			state.value = state.velocity = 0;
 		this.dotLeft.value = 1;
 		this.dotLeft.velocity = 0;
-		this.hover = this.tagHover = this.thaw = this.ink = this.tagInk = this.overflown = this.develop = this.dropDelay = 0;
+		this.hover =
+			this.tagHover =
+			this.thaw =
+			this.ink =
+			this.tagInk =
+			this.overflown =
+			this.develop =
+			this.dropDelay =
+				0;
 		this.drop = this.pace = 1;
 		this.from = 'below';
 		this.landedOnce = true;
@@ -563,7 +572,7 @@ class Print {
 	}
 }
 
-export type PrintsFrame = {
+type PrintsFrame = {
 	camera: PerspectiveCamera;
 	position: number;
 	delta: number;
@@ -646,7 +655,9 @@ export class Prints {
 
 	/** The print lying nearest to `position` */
 	public nearest(position: number) {
-		return this.free ? nearestOf(this.prints, position) : MathUtils.clamp(Math.round(position), 0, Math.max(0, this.count - 1));
+		return this.free
+			? nearestOf(this.prints, position)
+			: MathUtils.clamp(Math.round(position), 0, Math.max(0, this.count - 1));
 	}
 
 	/** How far along the path the print `index` lies */
@@ -696,13 +707,13 @@ export class Prints {
 
 	/** `portrait` : 1 on a portrait screen ; `pixels` : CSS px per unit (a small screen has larger tags) */
 	public setScreen(portrait: number, pixels: number) {
-		const tagScale = Math.round(MathUtils.clamp(PRINT.tagScreen / Math.max(pixels, 1), 1, PRINT.tagGrowth) * 20) / 20;
+		const tagScale =
+			Math.round(MathUtils.clamp(PRINT.tagScreen / Math.max(pixels, 1), 1, PRINT.tagGrowth) * 20) / 20;
 		if (portrait === this.portrait && tagScale === this.tagScale) return;
 		this.portrait = portrait;
 		this.tagScale = tagScale;
 		this.prints.forEach((print) => print.place(portrait, tagScale, this.origin));
 	}
-
 
 	/** Known before it falls : the loader stands where it will land */
 	public landing(index: number, camera: PerspectiveCamera) {
@@ -910,7 +921,10 @@ export class Prints {
 			// Its photo flown off to its project, nothing is left to slide under : its note, its tag and its pictures go
 			// off together instead, as the prints around do
 			// (the print taken flies off at once : its note must be under it before the photo has moved away)
-			const noteFall = print.taken && print.leaving ? sliding(print.drop, ...STAGES.noteTaken) : sliding(print.drop, ...STAGES.note);
+			const noteFall =
+				print.taken && print.leaving
+					? sliding(print.drop, ...STAGES.noteTaken)
+					: sliding(print.drop, ...STAGES.note);
 			if (!print.landedOnce && fall < 0.02) {
 				print.landedOnce = true;
 				this.landed.forEach((callback) => callback(print.placement.print.x, print.placement.print.y));
@@ -922,11 +936,12 @@ export class Prints {
 			print.paper.lying.value = 1 - MathUtils.clamp(lift, 0, 1);
 			print.paper.lift.value = print.hover;
 			// (still warm while its picture flies back onto it : it cools only once it shows)
-			print.thaw = print.taken ? print.thaw : MathUtils.clamp(print.thaw + (hovered ? delta / 2.4 : -delta / 9), 0, 1);
+			print.thaw = print.taken
+				? print.thaw
+				: MathUtils.clamp(print.thaw + (hovered ? delta / 2.4 : -delta / 9), 0, 1);
 			const rime = frame.winter * (1 - ease(print.thaw));
 			print.paper.frost.value = rime;
-			print.paper.flex.value =
-				MathUtils.clamp(Math.abs(frame.speed) * 0.5 + fall * 0.9, 0, 1.2) * (0.3 + lift);
+			print.paper.flex.value = MathUtils.clamp(Math.abs(frame.speed) * 0.5 + fall * 0.9, 0, 1.2) * (0.3 + lift);
 
 			const { placement } = print;
 			this.placeSheet(
@@ -1028,7 +1043,12 @@ export class Prints {
 									MathUtils.smoothstep(distance, -0.4, -0.385)
 								: 1 - MathUtils.smoothstep(Math.abs(distance), 0.04, 0.14))
 						: 0;
-				print.overflown = MathUtils.damp(print.overflown, print.flownOver ? 1 : 0, print.flownOver ? 16 : 6, frame.delta);
+				print.overflown = MathUtils.damp(
+					print.overflown,
+					print.flownOver ? 1 : 0,
+					print.flownOver ? 16 : 6,
+					frame.delta
+				);
 				print.flownOver = false;
 				print.ink *= 1 - MathUtils.smoothstep(print.overflown, 0.02, 0.9);
 				noteUniforms.inkless.value = this.inking ? print.ink : 0;
@@ -1050,7 +1070,11 @@ export class Prints {
 				this.placeExtra(extra, print, k, extraFall);
 				const uniforms = extra.uniforms;
 				if (!extra.loaded && extra.mesh.visible) extra.late = true;
-				extra.develop = extra.loaded ? (extra.late ? Math.min(1, extra.develop + frame.delta / DEVELOP) : 1) : 0;
+				extra.develop = extra.loaded
+					? extra.late
+						? Math.min(1, extra.develop + frame.delta / DEVELOP)
+						: 1
+					: 0;
 				uniforms.develop.value = extra.develop;
 				uniforms.lying.value = 1;
 				uniforms.lift.value = print.hover * 0.5;
@@ -1068,14 +1092,7 @@ export class Prints {
 				const along = (PATH.rest - this.eye.y) / Math.min(_toSheet.y, -1e-3);
 				_shadowAt.set(this.eye.x + _toSheet.x * along, this.eye.z + _toSheet.z * along);
 				if (fall <= 0) _shadowAt.copy(placement.print);
-				this.setRect(
-					rect++,
-					_shadowAt,
-					placement.size,
-					placement.yaw,
-					lift,
-					settledOf(fall)
-				);
+				this.setRect(rect++, _shadowAt, placement.size, placement.yaw, lift, settledOf(fall));
 				// (the grass lies down under them little by little as they slide out : a lawn pushed aside in a blink
 				// read as a bug)
 				if (!print.bare)
@@ -1085,7 +1102,7 @@ export class Prints {
 						placement.noteSize,
 						MathUtils.lerp(placement.noteYaw, placement.yaw, slide),
 						Math.max(lift * 0.94, ease(noteFall)),
-						(noteFall > 0.995 ? 0 : 1 - ease(noteFall)),
+						noteFall > 0.995 ? 0 : 1 - ease(noteFall),
 						true
 					);
 				for (const extra of print.extras) {
@@ -1097,7 +1114,7 @@ export class Prints {
 						size,
 						yaw,
 						ease(extra.fall),
-						(extra.fall > 0.995 ? 0 : 1 - ease(extra.fall)),
+						extra.fall > 0.995 ? 0 : 1 - ease(extra.fall),
 						true
 					);
 				}
@@ -1117,7 +1134,13 @@ export class Prints {
 				quads.push(noteQuad);
 				// (a little larger than it, to be easy to point at : it is small)
 				if (print.tag.visible) {
-					const tagQuad = this.project(print.tag, _tagReach.copy(placement.tagSize).multiplyScalar(1.3), print.index, 'tag', camera);
+					const tagQuad = this.project(
+						print.tag,
+						_tagReach.copy(placement.tagSize).multiplyScalar(1.3),
+						print.index,
+						'tag',
+						camera
+					);
 					if (this.inking && print.tagInk > 0)
 						tagQuad.ink = {
 							amount: print.tagInk,
@@ -1151,7 +1174,17 @@ export class Prints {
 	 */
 	private pin(tag: Mesh, at: Vector2, yaw: number, lift: number, print: Print, camera: PerspectiveCamera) {
 		const { placement, note } = print;
-		this.placeSheet(_noteAtRest, placement.note, placement.noteYaw, PATH.rest + 0.07, lift * 0.94, 0, print, camera, 0.4);
+		this.placeSheet(
+			_noteAtRest,
+			placement.note,
+			placement.noteYaw,
+			PATH.rest + 0.07,
+			lift * 0.94,
+			0,
+			print,
+			camera,
+			0.4
+		);
 		// (laid at the note's own height : any height between them, once pinned, would slide it up the note)
 		this.placeSheet(tag, at, yaw, PATH.rest + 0.07, lift * 0.94, 0, print, camera, 0.4);
 		_undo.copy(_noteAtRest.quaternion).invert();
@@ -1182,10 +1215,7 @@ export class Prints {
 		return this.prints
 			.filter(
 				(print) =>
-					print.print.visible &&
-					print.drop >= 1 &&
-					print.loaded &&
-					Math.abs(print.along - position) < 1.6
+					print.print.visible && print.drop >= 1 && print.loaded && Math.abs(print.along - position) < 1.6
 			)
 			.map((print) => print.index);
 	}
@@ -1201,8 +1231,15 @@ export class Prints {
 		if (!print.note.visible) return true;
 		const { noteSize } = print.placement;
 		const box = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity };
-		for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-			const corner = print.print.worldToLocal(print.note.localToWorld(_flier.set((x * noteSize.x) / 2, (y * noteSize.y) / 2, 0)));
+		for (const [x, y] of [
+			[-1, -1],
+			[1, -1],
+			[1, 1],
+			[-1, 1]
+		]) {
+			const corner = print.print.worldToLocal(
+				print.note.localToWorld(_flier.set((x * noteSize.x) / 2, (y * noteSize.y) / 2, 0))
+			);
 			box.x0 = Math.min(box.x0, corner.x);
 			box.x1 = Math.max(box.x1, corner.x);
 			box.y0 = Math.min(box.y0, corner.y);
@@ -1211,7 +1248,10 @@ export class Prints {
 		const [a, b] = ends.map((end) => end!.local);
 		const wings = 0.2;
 		return (
-			Math.max(a.x, b.x) < box.x0 - wings || Math.min(a.x, b.x) > box.x1 + wings || a.y < box.y0 - wings || a.y > box.y1 + wings
+			Math.max(a.x, b.x) < box.x0 - wings ||
+			Math.min(a.x, b.x) > box.x1 + wings ||
+			a.y < box.y0 - wings ||
+			a.y > box.y1 + wings
 		);
 	}
 
@@ -1239,7 +1279,8 @@ export class Prints {
 			if (seen.z <= from.z) continue;
 			const t = from.z / (seen.z - from.z);
 			const [x, y] = [from.x - (seen.x - from.x) * t, from.y - (seen.y - from.y) * t];
-			if (Math.abs(x) < noteSize.x / 2 + FLOWN_MARGIN && Math.abs(y) < noteSize.y / 2 + FLOWN_MARGIN) print.flownOver = true;
+			if (Math.abs(x) < noteSize.x / 2 + FLOWN_MARGIN && Math.abs(y) < noteSize.y / 2 + FLOWN_MARGIN)
+				print.flownOver = true;
 		}
 	}
 
@@ -1334,7 +1375,10 @@ export class Prints {
 		mesh.scale.setScalar(1);
 		if (depth > 0) {
 			_fromEye.subVectors(mesh.position, this.eye);
-			_lower.copy(mesh.position).setY(mesh.position.y - depth).sub(this.eye);
+			_lower
+				.copy(mesh.position)
+				.setY(mesh.position.y - depth)
+				.sub(this.eye);
 			let farther = _fromEye.dot(_lower) / _fromEye.lengthSq();
 			if (under) {
 				// (where the eye's ray through the note meets the sheet's plane, then past it : its depth, and how far the
@@ -1422,7 +1466,12 @@ export class Prints {
 		if (paper) {
 			// (its photo : the rectangle `photoRect` gives, in the sheet's uv, from its bottom left)
 			const [u0, v0, u1, v1] = paper.photoRect.value.toArray();
-			photo = [onScreen(u0 - 0.5, v1 - 0.5), onScreen(u1 - 0.5, v1 - 0.5), onScreen(u1 - 0.5, v0 - 0.5), onScreen(u0 - 0.5, v0 - 0.5)];
+			photo = [
+				onScreen(u0 - 0.5, v1 - 0.5),
+				onScreen(u1 - 0.5, v1 - 0.5),
+				onScreen(u1 - 0.5, v0 - 0.5),
+				onScreen(u0 - 0.5, v0 - 0.5)
+			];
 		}
 		if (kind === 'print') {
 			const [a, b, c, d] = points;

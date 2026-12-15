@@ -1,6 +1,6 @@
 import { map } from 'nanostores';
 
-export type GlobalStore = {
+type GlobalStore = {
 	lockScroll: boolean;
 	headerTheme: 'light' | 'dark';
 	isContactToggled: boolean;

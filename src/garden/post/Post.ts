@@ -11,11 +11,11 @@ import {
 	int,
 	interleavedGradientNoise,
 	length,
-	log,
 	max,
 	min,
 	mix,
 	pass,
+	pow,
 	rtt,
 	sRGBTransferOETF,
 	saturate,
@@ -26,58 +26,21 @@ import {
 	sign,
 	sin,
 	smoothstep,
-	pow,
 	sqrt,
-	step,
-	texture,
 	uniform,
 	uniformArray,
 	vec2,
 	vec3,
 	vec4
 } from 'three/tsl';
-import {
-	type Camera,
-	RenderPipeline,
-	type Scene,
-	Vector2,
-	Vector3,
-	Vector4,
-	type WebGPURenderer
-} from 'three/webgpu';
+import { type Camera, RenderPipeline, type Scene, Vector2, Vector3, Vector4, type WebGPURenderer } from 'three/webgpu';
 
 import { CAMERA, OCCLUSION, TUNING } from '../config';
 import { type Float, MAX_GLOWS, type Vec2, type Vec3, sampleNoise, u } from '../shared';
-import { Frost } from './Frost';
+import { FROST, Frost } from './Frost';
 
-export type PostSettings = { taps: number; samples: number };
+type PostSettings = { taps: number; samples: number };
 
-/** The winter frost on the lens : lengths in 1080p px. Ice creeps in from the edges, breaking and veiling the image along its cracks */
-const FROST = {
-	/** Reach (px), how much deeper in the corners (×), its front's depth and wavering (× reach) */
-	reach: 124,
-	corners: 2.1,
-	front: 0.7,
-	waver: 0.3,
-	waverTile: 900,
-	waverMax: 0.6,
-	/** Turned (rad), a tile per this many px, offset (tiles) */
-	angle: 0.35,
-	tile: 540,
-	offset: [0.37, 0.71],
-	edge: 0.08,
-	thickness: 0.5,
-	film: 0.25,
-	bendFilm: 0.4,
-	matteFrom: 0.5,
-	matte: 0.3,
-	white: 0.25,
-	scratches: 0.42,
-	refraction: 7,
-	gain: 1.25,
-	light: 0.12,
-	tint: [0.93, 0.953, 0.973]
-} as const;
 /** How blurred the lawn is under a project's page (half-resolution px : the depth of field's own limit) */
 const VEIL_BLUR = 3.6;
 
@@ -108,7 +71,6 @@ export class Post {
 	public readonly veilBand = uniform(new Vector4(0, 0, 1, 1));
 	public readonly frost = new Frost();
 	/** Its mip level on this screen (about one texel per 1080p px) */
-	private readonly iceLevel = uniform(0);
 	private readonly texel = uniform(new Vector2(1, 1));
 	/** Screen px a unit spans one unit from the eye */
 	private readonly unitPixels = uniform(1000);
@@ -145,20 +107,31 @@ export class Post {
 				const here = source.sample(uv).a;
 				const radius = this.unitPixels.mul(OCCLUSION.reach).div(here.max(0.5));
 				const covered = float(0).toVar();
-				Loop({ start: int(0), end: int((TUNING.occlusionTaps ?? OCCLUSION.taps)), type: 'int', condition: '<' }, ({ i }) => {
-					const k = float(i).add(0.5);
-					// (closer together near it : dark right where things touch, fading out wide)
-					const r = pow(k.div((TUNING.occlusionTaps ?? OCCLUSION.taps)), 0.72).mul(radius).add(1.5);
-					const theta = k.mul(2.39996323);
-					const tap = source.sample(uv.add(vec2(cos(theta), sin(theta)).mul(r).mul(this.texel))).a;
-					const step = here.sub(tap);
-					covered.addAssign(
-						smoothstep(OCCLUSION.touching[0], OCCLUSION.touching[1], step).mul(
-							smoothstep(OCCLUSION.apart[1], OCCLUSION.apart[0], step)
-						)
-					);
-				});
-				const shade = float(1).sub(covered.div((TUNING.occlusionTaps ?? OCCLUSION.taps)).mul(OCCLUSION.strength).mul(1.6).min(OCCLUSION.strength));
+				Loop(
+					{ start: int(0), end: int(TUNING.occlusionTaps ?? OCCLUSION.taps), type: 'int', condition: '<' },
+					({ i }) => {
+						const k = float(i).add(0.5);
+						// (closer together near it : dark right where things touch, fading out wide)
+						const r = pow(k.div(TUNING.occlusionTaps ?? OCCLUSION.taps), 0.72)
+							.mul(radius)
+							.add(1.5);
+						const theta = k.mul(2.39996323);
+						const tap = source.sample(uv.add(vec2(cos(theta), sin(theta)).mul(r).mul(this.texel))).a;
+						const step = here.sub(tap);
+						covered.addAssign(
+							smoothstep(OCCLUSION.touching[0], OCCLUSION.touching[1], step).mul(
+								smoothstep(OCCLUSION.apart[1], OCCLUSION.apart[0], step)
+							)
+						);
+					}
+				);
+				const shade = float(1).sub(
+					covered
+						.div(TUNING.occlusionTaps ?? OCCLUSION.taps)
+						.mul(OCCLUSION.strength)
+						.mul(1.6)
+						.min(OCCLUSION.strength)
+				);
 				return vec4(shade, shade, shade, 1);
 			})(),
 			null,
@@ -255,47 +228,14 @@ export class Post {
 
 				const size = vec2(aspect.mul(1080), 1080);
 				const p = screen.mul(size);
-				const edges = min(p, size.sub(p));
 				const reach = this.frostAmount.mul(this.reveal).mul(FROST.reach);
-				const k = max(reach.mul((FROST.corners - 1) / Math.LN2), 1);
-				// (a soft minimum : lower than both where they are alike, along the corners)
-				const distance = min(edges.x, edges.y).sub(
-					log(
-						exp(abs(edges.x.sub(edges.y)).div(k).negate()).add(1)
-					).mul(k)
+				const { uv, veil, scratches } = this.frost.look(
+					screen,
+					p,
+					size,
+					reach,
+					sampleNoise(p.div(FROST.waverTile)).r
 				);
-				const waver = sampleNoise(p.div(FROST.waverTile)).r.sub(0.5).mul(6);
-				const front = reach.mul(waver.mul(FROST.waver).clamp(-FROST.waverMax, FROST.waverMax).add(1));
-				const wiped = texture(this.frost.texture, screen).a;
-				const depth = saturate(front.sub(distance).div(max(reach.mul(FROST.front), 1))).mul(wiped);
-				const icy = step(1e-4, depth);
-				const q = vec2(
-					p.x.mul(Math.cos(FROST.angle)).sub(p.y.mul(Math.sin(FROST.angle))),
-					p.x.mul(Math.sin(FROST.angle)).add(p.y.mul(Math.cos(FROST.angle)))
-				)
-					.div(FROST.tile)
-					.add(vec2(FROST.offset[0], FROST.offset[1]));
-				const ice = this.frost.ice.sample(q).level(this.iceLevel);
-				const frozen = saturate(depth.sub(ice.g).div(FROST.edge).add(0.5)).mul(icy);
-				const thick = saturate(depth.sub(this.frost.ice.sample(q).level(this.iceLevel.add(2)).g).div(FROST.thickness));
-				const matte = smoothstep(FROST.matteFrom, 1, depth).mul(FROST.matte);
-				const veil = saturate(
-					frozen
-						.mul(FROST.film)
-						.add(thick.mul(1 - FROST.film))
-						.add(matte)
-				)
-					.mul(FROST.white)
-					.mul(icy);
-				const scratches = ice.r.mul(frozen).mul(FROST.scratches);
-				const slope = ice.zw.mul(2).sub(1);
-				const bend = vec2(
-					slope.x.mul(Math.cos(FROST.angle)).add(slope.y.mul(Math.sin(FROST.angle))),
-					slope.y.mul(Math.cos(FROST.angle)).sub(slope.x.mul(Math.sin(FROST.angle)))
-				);
-				const shift = bend.mul(frozen.mul(thick.mul(1 - FROST.bendFilm).add(FROST.bendFilm)).mul(FROST.refraction)).div(size);
-				// (mirrored at the edges : a read pushed past them shows the frame continued)
-				const uv = vec2(1).sub(abs(vec2(1).sub(abs(screen.add(shift))))) as Vec2;
 
 				const sharp = source.sample(uv);
 				const cocHere = max(coc(sharp.a), veiled(uv));
@@ -320,11 +260,7 @@ export class Post {
 				}
 				const lit = focused.add(halo.mul(0.55)).min(vec3(4));
 
-				const scattered = vec3(dot(lit, vec3(0.2126, 0.7152, 0.0722)))
-					.mul(FROST.gain)
-					.add(u.skyColor.mul(FROST.light))
-					.mul(vec3(...FROST.tint));
-				const frosted = mix(lit, scattered, veil).add(scattered.mul(scratches)) as Vec3;
+				const frosted = this.frost.over(lit, u.skyColor, veil, scratches);
 
 				const centered = uv.sub(0.5).mul(vec2(aspect, 1).mul(0.85));
 				const vignette = float(1).sub(smoothstep(0.25, 0.95, length(centered)).mul(this.vignette));
@@ -372,8 +308,7 @@ export class Post {
 	public setSize(width: number, height: number, pixelRatio: number, fov: number = CAMERA.fov) {
 		this.texel.value.set(1 / (width * pixelRatio), 1 / (height * pixelRatio));
 		this.unitPixels.value = (height * pixelRatio) / (2 * Math.tan(((fov / 2) * Math.PI) / 180));
-		this.iceLevel.value = Math.max(0, Math.log2((1080 / (height * pixelRatio)) * (512 / FROST.tile)));
-		this.frost.setAspect(width / height);
+		this.frost.setSize(width, height, pixelRatio);
 	}
 
 	public render() {

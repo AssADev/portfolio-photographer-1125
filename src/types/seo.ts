@@ -5,15 +5,6 @@ export type LanguageAlternate = {
 	href: URL | string;
 };
 
-export type OpenGraphArticleTagsType = {
-	publishedTime?: string;
-	modifiedTime?: string;
-	expirationTime?: string;
-	authors?: string[];
-	section?: string;
-	tags?: string[];
-};
-
 export type OpenGraphBasicTagsType = {
 	title: string;
 	type?: string;
@@ -32,18 +23,6 @@ export type OpenGraphOptionalTagsType = {
 	localeAlternate?: string[];
 	siteName?: string;
 	video?: string;
-};
-
-type TwitterCardType = 'summary' | 'summary_large_image' | 'app' | 'player';
-
-export type TwitterTagsType = {
-	card?: TwitterCardType;
-	site?: string;
-	creator?: string;
-	title?: string;
-	description?: string;
-	image?: URL | string | null;
-	imageAlt?: string;
 };
 
 type Link = HTMLAttributes<'link'>;

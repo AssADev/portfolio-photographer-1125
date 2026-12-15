@@ -2,7 +2,7 @@ import { serializeError } from 'serialize-error';
 
 import { createLogger } from '#lib/logger.ts';
 
-export function withCORS(responseInit?: ResponseInit): ResponseInit {
+function withCORS(responseInit?: ResponseInit): ResponseInit {
 	return {
 		...responseInit,
 		headers: {
@@ -32,7 +32,7 @@ export function handleUnexpectedError(_request: Request, error: unknown) {
 	return invalidRequestResponse(import.meta.env.DEV ? serializeError(error) : 'Internal Server Error', 500);
 }
 
-export function invalidRequestResponse(error: unknown, status = 422) {
+function invalidRequestResponse(error: unknown, status = 422) {
 	return json(
 		{
 			success: false,
@@ -42,6 +42,4 @@ export function invalidRequestResponse(error: unknown, status = 422) {
 	);
 }
 
-
-
-export const apiLogger = createLogger('api');
+const apiLogger = createLogger('api');

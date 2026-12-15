@@ -100,10 +100,10 @@ const serviceInformations = computed(() => {
 				}"
 			>
 				<ServicesProject
-					v-for="(n, index) in projects.length"
+					v-for="(project, index) in projects"
 					:key="index"
-					:url="projects[index]!.full_slug"
-					:title="projects[index].content.informations![0].name"
+					:url="project.full_slug"
+					:title="project.content.informations![0].name"
 					:cursor-label="$t('discoverProject')"
 					:hover-scale="1.0375"
 					:class="{
@@ -125,7 +125,7 @@ const serviceInformations = computed(() => {
 							source
 							media="tablet"
 							:aspect-ratio="342 / 284"
-							:src="projects[index].content.informations![0].cover"
+							:src="project.content.informations![0].cover"
 							:sizes="
 								projects.length === 2 ? [{ desktop: '50vw' }, '100vw'] : [{ desktop: '80vw' }, '100vw']
 							"
@@ -135,7 +135,7 @@ const serviceInformations = computed(() => {
 							unstyled
 							layout="fullWidth"
 							:aspect-ratio="220 / 328"
-							:src="projects[index].content.informations![0].coverMobile"
+							:src="project.content.informations![0].coverMobile"
 						/>
 					</template>
 				</ServicesProject>

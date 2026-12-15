@@ -1,7 +1,7 @@
 import { MathUtils, TimestampQuery } from 'three/webgpu';
 
-import { pacesHeld } from './paceHold';
 import type { Renderer } from './Renderer';
+import { pacesHeld } from './paceHold';
 
 /**
  * Its thresholds, as shares of a frame's time : frames `late` by that much, or `missed` of them in a second (a
@@ -14,7 +14,19 @@ import type { Renderer } from './Renderer';
  * after `retryUntimed`, when the frames alone tell (each try, a second of jolts). Held `steady` seconds, its level is
  * kept for the next time (`remembered`).
  */
-const PACE = { hitch: 0.1, busy: 0.85, eased: 0.6, spare: 0.45, late: 1.2, onPace: 1.06, retry: 30, missed: 4, retryUntimed: 45, steady: 8, overrun: 2.6 };
+const PACE = {
+	hitch: 0.1,
+	busy: 0.85,
+	eased: 0.6,
+	spare: 0.45,
+	late: 1.2,
+	onPace: 1.06,
+	retry: 30,
+	missed: 4,
+	retryUntimed: 45,
+	steady: 8,
+	overrun: 2.6
+};
 
 const memoryOf = (name: string) => `pace2:${name}:${screen.width}×${screen.height}@${devicePixelRatio}`;
 
@@ -33,7 +45,7 @@ export const remembered = (name: string): { level: number } | null => {
 };
 
 /** What the pace sets : how finely a scene is drawn */
-export type PaceLevel = {
+type PaceLevel = {
 	/** Its level now (a pixel ratio, or the share of the finest it draws at) and the least and finest it may take */
 	level(): number;
 	least(): number;
@@ -81,8 +93,7 @@ export class Pace {
 		private readonly measurable: () => boolean = () => true,
 		/** Its name, for what it keeps on this device from one time to the next (`remembered`) */
 		private readonly name?: string
-	) {
-	}
+	) {}
 
 	/** The interval between two frames shown (s) : the screen's own pace, as fast as it goes */
 	public beat(interval: number) {
@@ -152,7 +163,11 @@ export class Pace {
 
 		if (this.slowSeconds >= 2) {
 			this.slowSeconds = this.spareSeconds = 0;
-			const afford = MathUtils.clamp(load !== null && load > PACE.busy ? PACE.eased / load : 0.85 / late, 0.3, 0.85);
+			const afford = MathUtils.clamp(
+				load !== null && load > PACE.busy ? PACE.eased / load : 0.85 / late,
+				0.3,
+				0.85
+			);
 			const level = scene.level();
 			const least = scene.least();
 			this.ceiling = Math.min(this.ceiling, level * 0.95);

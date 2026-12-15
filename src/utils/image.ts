@@ -9,11 +9,11 @@ import { type BreakpointKey, type Breakpoints, breakpoints, mapSortBreakpoints }
 
 import type { StoryblokAsset } from '#types/component-types-sb.js';
 
-export type ImgSize = string | Partial<Breakpoints> | [Partial<Breakpoints>, string?];
+type ImgSize = string | Partial<Breakpoints> | [Partial<Breakpoints>, string?];
 
-export type UnpicSBImageBaseProps = UnpicImageBaseProps<StoryblokOperations, undefined>;
+type UnpicSBImageBaseProps = UnpicImageBaseProps<StoryblokOperations, undefined>;
 
-export type CommonImageProps<TOperations extends Operations = Operations> = {
+type CommonImageProps<TOperations extends Operations = Operations> = {
 	width?: number;
 	height?: number;
 	layout?: 'fixed' | 'constrained' | 'fullWidth';
@@ -78,7 +78,7 @@ const ALL_RESOLUTIONS = [
 	// 2560, // WQXGA
 ];
 
-export function parseSizesFromBreakpoints(sizes: ImgSize) {
+function parseSizesFromBreakpoints(sizes: ImgSize) {
 	if (typeof sizes === 'string') return sizes;
 
 	const sizesArray = Array.isArray(sizes) ? sizes : [sizes];
@@ -168,18 +168,4 @@ export const parseMedia = (media?: string) => {
 	const bp = breakpoints[media as BreakpointKey];
 
 	return `(min-width: ${bp})`;
-};
-
-export const getAspectRatio = (src: string | StoryblokAsset) => {
-	const url = typeof src === 'string' ? src : src.filename;
-	if (!url || !url.includes('a.storyblok.com')) return undefined;
-
-	try {
-		const { width, height } = parseDimensionsFromUrl(url);
-		if (width && height) return width / height;
-	} catch {
-		return undefined;
-	}
-
-	return undefined;
 };

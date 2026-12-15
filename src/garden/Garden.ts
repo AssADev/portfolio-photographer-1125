@@ -2,6 +2,7 @@ import gsap from 'gsap';
 import {
 	Color,
 	MathUtils,
+	Matrix4,
 	type Mesh,
 	type NodeMaterial,
 	PerspectiveCamera,
@@ -13,21 +14,30 @@ import {
 	Vector4
 } from 'three/webgpu';
 
-import { Wind } from './world/Wind';
-import { DUSK_TIME } from './dusk';
-import { debugScenes, type DebugInfo } from '../utils/debug';
-import { Pace } from './pace';
-import { lawnVeil } from './veil';
-import { loadTiled } from './textures';
+import { type DebugInfo, debugScenes } from '../utils/debug';
+import { isHandheld } from '../utils/device';
 import { Renderer } from './Renderer';
-import { CAMERA, FIELD, PATH, QUALITY_SETTINGS, type Quality, WIND, meadowRadius, leastRatio } from './config';
+import { CAMERA, FIELD, PATH, QUALITY_SETTINGS, type Quality, WIND, leastRatio, meadowRadius } from './config';
+import { DUSK_TIME } from './dusk';
+import { isSmallGPU } from './gpu';
 import { type GardenItem, dwell } from './layout';
+import { Pace } from './pace';
 import { Post } from './post/Post';
 import { insideQuad } from './quad';
 import { SEASON_LOOKS, SPECIES, type Season, type SeasonLook, airWeights, mixLooks } from './seasons';
-import { isSmallGPU } from './gpu';
-import { isHandheld } from '../utils/device';
-import { FALL_BAND, GROWTH_BAND, MAX_GLOWS, SEASON_BAND, canopy, noise, seasonUniforms, setSeasonUniforms, u } from './shared';
+import {
+	FALL_BAND,
+	GROWTH_BAND,
+	MAX_GLOWS,
+	SEASON_BAND,
+	canopy,
+	noise,
+	seasonUniforms,
+	setSeasonUniforms,
+	u
+} from './shared';
+import { loadTiled } from './textures';
+import { lawnVeil } from './veil';
 import { Air } from './world/Air';
 import { Fauna } from './world/Fauna';
 import { Field } from './world/Field';
@@ -36,11 +46,13 @@ import { Ground } from './world/Ground';
 import { Litter, setLeaves, setMeadow } from './world/Litter';
 import { DEPARTURE, LAMP, Prints, SURROUNDINGS_START, type ScreenQuad } from './world/Prints';
 import { Snow } from './world/Snow';
+import { Wind } from './world/Wind';
+import { Writing } from './world/Writing';
 import { disposeAtlases, loadAtlases } from './world/atlases';
 
 export type { GardenItem, ScreenQuad };
 
-export type GardenOptions = {
+type GardenOptions = {
 	quality?: Quality;
 	/** A small GPU starts with less */
 	gpu?: { vendor: string; architecture: string };
@@ -51,6 +63,8 @@ export type GardenOptions = {
 	onLost?: () => void;
 	/** Nearly the whole screen : the site's buttons may come */
 	onGrown?: (grown: boolean) => void;
+	/** The middle of the screen, round the print in front : what the page writes there may come */
+	onRooted?: (rooted: boolean) => void;
 };
 
 type DayLight = {
@@ -136,6 +150,8 @@ const LAWN_LIFE = 16;
 const SPREAD_DURATION = 4.2;
 /** It covers nearly all the screen by then, slowing to its edges */
 const GROWN_AT = 0.5;
+/** It covers the middle of the screen by then, round the print it spreads from : what is written there may come */
+const ROOTED_AT = 0.2;
 const LEAF_FALL = 34;
 /** A small GPU halves its pace after this long untouched (ms), to save the battery */
 const REST_AFTER = 2500;
@@ -147,6 +163,8 @@ const _plane = new Plane(new Vector3(0, 1, 0), -0.22);
 const _hit = new Vector3();
 const _ndc = new Vector2();
 const _project = new Vector3();
+const _viewProjection = new Matrix4();
+const _pointerScreen = new Vector2();
 const _target = new Vector3();
 /** Scratch vectors : nothing allocated every frame */
 const _still = new Vector2();
@@ -177,6 +195,8 @@ export class Garden {
 	private readonly grass: Grass;
 	private readonly ground: Ground;
 	private readonly leaves: Litter;
+	/** What the page writes on its first screen's lawn, under the leaves */
+	private readonly writing = new Writing();
 	private readonly flowers: Litter | null;
 	private readonly snow: Snow;
 	private readonly air: Air;
@@ -271,6 +291,8 @@ export class Garden {
 	private spreadCall: gsap.core.Tween | null = null;
 	private grownCall: gsap.core.Tween | null = null;
 	private grown = false;
+	private rootedCall: gsap.core.Tween | null = null;
+	private rooted = false;
 
 	private constructor(
 		private readonly renderer: Renderer,
@@ -319,7 +341,12 @@ export class Garden {
 
 		this.field = new Field(settings.press);
 		this.wind = new Wind();
-		const inputs = { press: this.field.press, trail: () => this.field.trail, track: () => this.field.track, wind: this.wind };
+		const inputs = {
+			press: this.field.press,
+			trail: () => this.field.trail,
+			track: () => this.field.track,
+			wind: this.wind
+		};
 		this.ground = new Ground(this.field.press);
 		this.grass = new Grass(inputs, settings.density, this.modest);
 		this.leaves = new Litter('leaves', inputs);
@@ -345,7 +372,8 @@ export class Garden {
 			this.air.motes,
 			this.fauna.group,
 			this.fauna.bedsMesh,
-			this.prints.group
+			this.prints.group,
+			this.writing.mesh
 		);
 		if (this.flowers) this.scene.add(this.flowers.mesh);
 		if (this.flowers?.shadows) this.scene.add(this.flowers.shadows);
@@ -364,7 +392,10 @@ export class Garden {
 		const renderer = new Renderer({ canvas, device });
 		await renderer.init();
 
-		[noise.texture, canopy.texture] = await Promise.all([loadTiled('/assets/garden/noise.webp', 4), loadTiled('/assets/garden/canopy.webp', 8)]);
+		[noise.texture, canopy.texture] = await Promise.all([
+			loadTiled('/assets/garden/noise.webp', 4),
+			loadTiled('/assets/garden/canopy.webp', 8)
+		]);
 
 		const garden = new Garden(renderer, options);
 		if (import.meta.env.DEV) (window as Window & { gardenShared?: unknown }).gardenShared = { u, canopy };
@@ -510,18 +541,28 @@ export class Garden {
 	private stopSpread() {
 		this.spreadCall?.kill();
 		this.grownCall?.kill();
+		this.rootedCall?.kill();
 		this.setGrown(false);
+		this.setRooted(false);
 	}
 
 	private growIn(duration: number) {
 		this.grownCall?.kill();
 		this.grownCall = gsap.delayedCall(duration * GROWN_AT, () => this.setGrown(true));
+		this.rootedCall?.kill();
+		this.rootedCall = gsap.delayedCall(duration * ROOTED_AT, () => this.setRooted(true));
 	}
 
 	private setGrown(grown: boolean) {
 		if (grown === this.grown) return;
 		this.grown = grown;
 		this.options.onGrown?.(grown);
+	}
+
+	private setRooted(rooted: boolean) {
+		if (rooted === this.rooted) return;
+		this.rooted = rooted;
+		this.options.onRooted?.(rooted);
 	}
 
 	/**
@@ -608,7 +649,13 @@ export class Garden {
 		gsap.killTweensOf(this.tweens, 'reveal,growth,spread,vignette,meadow');
 		this.stopSpread();
 		this.position = this.rest(this.progress);
-		Object.assign(this.tweens, { reveal: 1, growth: GROWTH.full, spread: SPREAD.none, vignette: 0, band: GROWTH_BAND });
+		Object.assign(this.tweens, {
+			reveal: 1,
+			growth: GROWTH.full,
+			spread: SPREAD.none,
+			vignette: 0,
+			band: GROWTH_BAND
+		});
 		this.fauna.wake();
 		// (as slowly as the 404's meadow opens on the home)
 		const duration = this.reducedMotion ? 0.3 : SPREAD_DURATION;
@@ -649,7 +696,12 @@ export class Garden {
 		const duration = this.reducedMotion ? 0.3 : slow ? SPREAD_DURATION : 1.3;
 		gsap.to(this.tweens, { vignette: 0, duration, ease: 'sine.inOut' });
 		return new Promise<void>((resolve) => {
-			gsap.to(this.tweens, { growth: GROWTH.bare, duration, ease: slow ? 'power2.out' : 'power2.inOut', onComplete: resolve });
+			gsap.to(this.tweens, {
+				growth: GROWTH.bare,
+				duration,
+				ease: slow ? 'power2.out' : 'power2.inOut',
+				onComplete: resolve
+			});
 		});
 	}
 
@@ -719,12 +771,22 @@ export class Garden {
 		if (!spread) {
 			gsap.killTweensOf(this.tweens, 'reveal,growth,spread,vignette,meadow');
 			this.stopSpread();
-			Object.assign(this.tweens, { reveal: 1, growth: GROWTH.full, spread: SPREAD.none, vignette: 0, band: GROWTH_BAND });
+			Object.assign(this.tweens, {
+				reveal: 1,
+				growth: GROWTH.full,
+				spread: SPREAD.none,
+				vignette: 0,
+				band: GROWTH_BAND
+			});
 			return;
 		}
 		this.opened = true;
 		this.fauna.wake();
-		gsap.to(this.tweens, { spread: SPREAD.full, duration: this.reducedMotion ? 0.6 : SPREAD_DURATION, ease: 'power2.out' });
+		gsap.to(this.tweens, {
+			spread: SPREAD.full,
+			duration: this.reducedMotion ? 0.6 : SPREAD_DURATION,
+			ease: 'power2.out'
+		});
 		gsap.to(this.tweens, { vignette: 1, duration: this.reducedMotion ? 0.6 : SPREAD_DURATION, ease: 'sine.inOut' });
 		this.growIn(this.reducedMotion ? 0.6 : SPREAD_DURATION);
 	}
@@ -891,7 +953,10 @@ export class Garden {
 		}
 		// (unchanged, the canvas is left as it is : setting its size again reconfigures it and reallocates its targets, at every
 		// page change)
-		const drawn = this.renderer.getPixelRatio() === this.pixelRatio && canvas.width === Math.floor(this.width * this.pixelRatio) && canvas.height === Math.floor(this.height * this.pixelRatio);
+		const drawn =
+			this.renderer.getPixelRatio() === this.pixelRatio &&
+			canvas.width === Math.floor(this.width * this.pixelRatio) &&
+			canvas.height === Math.floor(this.height * this.pixelRatio);
 		if (!drawn) {
 			this.renderer.setPixelRatio(this.pixelRatio);
 			this.renderer.setSize(this.width, this.height, false);
@@ -920,6 +985,7 @@ export class Garden {
 		this.leaves.dispose();
 		this.flowers?.dispose();
 		this.snow.dispose();
+		this.writing.dispose();
 		this.air.dispose();
 		this.fauna.dispose();
 		disposeAtlases();
@@ -1096,11 +1162,20 @@ export class Garden {
 
 		this.placeCamera(new Vector2(0, 0), new Vector2(), 0);
 		this.camera.updateMatrixWorld();
-		[[-1, 1], [1, 1], [1, -1], [-1, -1]].forEach(([x, y], corner) => {
+		[
+			[-1, 1],
+			[1, 1],
+			[1, -1],
+			[-1, -1]
+		].forEach(([x, y], corner) => {
 			_ray.setFromCamera(_ndc.set(x, y), this.camera);
 			const hit = _ray.ray.intersectPlane(new Plane(new Vector3(0, 1, 0), -PATH.rest), _hit);
 			if (hit) this.firstScreen[corner].copy(hit);
 		});
+		this.writing.lay(
+			this.firstScreen,
+			_viewProjection.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
+		);
 		const min = new Vector2(Infinity, Infinity);
 		const max = new Vector2(-Infinity, -Infinity);
 		for (const [x, y] of [
@@ -1126,18 +1201,33 @@ export class Garden {
 	/** Where the first screen lies on the lawn : the ground under its corners, from where the free path starts */
 	private readonly firstScreen = [0, 1, 2, 3].map(() => new Vector3());
 
-	/** The first screen as it lies on the lawn now, for what the page writes there */
+	/** Further screens the page writes on (how far along the path each lies, units) : its titles */
+	private writings: readonly Readonly<Record<'wide' | 'narrow', number>>[] = [];
+	public setWritings(writings: readonly Readonly<Record<'wide' | 'narrow', number>>[]) {
+		this.writings = writings;
+	}
+
+	/**
+	 * The screens the page writes on as they lie on the lawn now : the first (`index` -1), then each of its `writings`,
+	 * while near enough to be seen
+	 */
 	private layLawn() {
-		if (!this.prints.free || this.position > 2.4) return;
+		if (!this.prints.free) return;
 		const { start } = this.prints;
-		const points = this.firstScreen.map((corner): [number, number] => {
-			_project.copy(corner);
-			_project.x += start.x;
-			_project.z += start.y;
-			_project.project(this.camera);
-			return [(_project.x * 0.5 + 0.5) * this.width, (0.5 - _project.y * 0.5) * this.height];
-		});
-		this.quads.push({ index: -1, kind: 'lawn', points, depth: Infinity });
+		const screen = this.portrait ? 'narrow' : 'wide';
+		const lay = (index: number, along: number) => {
+			if (Math.abs(this.position - along / PATH.spacing) > 2.4) return;
+			const points = this.firstScreen.map((corner): [number, number] => {
+				_project.copy(corner);
+				_project.x += start.x;
+				_project.z += start.y + along;
+				_project.project(this.camera);
+				return [(_project.x * 0.5 + 0.5) * this.width, (0.5 - _project.y * 0.5) * this.height];
+			});
+			this.quads.push({ index, kind: 'lawn', points, depth: Infinity });
+		};
+		lay(-1, 0);
+		this.writings.forEach((at, index) => lay(index, at[screen]));
 	}
 
 	private frontEdge() {
@@ -1180,7 +1270,9 @@ export class Garden {
 		const b = this.prints.placement(ib);
 		if (!a || !b) return new Vector2(this.pathX, position * PATH.spacing);
 		const first = this.prints.placement(0);
-		const across = first ? MathUtils.lerp(first.print.x, this.pathX, MathUtils.smoothstep(position, 0, 1)) : this.pathX;
+		const across = first
+			? MathUtils.lerp(first.print.x, this.pathX, MathUtils.smoothstep(position, 0, 1))
+			: this.pathX;
 		return new Vector2(across, MathUtils.lerp(this.centerOf(a, ia).y, this.centerOf(b, ib).y, local));
 	}
 
@@ -1234,7 +1326,8 @@ export class Garden {
 		this.lastTick = now;
 		this.pace.beat(tick);
 		const elapsed = (now - this.last) / 1000;
-		if (this.quality === 'low' && this.pace.vsync < 1 / 100 && elapsed < this.pace.vsync * 1.5 && !this.resized) return;
+		if (this.quality === 'low' && this.pace.vsync < 1 / 100 && elapsed < this.pace.vsync * 1.5 && !this.resized)
+			return;
 		// (on a phone at rest, untouched, every other frame : its grass sways slowly, thirty a second is as smooth to the
 		// eye ; sixty, the phone ran hot within minutes. Touched, scrolled, sixty again at once)
 		const atRest = this.quality === 'low' && (this.resting(now) || now < this.easedUntil);
@@ -1391,6 +1484,7 @@ export class Garden {
 			this.options.onHover?.(hovered);
 		}
 		this.layLawn();
+		this.writing.update(this.prints.start.x, this.prints.start.y, this.prints.free);
 		this.options.onFrame?.(this.quads);
 
 		// (a project's page over it : its band blurred, in the depth of field)
@@ -1500,7 +1594,9 @@ export class Garden {
 		if (lamped) {
 			const lamp = u.lamp.value;
 			const [x, z] = [lamped.print.x + LAMP.x, lamped.print.y + LAMP.z];
-			const glide = this.lampPlaced ? (k: number, to: number) => MathUtils.damp(k, to, 1.8, delta) : (_: number, to: number) => to;
+			const glide = this.lampPlaced
+				? (k: number, to: number) => MathUtils.damp(k, to, 1.8, delta)
+				: (_: number, to: number) => to;
 			lamp.set(glide(lamp.x, x), 1.7, glide(lamp.z, z), u.dusk.value * 2.4);
 			this.lampPlaced = true;
 		}
@@ -1515,7 +1611,10 @@ export class Garden {
 				time: this.time,
 				camera: this.camera,
 				pointer: this.pointerActive
-					? new Vector2((this.pointer.x * 0.5 + 0.5) * this.width, (0.5 - this.pointer.y * 0.5) * this.height)
+					? _pointerScreen.set(
+							(this.pointer.x * 0.5 + 0.5) * this.width,
+							(0.5 - this.pointer.y * 0.5) * this.height
+						)
 					: null,
 				pointerGround: this.pointerActive && this.pointerGroundValid ? this.pointerGround : null,
 				width: this.width,
@@ -1578,7 +1677,9 @@ export class Garden {
 		let best: ScreenQuad | null = null;
 		// (a tag lies flat on its note, as deep : over it, whatever their middles' depths)
 		const over = (quad: ScreenQuad, other: ScreenQuad) =>
-			quad.index === other.index && (quad.kind === 'tag') !== (other.kind === 'tag') && (quad.kind === 'note' || other.kind === 'note')
+			quad.index === other.index &&
+			(quad.kind === 'tag') !== (other.kind === 'tag') &&
+			(quad.kind === 'note' || other.kind === 'note')
 				? quad.kind === 'tag'
 				: quad.depth < other.depth;
 		for (const quad of this.quads) {

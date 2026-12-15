@@ -13,7 +13,7 @@ import {
 	removeHomeSlug
 } from '#storyblok/helpers/specialSlugs';
 
-export interface ProcessedLink {
+interface ProcessedLink {
 	originalPath: string;
 	trimmedPath: string;
 	slug: string;
@@ -58,14 +58,14 @@ export async function getStoryblokLinks(): Promise<ProcessedLink[]> {
 /**
  * Helper function to join URL segments, especially for Windows paths :
  */
-export function webJoin(...segments: string[]) {
+function webJoin(...segments: string[]) {
 	return join(...segments).replace(/\\/g, '/');
 }
 
 /**
  * Helper function to build a URL path from language and slug :
  */
-export function buildUrlPath(lang: string, slug: string): string {
+function buildUrlPath(lang: string, slug: string): string {
 	let processedSlug = slug;
 	if (slug === HOME_SLUG) processedSlug = '/';
 
@@ -122,7 +122,7 @@ export function getRoutePathsFromLinks(links: ProcessedLink[]): string[] {
 	return [...new Set(routeList)];
 }
 
-export interface SitemapEntry {
+interface SitemapEntry {
 	url: string;
 	links?: Array<{
 		lang: string;

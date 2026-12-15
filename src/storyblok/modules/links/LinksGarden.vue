@@ -11,9 +11,11 @@ import { trackNavigationClick } from '#utils/tracking.ts';
 import GardenSheets from '#components/partials/GardenSheets.vue';
 
 import { $garden, $gardenQuads } from '#stores/garden.ts';
+import { $global } from '#stores/global.ts';
 import type { LinksPageData } from '#storyblok/helpers/linksPage.ts';
 import LinksCard from '#storyblok/partials/links/LinksCard.vue';
 import LinksName from '#storyblok/partials/links/LinksName.vue';
+import LinksShelf from '#storyblok/partials/links/LinksShelf.vue';
 
 import type { GardenItem, ScreenQuad } from '../../../garden/Garden';
 import { PATH } from '../../../garden/config';
@@ -30,7 +32,6 @@ const { page } = defineProps<{ page: LinksPageData }>();
 const words = {
 	service: t('linksServices'),
 	see: t('linksDiscover'),
-	buy: t('linksSee'),
 	meet: t('linksMeet'),
 	session: t('linksSession'),
 	write: t('linksWrite')
@@ -49,7 +50,7 @@ const remembered = () => {
 const draw = () => {
 	const last = remembered();
 	const drawn: Record<string, string> = {};
-	const items = layLinks(
+	const { items } = layLinks(
 		page.path,
 		(projects, key) => {
 			const taken = new Set(Object.values(drawn));
@@ -72,7 +73,10 @@ const draw = () => {
 
 // (the same on the server and as the page wakes up : drawn once it has)
 const first = (projects: LinksProject[]) => projects[0];
-const items = ref<GardenItem[]>(layLinks(page.path, first, words));
+const laid = layLinks(page.path, first, words);
+const items = ref<GardenItem[]>(laid.items);
+/** The gear's shelves, each one's label on a screen of its own along the path */
+const headings = laid.headings;
 const thumbnails = computed(() => items.value.map(({ image }) => resized(image, 840)));
 
 const garden = useStore($garden);
@@ -82,6 +86,8 @@ const live = computed(() => hydrated.value && garden.value.status === 'ready');
 const sectionRef = useTemplateRef<HTMLElement>('section');
 const openingRef = useTemplateRef<HTMLElement>('opening');
 const nameRef = useTemplateRef<InstanceType<typeof LinksName>>('name');
+const writingRefs = useTemplateRef<HTMLElement[]>('writings');
+const shelfRefs = useTemplateRef<InstanceType<typeof LinksShelf>[]>('shelves');
 const cardRef = useTemplateRef<InstanceType<typeof LinksCard>>('card');
 
 /** Cream on the snow by day : a deeper shadow holds them out of it */
@@ -100,8 +106,13 @@ const range = () => Math.max(1, (sectionRef.value?.offsetHeight ?? 0) - innerHei
 const onScroll = () => {
 	const section = sectionRef.value;
 	if (!section) return;
-	const share = clamp((scrollY - section.offsetTop) / range(), 0, 1);
-	$garden.setKey('progress', share * reach(narrow() ? 'narrow' : 'wide'));
+	const screen = narrow() ? 'narrow' : 'wide';
+	const progress = clamp((scrollY - section.offsetTop) / range(), 0, 1) * reach(screen);
+	$garden.setKey('progress', progress);
+	// (a title once its screen is nearly there)
+	headings.forEach(({ at }, index) => {
+		if (Math.abs(progress - at[screen] / PATH.spacing) < 0.7) shelfRefs.value?.[index]?.enter();
+	});
 };
 
 /** Scrolls to what is focused from the keyboard */
@@ -115,17 +126,25 @@ const goTo = (index: number) => {
 	else scrollTo({ top, behavior: 'smooth' });
 };
 
-// What is written on the lawn follows it
-let lying = false;
+// What is written on the lawn follows it : the first screen, each title's
+const lieOn = (element: HTMLElement | null | undefined, quad: ScreenQuad | undefined) => {
+	if (!element) return;
+	const transform = quad && quadTransform(element.offsetWidth, element.offsetHeight, quad.points);
+	if (transform) element.style.transform = transform;
+	element.classList.toggle('is-away', !transform);
+};
 const lay = (quads: readonly ScreenQuad[]) => {
-	const opening = openingRef.value;
-	if (!opening) return;
-	const lawn = quads.find(({ kind }) => kind === 'lawn');
-	const transform = lawn && quadTransform(opening.offsetWidth, opening.offsetHeight, lawn.points);
-	if (transform) opening.style.transform = transform;
-	if (!!transform === lying) return;
-	lying = !!transform;
-	opening.classList.toggle('is-away', !lying);
+	const lawns = quads.filter(({ kind }) => kind === 'lawn');
+	lieOn(
+		openingRef.value,
+		lawns.find(({ index }) => index === -1)
+	);
+	writingRefs.value?.forEach((writing, index) =>
+		lieOn(
+			writing,
+			lawns.find((quad) => quad.index === index)
+		)
+	);
 };
 
 const label = (item: GardenItem) =>
@@ -136,14 +155,20 @@ const label = (item: GardenItem) =>
 			: item.id === 'contact'
 				? t('linksWrite')
 				: t('discoverService');
-const follow = (event: MouseEvent, item: GardenItem) =>
+/** The last print opens the site's contact forms (its mail only where nothing runs) */
+const follow = (event: MouseEvent, item: GardenItem) => {
 	trackNavigationClick(event, { buttonText: item.title || item.line });
+	if (item.id !== 'contact') return;
+	event.preventDefault();
+	$global.setKey('isContactToggled', true);
+};
 
-// Their name once the lawn has spread, the label after it (nothing to wait for where there is no garden)
+// Their name once the lawn has spread round the portrait, the label after it (nothing to wait for where there is no
+// garden)
 let entered = false;
 const enter = () => {
-	const { grown, status } = $garden.get();
-	if (entered || !(grown || status === 'unsupported')) return;
+	const { rooted, status } = $garden.get();
+	if (entered || !(rooted || status === 'unsupported')) return;
 	entered = true;
 	nameRef.value?.enter();
 	cardRef.value?.enter();
@@ -151,6 +176,7 @@ const enter = () => {
 const leave = () => {
 	entered = true;
 	nameRef.value?.leave();
+	shelfRefs.value?.forEach((shelf) => shelf.leave());
 	cardRef.value?.leave();
 };
 
@@ -159,6 +185,10 @@ onMounted(() => {
 	items.value = draw();
 	onScroll();
 	$garden.setKey('items', items.value);
+	$garden.setKey(
+		'writings',
+		headings.map(({ at }) => at)
+	);
 	addEventListener('scroll', onScroll, { passive: true });
 	addEventListener('resize', onScroll);
 	document.addEventListener('astro:before-preparation', leave);
@@ -171,6 +201,7 @@ watch(live, onScroll, { flush: 'post' });
 
 onBeforeUnmount(() => {
 	$garden.setKey('items', null);
+	$garden.setKey('writings', []);
 	$garden.setKey('hovered', null);
 	unlisteners.forEach((unlisten) => unlisten());
 	removeEventListener('scroll', onScroll);
@@ -182,7 +213,7 @@ onBeforeUnmount(() => {
 <template>
 	<section ref="section" class="links-garden" data-lawn :class="{ 'is-live': live }" :style="lengths">
 		<div ref="opening" class="links-garden-opening">
-			<LinksName ref="name" class="links-garden-name" :name="page.name" :snowy :plain />
+			<LinksName ref="name" class="links-garden-name" :name="page.name" :snowy :plain :drawn="live" />
 			<LinksCard
 				ref="card"
 				class="links-garden-card"
@@ -191,6 +222,17 @@ onBeforeUnmount(() => {
 				:biography="page.biography"
 			/>
 		</div>
+		<template v-if="live">
+			<div
+				v-for="({ id, title, description }, index) in headings"
+				:key="id"
+				ref="writings"
+				class="links-garden-writing is-away"
+				:class="index % 2 ? 'is-right' : 'is-left'"
+			>
+				<LinksShelf ref="shelves" class="links-garden-shelf" :title="title" :description="description" />
+			</div>
+		</template>
 		<GardenSheets :items :thumbnails :live :label @reach="goTo" @follow="follow" />
 	</section>
 </template>
@@ -236,18 +278,70 @@ onBeforeUnmount(() => {
 	}
 }
 
-// Their first name before the portrait, their last after it, on one line
+// A title's screen, as it lies on the lawn
+.links-garden-writing {
+	--unit: min(23.25vw, 35.7svh);
+
+	position: fixed;
+	inset: 0 0 auto;
+	z-index: 3;
+	height: 100lvh;
+	pointer-events: none;
+	transform-origin: 0 0;
+
+	&.is-away {
+		visibility: hidden;
+	}
+
+	@media (max-aspect-ratio: 4 / 5) {
+		--unit: 54vw;
+	}
+}
+
+// (to one side, then the other, turned a little : across the screen it would fall under the prints by it)
+.links-garden-shelf {
+	position: absolute;
+	top: 50%;
+	width: max(300px, var(--unit) * 1.4);
+	max-width: 80vw;
+	translate: 0 -50%;
+
+	.is-left & {
+		left: 9vw;
+		rotate: -1.6deg;
+	}
+
+	.is-right & {
+		right: 9vw;
+		justify-content: flex-end;
+		rotate: 1.4deg;
+	}
+
+	@media (max-aspect-ratio: 4 / 5) {
+		.is-left &,
+		.is-right & {
+			right: auto;
+			left: 7vw;
+			justify-content: flex-start;
+			width: 76vw;
+		}
+	}
+}
+
+// Their name across the portrait, in the middle of the screen (where the loader is, which it falls on) : the first
+// above it on its left, the last under it on its right, as signed. The portrait shows about 0.98 × 1.51 units
+// (0.79 × 1.28 on a phone)
 .links-garden-name {
-	font-size: min(14.7vw, var(--unit) * 0.8);
+	font-size: min(11vw, var(--unit) * 0.52);
 
 	:deep(.is-first) {
-		top: 31%;
-		right: calc(50% + var(--unit) * 0.89);
+		top: calc(50% - var(--unit) * 0.95);
+		right: calc(50% + var(--unit) * 0.57);
 	}
 
 	:deep(.is-last) {
-		top: 31%;
-		left: calc(50% + var(--unit) * 0.24);
+		top: calc(50% + var(--unit) * 0.875 - 0.8em);
+		left: calc(50% + var(--unit) * 0.6);
 	}
 
 	&.is-plain {
@@ -260,9 +354,9 @@ onBeforeUnmount(() => {
 		}
 	}
 
-	// (too narrow : one under the other, the first beside the portrait)
+	// (too narrow : the first over the portrait, the last under it)
 	@media (max-aspect-ratio: 4 / 5) {
-		font-size: 32.4vw;
+		font-size: 30vw;
 
 		&,
 		&.is-plain {
@@ -272,30 +366,32 @@ onBeforeUnmount(() => {
 			}
 
 			:deep(.is-last) {
-				left: 4.5vw;
+				right: 4.5vw;
+				left: auto;
 			}
 		}
 
 		:deep(.is-first) {
-			top: calc(50% - var(--unit) * 1.25);
+			top: calc(50% - var(--unit) * 0.71 - 0.8em);
 		}
 
 		:deep(.is-last) {
-			top: calc(50% - var(--unit) * 0.67);
+			top: calc(50% + var(--unit) * 0.67);
 		}
 	}
 }
 
+// (on the left, under their first name ; under it all on a phone)
 .links-garden-card {
 	position: absolute;
-	top: 60%;
-	left: calc(50% + var(--unit) * 0.11);
+	top: calc(50% - var(--unit) * 0.25);
+	right: calc(50% + var(--unit) * 0.6);
 	width: max(330px, var(--unit) * 1.22);
 
 	@media (max-aspect-ratio: 4 / 5) {
-		top: calc(50% - var(--unit) * 0.02);
-		right: 7vw;
-		left: auto;
+		top: calc(50% + var(--unit) * 0.67 + 30vw * 0.8 + 14px);
+		right: auto;
+		left: 7vw;
 		width: min(84vw, 420px);
 	}
 }

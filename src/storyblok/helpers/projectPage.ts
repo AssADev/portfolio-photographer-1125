@@ -7,10 +7,6 @@ import { type TextRun, richTextRuns } from '#utils/richTextRuns.ts';
 import { richTextToPlainText } from '#utils/richTextToPlainText.ts';
 import { assetSize } from '#utils/storyblokImage.ts';
 
-import { type ProjectSeo, isWrittenAlt, projectPictureAlt, projectSeo, projectSummary } from '#storyblok/helpers/projectSeo.ts';
-
-import { twinsOf } from '#storyblok/helpers/twinPictures.ts';
-
 import type {
 	StoryblokAsset,
 	StoryblokHome,
@@ -20,6 +16,15 @@ import type {
 	StoryblokProjectTestimonial,
 	StoryblokService
 } from '#types/component-types-sb.js';
+
+import {
+	type ProjectSeo,
+	isWrittenAlt,
+	projectPictureAlt,
+	projectSeo,
+	projectSummary
+} from '#storyblok/helpers/projectSeo.ts';
+import { twinsOf } from '#storyblok/helpers/twinPictures.ts';
 
 /** A picture of a project (a video : its thumbnail, and the film) */
 export type ProjectPicture = {
@@ -65,12 +70,10 @@ export type ProjectPageData = {
 };
 
 /** The address of a link field, if one is given */
-const hrefOf = (link?: { url?: string; cached_url?: string }) => link?.url?.trim() || link?.cached_url?.trim() || undefined;
+const hrefOf = (link?: { url?: string; cached_url?: string }) =>
+	link?.url?.trim() || link?.cached_url?.trim() || undefined;
 
-const toPicture = (
-	asset: StoryblokAsset | undefined | null,
-	video?: StoryblokProjectItemVideo
-): ProjectPicture[] => {
+const toPicture = (asset: StoryblokAsset | undefined | null, video?: StoryblokProjectItemVideo): ProjectPicture[] => {
 	const size = assetSize(asset?.filename);
 	if (!asset?.filename || !size) return [];
 	const links = Object.fromEntries(
@@ -93,16 +96,16 @@ const toPicture = (
 export const picturesOf = (story: ISbStoryData<StoryblokProject>) => {
 	const informations = story.content.informations?.[0];
 	const cover = toPicture(
-		[informations?.cover, informations?.coverMobile].find((candidate) => candidate?.filename && assetSize(candidate.filename))
+		[informations?.cover, informations?.coverMobile].find(
+			(candidate) => candidate?.filename && assetSize(candidate.filename)
+		)
 	);
 	const pictures: ProjectPicture[] = [];
 	for (const block of story.content.body ?? []) {
 		if (block.component !== 'ProjectLayout') continue;
 		for (const item of block.items ?? []) {
 			pictures.push(
-				...(item.component === 'ProjectItemPicture'
-					? toPicture(item.picture)
-					: toPicture(item.thumbnail, item))
+				...(item.component === 'ProjectItemPicture' ? toPicture(item.picture) : toPicture(item.thumbnail, item))
 			);
 		}
 	}
@@ -124,13 +127,16 @@ export const summaryOf = (story: ISbStoryData<StoryblokProject>, seo: ProjectSeo
 };
 
 /** What its clients said of a project, each where the CMS has it among its pictures (its cover always first) */
-export const quotesOf = (story: ISbStoryData<StoryblokProject>) => {
+const quotesOf = (story: ISbStoryData<StoryblokProject>) => {
 	const body = story.content.body ?? [];
 	return body.flatMap((block, index) =>
 		block.component === 'ProjectTestimonial'
 			? toQuote(
 					block,
-					Math.max(1, picturesOf({ ...story, content: { ...story.content, body: body.slice(0, index) } }).length)
+					Math.max(
+						1,
+						picturesOf({ ...story, content: { ...story.content, body: body.slice(0, index) } }).length
+					)
 				)
 			: []
 	);

@@ -4,7 +4,7 @@
  */
 
 /** The quality the pictures are served at : WebP 95, as fine as 100 to the eye at a third of its weight */
-export const IMAGE_QUALITY = 95;
+const IMAGE_QUALITY = 95;
 
 /** The widths a project's pictures are served at on its page (px) */
 export const PROJECT_WIDTHS = [480, 768, 1080, 1440, 1920, 2560];

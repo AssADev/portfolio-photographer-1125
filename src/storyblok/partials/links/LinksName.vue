@@ -1,16 +1,20 @@
 <script setup lang="ts">
 import gsap from 'gsap';
-import { onBeforeUnmount, useTemplateRef } from 'vue';
+import { onBeforeUnmount, useTemplateRef, watch } from 'vue';
 
 import { reducedMotion } from '#utils/device.ts';
+import { letterPainter } from '#utils/paintLetters.ts';
 import type { TextRun } from '#utils/richTextRuns.ts';
+
+import { lawnWriting } from '../../../garden/lawnWriting';
 
 /**
  * Their name, as large as the screen takes it, written on the lawn : its letters rise from the grass one after the
  * other once it has spread. Cream, its shadow deeper on the snow by day (`snowy`) ; in
- * ink where there is no lawn (`plain`)
+ * ink where there is no lawn (`plain`). On the garden's lawn (`drawn`), the garden draws it, the leaves and the flowers
+ * over it : its letters here only lay it out and move, unseen, painted for it on each change
  */
-const { name } = defineProps<{ name: TextRun[]; snowy: boolean; plain: boolean }>();
+const { name, drawn } = defineProps<{ name: TextRun[]; snowy: boolean; plain: boolean; drawn: boolean }>();
 
 const rootRef = useTemplateRef<HTMLElement>('root');
 const words = name
@@ -18,7 +22,29 @@ const words = name
 	.filter(({ letters }) => letters.length);
 const whole = words.map(({ letters }) => letters.join('')).join(' ');
 
-const letters = () => rootRef.value?.querySelectorAll('.links-name-letter') ?? [];
+const letters = () => rootRef.value?.querySelectorAll<HTMLElement>('.links-name-letter') ?? [];
+
+let painter: ReturnType<typeof letterPainter> | null = null;
+const paint = () => {
+	if (!painter?.paint()) return;
+	lawnWriting.canvas = painter.canvas;
+	lawnWriting.version++;
+};
+const stopPainting = () => {
+	gsap.ticker.remove(paint);
+	if (painter && lawnWriting.canvas === painter.canvas) lawnWriting.canvas = null;
+	painter = null;
+};
+watch(
+	() => drawn,
+	(now) => {
+		const frame = rootRef.value?.offsetParent;
+		if (!now || !(frame instanceof HTMLElement)) return stopPainting();
+		painter ??= letterPainter(frame, letters);
+		gsap.ticker.add(paint);
+	},
+	{ flush: 'post' }
+);
 const enter = () => {
 	if (reducedMotion()) return void gsap.set(letters(), { autoAlpha: 1 });
 	gsap.fromTo(
@@ -38,13 +64,16 @@ const leave = () => {
 		overwrite: true
 	});
 };
-onBeforeUnmount(() => gsap.killTweensOf(letters()));
+onBeforeUnmount(() => {
+	gsap.killTweensOf(letters());
+	stopPainting();
+});
 
 defineExpose({ enter, leave });
 </script>
 
 <template>
-	<h1 ref="root" class="links-name" :class="{ 'is-snowy': snowy, 'is-plain': plain }">
+	<h1 ref="root" class="links-name" :class="{ 'is-snowy': snowy, 'is-plain': plain, 'is-drawn': drawn }">
 		<span class="sr-only">{{ whole }}</span>
 		<span
 			v-for="(word, rank) in words"
@@ -66,6 +95,11 @@ defineExpose({ enter, leave });
 	line-height: 0.8;
 	color: #f4eee0;
 	letter-spacing: -0.02em;
+
+	// (the garden shows it : its letters still move here, as they are painted for it)
+	&.is-drawn {
+		opacity: 0;
+	}
 }
 
 .links-name-word {

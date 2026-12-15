@@ -26,7 +26,7 @@ export const email: ValidatorFn = (val: unknown, p, ctx) => {
 	);
 };
 
-export const minDate: ValidatorFn = (val: unknown) => {
+const minDate: ValidatorFn = (val: unknown) => {
 	if (!val) return true;
 	const date = new Date(val as string);
 	const today = new Date();

@@ -49,7 +49,6 @@ const unsubscribers: (() => void)[] = [];
 let timeout: ReturnType<typeof setTimeout> | undefined;
 let giveUp: ReturnType<typeof setTimeout> | undefined;
 
-
 const showApp = () => {
 	(window as Window & { isSiteLoaded?: boolean }).isSiteLoaded = true;
 	document.documentElement.classList.remove('is-site-loading');
@@ -134,11 +133,33 @@ const part = async () => {
 	}
 	// (a long frame while they come in does not skip them on : their entrance is seen whole, slowed at worst)
 	gsap.ticker.lagSmoothing(...LAG.entrance);
+	gsap.from([left, right], {
+		autoAlpha: 0,
+		yPercent: 30,
+		duration: 0.7,
+		delay: 0.15,
+		ease: 'power3.out',
+		stagger: 0.08
+	});
+	// (they part only once the bar's length is known : it never changes as it shows)
+	await Promise.all([sized(), new Promise((resolve) => setTimeout(resolve, 600))]);
+	if (!parts()) return;
+	parted = true;
 	parting = gsap
-		.timeline({ delay: 0.15, onComplete: () => gsap.ticker.lagSmoothing(...LAG.default) })
-		.from([left, right], { autoAlpha: 0, yPercent: 30, duration: 0.7, ease: 'power3.out', stagger: 0.08 }, 0)
-		.to({ share: 0 }, { share: 1, duration: 1.1, ease: 'power3.inOut', onUpdate() { spread(elements, this.targets()[0].share); } }, 0.45)
-		.add(fill, 0.75);
+		.timeline({ onComplete: () => gsap.ticker.lagSmoothing(...LAG.default) })
+		.to(
+			{ share: 0 },
+			{
+				share: 1,
+				duration: 1.1,
+				ease: 'power3.inOut',
+				onUpdate() {
+					spread(elements, this.targets()[0].share);
+				}
+			},
+			0
+		)
+		.add(fill, 0.3);
 };
 
 /** Resolves once the bar has been seen filling for a while (it starts empty, as the initials part) */
@@ -157,16 +178,22 @@ const fill = () => {
 };
 
 /**
- * The loader stays in the middle of the screen ; the garden's first print lands about there (`landing` : its sheet's
- * corners on screen). Its bar is only made as short as it must be to lie wholly under the print : the widest that
- * fits, the initials at its ends. A print landing aside (the links' portrait) hides it at no length : it keeps
- * the widest
+ * The loader stays in the middle of the screen ; the garden's first print lands there (`landing` : its sheet's corners
+ * on screen). Its bar is only made as short as it must be to lie wholly under the print : the widest that fits, the
+ * initials at its ends
  */
 const WIDEST = 170;
 let hides = true;
+/** The initials have started to part : the bar shows, its length kept (unless the screen changes) */
+let parted = false;
+let fittedTo = '';
 const fit = (landing: readonly (readonly [number, number])[] | null) => {
 	const elements = parts();
-	if (!elements || !landing?.length) return;
+	const screen = `${innerWidth}×${innerHeight}`;
+	if (!elements || !landing?.length || (parted && screen === fittedTo)) return;
+	fittedTo = screen;
+	// (together still : they stay together, in the middle, whatever the bar's new length)
+	if (!parted) requestAnimationFrame(() => parted || spread(elements, 0));
 	const { content, left, right } = elements;
 	const gap = parseFloat(getComputedStyle(content).columnGap || '0');
 	const letters = left.offsetWidth + right.offsetWidth + gap * 2;
@@ -188,6 +215,27 @@ const fit = (landing: readonly (readonly [number, number])[] | null) => {
 	hides = false;
 	content.style.setProperty('--bar', `${WIDEST}px`);
 };
+
+/**
+ * Resolves once the bar's length is known : the garden's first print has landed somewhere (`landing`), or there is no
+ * garden print to wait for (no garden, or a page without prints once loaded) ; at worst after `SIZE_WAIT` ms
+ */
+const SIZE_WAIT = 2500;
+const sized = () =>
+	new Promise<void>((resolve) => {
+		const since = performance.now();
+		const check = () => {
+			const { landing, status, items } = $garden.get();
+			const known =
+				!!landing?.length ||
+				status === 'unsupported' ||
+				(document.readyState === 'complete' && !items?.length) ||
+				performance.now() - since > SIZE_WAIT;
+			if (known) resolve();
+			else setTimeout(check, 50);
+		};
+		check();
+	});
 
 const end = () => {
 	clearTimeout(giveUp);
@@ -231,7 +279,7 @@ const fallOn = (quad: () => [number, number][] | null, timeout: number) => {
 /** The garden's print in front */
 const fallOnGarden = () => {
 	const front = $garden.get().items?.[0]?.at ? 0 : Math.round($garden.get().progress);
-	// (a print landing well aside hides nothing : they go as it comes)
+	// (a print landing aside hides nothing : they go as it comes)
 	fallOn(() => printCorners(front), hides ? 1250 : 60);
 };
 
@@ -249,7 +297,18 @@ const close = () => {
 	if (!elements || !container) return end();
 	const { left, right } = elements;
 	gsap.timeline({ onComplete: end })
-		.to({ share: 1 }, { share: 0, duration: 0.75, ease: 'power3.inOut', onUpdate() { spread(elements, this.targets()[0].share); } }, 0)
+		.to(
+			{ share: 1 },
+			{
+				share: 0,
+				duration: 0.75,
+				ease: 'power3.inOut',
+				onUpdate() {
+					spread(elements, this.targets()[0].share);
+				}
+			},
+			0
+		)
 		.add(open, 0.55)
 		.to([left, right], { autoAlpha: 0, yPercent: -30, duration: 0.5, ease: 'power2.in', stagger: 0.05 }, 0.7)
 		.to(container, { autoAlpha: 0, duration: 0.6, ease: 'sine.inOut' }, 0.85);
@@ -356,13 +415,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-	<div
-		v-if="isVisible"
-		ref="container"
-		aria-hidden="true"
-		class="loader-container"
-		:class="{ 'is-clear': cleared }"
-	>
+	<div v-if="isVisible" ref="container" aria-hidden="true" class="loader-container" :class="{ 'is-clear': cleared }">
 		<div ref="content" class="loader-content">
 			<span class="loader-letter is-left">{{ initials[0] }}</span>
 			<span class="loader-bar"><span class="loader-bar-fill" /></span>
@@ -424,7 +477,6 @@ onUnmounted(() => {
 	overflow: hidden;
 	background: rgba($ink, 0.16);
 	border-radius: 2px;
-	transition: width 1.1s $power3InOut;
 }
 
 .loader-bar-fill {

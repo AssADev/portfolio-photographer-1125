@@ -9,12 +9,6 @@ import type {
 	StoryblokServices
 } from './component-types-sb';
 
-export type DatasourceEntry = {
-	dimension_value: string;
-	value: string;
-	name: string;
-};
-
 export type PageContentTypes =
 	StoryblokBiography | StoryblokHome | StoryblokLinks | StoryblokProject | StoryblokService | StoryblokServices;
 

@@ -1,10 +1,37 @@
-import { Discard, Fn, If, attribute, cross, float, int, mix, normalize, smoothstep, uniformArray, varying, vec3, vec4 } from 'three/tsl';
-import { BufferAttribute, BufferGeometry, DoubleSide, InstancedBufferAttribute, InstancedBufferGeometry, Euler, Matrix4, Mesh, NodeMaterial, Quaternion, Vector3, ZeroFactor } from 'three/webgpu';
+import {
+	Discard,
+	Fn,
+	If,
+	attribute,
+	cross,
+	float,
+	int,
+	mix,
+	normalize,
+	smoothstep,
+	uniformArray,
+	varying,
+	vec3,
+	vec4
+} from 'three/tsl';
+import {
+	BufferAttribute,
+	BufferGeometry,
+	DoubleSide,
+	Euler,
+	InstancedBufferAttribute,
+	InstancedBufferGeometry,
+	Matrix4,
+	Mesh,
+	NodeMaterial,
+	Quaternion,
+	Vector3,
+	ZeroFactor
+} from 'three/webgpu';
 
 import type { Float, Vec2, Vec3, Vec4 } from '../../garden/shared';
 import { casterMaterial } from '../Shadows';
 import type { PondMaps } from '../water';
-
 import { type Fur, hairLight, locks } from './fur';
 import { embossed, overWater, underWater, veiled } from './light';
 
@@ -18,7 +45,7 @@ const _held4 = new Matrix4();
 const _q = new Quaternion();
 const _aim = new Quaternion();
 const _held = new Quaternion();
-const _one = new Vector3(1, 1, 1);
+const _size = new Vector3();
 const _v = new Vector3();
 const _side = new Vector3();
 const _up = new Vector3();
@@ -53,7 +80,14 @@ export class Beast {
 	public caster: NodeMaterial | null = null;
 
 	public joint(parent: number, at: Point) {
-		this.joints.push({ parent, at: new Vector3(...at), turn: new Euler(0, 0, 0, 'YXZ'), scale: new Vector3(1, 1, 1), slid: 0, world: new Matrix4() });
+		this.joints.push({
+			parent,
+			at: new Vector3(...at),
+			turn: new Euler(0, 0, 0, 'YXZ'),
+			scale: new Vector3(1, 1, 1),
+			slid: 0,
+			world: new Matrix4()
+		});
 		return this.joints.length - 1;
 	}
 
@@ -71,13 +105,31 @@ export class Beast {
 	 * A body through its sections, smoothly : `colour` by how far along (0..1) and around (0 its right, a quarter its back) ;
 	 * `carve` swells or hollows it there (1 : as its sections say) ; `hair`, how many locks go round it
 	 */
-	public loft(sections: Section[], rings: number, around: number, colour: (t: number, angle: number) => Tint, carve?: (t: number, angle: number) => number, hair = 1) {
+	public loft(
+		sections: Section[],
+		rings: number,
+		around: number,
+		colour: (t: number, angle: number) => Tint,
+		carve?: (t: number, angle: number) => number,
+		hair = 1
+	) {
 		const read = (list: number[], t: number) => {
 			const x = t * (list.length - 1);
 			const i = Math.min(Math.floor(x), list.length - 2);
 			const f = x - i;
-			const [p0, p1, p2, p3] = [list[Math.max(i - 1, 0)], list[i], list[i + 1], list[Math.min(i + 2, list.length - 1)]];
-			return 0.5 * (2 * p1 + (p2 - p0) * f + (2 * p0 - 5 * p1 + 4 * p2 - p3) * f * f + (3 * p1 - p0 - 3 * p2 + p3) * f * f * f);
+			const [p0, p1, p2, p3] = [
+				list[Math.max(i - 1, 0)],
+				list[i],
+				list[i + 1],
+				list[Math.min(i + 2, list.length - 1)]
+			];
+			return (
+				0.5 *
+				(2 * p1 +
+					(p2 - p0) * f +
+					(2 * p0 - 5 * p1 + 4 * p2 - p3) * f * f +
+					(3 * p1 - p0 - 3 * p2 + p3) * f * f * f)
+			);
 		};
 		const of = (key: (section: Section) => number) => sections.map(key);
 		const [xs, ys, zs] = [0, 1, 2].map((axis) => of((section) => section.at[axis]));
@@ -89,7 +141,9 @@ export class Beast {
 		const points: Vector3[] = [];
 		for (let i = 0; i <= rings; i++) {
 			const t = i / rings;
-			centre(Math.min(1, t + 0.01), _way).sub(centre(Math.max(0, t - 0.01), _v)).normalize();
+			centre(Math.min(1, t + 0.01), _way)
+				.sub(centre(Math.max(0, t - 0.01), _v))
+				.normalize();
 			_side.set(0, 1, 0).cross(_way).normalize();
 			_up.crossVectors(_way, _side);
 			for (let j = 0; j <= around; j++) {
@@ -111,11 +165,17 @@ export class Beast {
 			const bone = sections[k].bone + (sections[k + 1].bone - sections[k].bone) * (x - k);
 			for (let j = 0; j <= around; j++) {
 				const a = points[Math.min(i + 1, rings) * row + j].clone().sub(points[Math.max(i - 1, 0) * row + j]);
-				const b = points[i * row + ((j + 1) % around)].clone().sub(points[i * row + ((j - 1 + around) % around)]);
+				const b = points[i * row + ((j + 1) % around)]
+					.clone()
+					.sub(points[i * row + ((j - 1 + around) % around)]);
 				const n = b.cross(a).normalize();
 				// (outward, whichever way the body runs)
 				if (n.dot(points[i * row + j].clone().sub(centre(t, _v))) < 0) n.negate();
-				this.point(points[i * row + j], n, colour(t, (j / around) * Math.PI * 2), bone, [(j / around) * hair, -points[i * row + j].z, hair]);
+				this.point(points[i * row + j], n, colour(t, (j / around) * Math.PI * 2), bone, [
+					(j / around) * hair,
+					-points[i * row + j].z,
+					hair
+				]);
 			}
 		}
 		for (let i = 0; i < rings; i++)
@@ -126,7 +186,14 @@ export class Beast {
 	}
 
 	/** A ball ; `cap`, only what of it faces that way (a lid) */
-	public ball(at: Point, radius: number | Point, bone: number, colour: (n: Vector3) => Tint, detail = 8, cap?: Vector3) {
+	public ball(
+		at: Point,
+		radius: number | Point,
+		bone: number,
+		colour: (n: Vector3) => Tint,
+		detail = 8,
+		cap?: Vector3
+	) {
 		const size = typeof radius === 'number' ? [radius, radius, radius] : radius;
 		const start = this.position.length / 3;
 		for (let i = 0; i <= detail; i++)
@@ -134,13 +201,28 @@ export class Beast {
 				const lat = (i / detail - 0.5) * Math.PI;
 				const lon = (j / detail) * Math.PI;
 				const n = new Vector3(Math.cos(lat) * Math.cos(lon), Math.sin(lat), Math.cos(lat) * Math.sin(lon));
-				this.point(new Vector3(at[0] + n.x * size[0], at[1] + n.y * size[1], at[2] + n.z * size[2]), n, colour(n), bone);
+				this.point(
+					new Vector3(at[0] + n.x * size[0], at[1] + n.y * size[1], at[2] + n.z * size[2]),
+					n,
+					colour(n),
+					bone
+				);
 			}
 		const row = detail * 2 + 1;
 		for (let i = 0; i < detail; i++)
 			for (let j = 0; j < detail * 2; j++) {
 				const k = start + i * row + j;
-				if (cap && cap.dot(_v.set(Math.cos(((i + 0.5) / detail - 0.5) * Math.PI) * Math.cos(((j + 0.5) / detail) * Math.PI), Math.sin(((i + 0.5) / detail - 0.5) * Math.PI), Math.cos(((i + 0.5) / detail - 0.5) * Math.PI) * Math.sin(((j + 0.5) / detail) * Math.PI))) < -0.04) continue;
+				if (
+					cap &&
+					cap.dot(
+						_v.set(
+							Math.cos(((i + 0.5) / detail - 0.5) * Math.PI) * Math.cos(((j + 0.5) / detail) * Math.PI),
+							Math.sin(((i + 0.5) / detail - 0.5) * Math.PI),
+							Math.cos(((i + 0.5) / detail - 0.5) * Math.PI) * Math.sin(((j + 0.5) / detail) * Math.PI)
+						)
+					) < -0.04
+				)
+					continue;
 				this.index.push(k, k + row, k + 1, k + 1, k + row, k + row + 1);
 			}
 	}
@@ -157,7 +239,12 @@ export class Beast {
 			// (the middle toes the longest)
 			const reach = long * (1 - 0.22 * Math.abs(i / steps - 0.5) * 2) * (1 - (1 - web) * between);
 			const dark = 1 - 0.25 * between;
-			this.point(new Vector3(at[0] + Math.sin(a) * reach, at[1] - 0.004, at[2] - Math.cos(a) * reach), up, [colour[0] * dark, colour[1] * dark, colour[2] * dark, colour[3]], bone);
+			this.point(
+				new Vector3(at[0] + Math.sin(a) * reach, at[1] - 0.004, at[2] - Math.cos(a) * reach),
+				up,
+				[colour[0] * dark, colour[1] * dark, colour[2] * dark, colour[3]],
+				bone
+			);
 			if (i) this.index.push(start, start + i, start + i + 1);
 		}
 	}
@@ -166,7 +253,15 @@ export class Beast {
 	 * A foot with its toes apart : each a thin finger, knuckled, its tip a small round pad, the web hung between them
 	 * (`web`, how far down the toes it reaches, 0..1) ; `fan` : where each points (rad) and how long it is
 	 */
-	public toes(at: Point, fan: [angle: number, long: number][], thick: number, web: number, bone: number, colour: Tint, skin: Tint) {
+	public toes(
+		at: Point,
+		fan: [angle: number, long: number][],
+		thick: number,
+		web: number,
+		bone: number,
+		colour: Tint,
+		skin: Tint
+	) {
 		const tips = fan.map(([angle, long]) => ({ x: Math.sin(angle), z: -Math.cos(angle), long }));
 		for (const { x, z, long } of tips) {
 			const along = (k: number): Point => [at[0] + x * long * k, at[1] - 0.2 * thick * k, at[2] + z * long * k];
@@ -197,9 +292,15 @@ export class Beast {
 				const f = i / 8;
 				const angle = fan[k][0] + (fan[k + 1][0] - fan[k][0]) * f;
 				// (its edge hangs in a curve from toe to toe)
-				const reach = (tips[k].long + (tips[k + 1].long - tips[k].long) * f) * web * (1 - 0.34 * Math.sin(f * Math.PI));
+				const reach =
+					(tips[k].long + (tips[k + 1].long - tips[k].long) * f) * web * (1 - 0.34 * Math.sin(f * Math.PI));
 				const dim = 1 - 0.3 * Math.sin(f * Math.PI);
-				this.point(new Vector3(at[0] + Math.sin(angle) * reach, at[1] - thick * 0.1, at[2] - Math.cos(angle) * reach), up, [skin[0] * dim, skin[1] * dim, skin[2] * dim, skin[3]], bone);
+				this.point(
+					new Vector3(at[0] + Math.sin(angle) * reach, at[1] - thick * 0.1, at[2] - Math.cos(angle) * reach),
+					up,
+					[skin[0] * dim, skin[1] * dim, skin[2] * dim, skin[3]],
+					bone
+				);
 				count++;
 				if (count > 1) this.index.push(start, start + count - 1, start + count);
 			}
@@ -220,19 +321,46 @@ export class Beast {
 	 * A muscled limb from `at`, modelled straight back (-z), each segment on its own bone : its thickness at its start, at
 	 * the swell of its muscle (a third down), at its end ; a round joint between two, whole however far it folds
 	 */
-	public muscled(parent: number, at: Point, segments: { long: number; wide: [number, number, number]; flat?: number }[], colour: (t: number, angle: number) => Tint, hair = 1, [rings, around] = [36, 16]) {
+	public muscled(
+		parent: number,
+		at: Point,
+		segments: { long: number; wide: [number, number, number]; flat?: number }[],
+		colour: (t: number, angle: number) => Tint,
+		hair = 1,
+		[rings, around] = [36, 16]
+	) {
 		const bones: number[] = [];
 		let z = at[2];
 		segments.forEach(({ long, wide, flat = 0.88 }, i) => {
 			const bone = this.joint(i ? bones[i - 1] : parent, [at[0], at[1], z]);
 			bones.push(bone);
-			const section = (k: number, r: number): Section => ({ at: [at[0], at[1], z - long * k], wide: r, up: r * flat, bone });
+			const section = (k: number, r: number): Section => ({
+				at: [at[0], at[1], z - long * k],
+				wide: r,
+				up: r * flat,
+				bone
+			});
 			const part = (t: number, a: number) => colour((i + t) / segments.length, a);
 			// (closed at both ends by half a ball round its joint : bent double, its knee stays round and whole)
 			const [first, , last] = wide;
-			const cap = (end: 0 | 1, out: number, r: number) => section(end ? 1 + (last * out) / long : (-first * out) / long, (end ? last : first) * r);
+			const cap = (end: 0 | 1, out: number, r: number) =>
+				section(end ? 1 + (last * out) / long : (-first * out) / long, (end ? last : first) * r);
 			this.loft(
-				[cap(0, 1, 0.02), cap(0, 0.92, 0.4), cap(0, 0.66, 0.75), cap(0, 0.3, 0.95), section(0.06, first), section(0.2, (first + wide[1]) * 0.51), section(0.4, wide[1]), section(0.66, (wide[1] + last) * 0.5), section(0.92, last), cap(1, 0.3, 0.95), cap(1, 0.66, 0.75), cap(1, 0.92, 0.4), cap(1, 1, 0.02)],
+				[
+					cap(0, 1, 0.02),
+					cap(0, 0.92, 0.4),
+					cap(0, 0.66, 0.75),
+					cap(0, 0.3, 0.95),
+					section(0.06, first),
+					section(0.2, (first + wide[1]) * 0.51),
+					section(0.4, wide[1]),
+					section(0.66, (wide[1] + last) * 0.5),
+					section(0.92, last),
+					cap(1, 0.3, 0.95),
+					cap(1, 0.66, 0.75),
+					cap(1, 0.92, 0.4),
+					cap(1, 1, 0.02)
+				],
 				rings,
 				around,
 				part,
@@ -248,7 +376,14 @@ export class Beast {
 	 * A limb from `at`, modelled straight back (-z) : its segments, each on its own bone turned by `pose`, a foot at its
 	 * end. Returns its bones
 	 */
-	public limb(parent: number, at: Point, segments: number[], wide: number[], colour: (t: number, angle: number) => Tint, foot?: { long: number; spread: number; toes: number; web: number; colour: Tint }) {
+	public limb(
+		parent: number,
+		at: Point,
+		segments: number[],
+		wide: number[],
+		colour: (t: number, angle: number) => Tint,
+		foot?: { long: number; spread: number; toes: number; web: number; colour: Tint }
+	) {
 		const bones: number[] = [];
 		const sections: Section[] = [];
 		let z = at[2];
@@ -256,15 +391,30 @@ export class Beast {
 			const bone = this.joint(i ? bones[i - 1] : parent, [at[0], at[1], z]);
 			bones.push(bone);
 			const half = (wide[i] + wide[i + 1]) / 2;
-			if (!i) sections.push({ at: [at[0], at[1], z + wide[0] * 0.6], wide: wide[0] * 0.5, up: wide[0] * 0.5, bone });
+			if (!i)
+				sections.push({ at: [at[0], at[1], z + wide[0] * 0.6], wide: wide[0] * 0.5, up: wide[0] * 0.5, bone });
 			sections.push({ at: [at[0], at[1], z - length * 0.12], wide: wide[i], up: wide[i] * 0.85, bone });
 			sections.push({ at: [at[0], at[1], z - length * 0.5], wide: half * 1.12, up: half, bone });
 			z -= length;
 		});
 		const last = bones[bones.length - 1];
-		sections.push({ at: [at[0], at[1], z], wide: wide[wide.length - 1], up: wide[wide.length - 1] * 0.8, bone: last });
+		sections.push({
+			at: [at[0], at[1], z],
+			wide: wide[wide.length - 1],
+			up: wide[wide.length - 1] * 0.8,
+			bone: last
+		});
 		this.loft(sections, segments.length * 6, 8, colour);
-		if (foot) this.foot([at[0], at[1], z + foot.long * 0.08], foot.long, foot.spread, foot.toes, foot.web, last, foot.colour);
+		if (foot)
+			this.foot(
+				[at[0], at[1], z + foot.long * 0.08],
+				foot.long,
+				foot.spread,
+				foot.toes,
+				foot.web,
+				last,
+				foot.colour
+			);
 		return bones;
 	}
 
@@ -272,9 +422,18 @@ export class Beast {
 	 * Its meshes, once modelled : `skin` paints it (its point at rest, its tint and its mark) ; `above` : part of it may
 	 * come out of the water
 	 */
-	public build(maps: PondMaps, name: string, skin: (rest: Vec3, tint: Vec4) => Vec3, sheen: number, above: boolean, relief = 0.0012, fur?: Fur) {
+	public build(
+		maps: PondMaps,
+		name: string,
+		skin: (rest: Vec3, tint: Vec4) => Vec3,
+		sheen: number,
+		above: boolean,
+		relief = 0.0012,
+		fur?: Fur
+	) {
 		// (its skin's own pattern as its relief : what is dark lies lower)
-		const raised = (coat: Vec3) => embossed(normalize(vNormal) as Vec3, coat.dot(vec3(0.4, 0.5, 0.1)).mul(relief) as Float);
+		const raised = (coat: Vec3) =>
+			embossed(normalize(vNormal) as Vec3, coat.dot(vec3(0.4, 0.5, 0.1)).mul(relief) as Float);
 		const geometry = new BufferGeometry();
 		geometry.setAttribute('position', new BufferAttribute(new Float32Array(this.position), 3));
 		geometry.setAttribute('normal', new BufferAttribute(new Float32Array(this.normal), 3));
@@ -287,7 +446,8 @@ export class Beast {
 		const coats = fur ? new InstancedBufferGeometry() : null;
 		if (fur && coats) {
 			geometry.setAttribute('beastShell', new BufferAttribute(new Float32Array(this.position.length / 3), 1));
-			for (const name of Object.keys(geometry.attributes)) if (name !== 'beastShell') coats.setAttribute(name, geometry.attributes[name]);
+			for (const name of Object.keys(geometry.attributes))
+				if (name !== 'beastShell') coats.setAttribute(name, geometry.attributes[name]);
 			const shells = Float32Array.from({ length: fur.layers - 1 }, (_, i) => i + 1);
 			coats.setAttribute('beastShell', new InstancedBufferAttribute(shells, 1));
 			coats.instanceCount = shells.length;
@@ -306,7 +466,13 @@ export class Beast {
 		// (its hair stands out of it, and lies back toward its tail ; each shell a little farther along)
 		const shell = (fur ? (attribute('beastShell', 'float') as Float).div(fur.layers - 1) : float(0)) as Float;
 		const hairy = (fur ? (attribute('beastTint', 'vec4') as Vec4).w.mul(fur.long) : float(0)) as Float;
-		const rest = (fur ? bare.add(own.mul(shell.mul(hairy).mul(0.62))).add(vec3(0, 0, -1).mul(shell.mul(shell).mul(hairy).mul(1.7))) : bare) as Vec3;
+		const rest = (
+			fur
+				? bare
+						.add(own.mul(shell.mul(hairy).mul(0.62)))
+						.add(vec3(0, 0, -1).mul(shell.mul(shell).mul(hairy).mul(1.7)))
+				: bare
+		) as Vec3;
 		const first = bones.element(int(follow.x.add(0.5))) as unknown as { mul: (v: unknown) => Vec4 };
 		const second = bones.element(int(follow.y.add(0.5))) as unknown as { mul: (v: unknown) => Vec4 };
 		const placed = mix(first.mul(vec4(rest, 1)), second.mul(vec4(rest, 1)), follow.z).xyz as Vec3;
@@ -317,12 +483,17 @@ export class Beast {
 		const vHigh = varying(placed.y) as Float;
 		const vShell = varying(shell) as Float;
 		const vCoat = varying((fur ? attribute('beastCoat', 'vec3') : vec3(0)) as Vec3) as Vec3;
-		const vBack = varying(mix(first.mul(vec4(0, 0, -1, 0)), second.mul(vec4(0, 0, -1, 0)), follow.z).xyz as Vec3) as Vec3;
+		const vBack = varying(
+			mix(first.mul(vec4(0, 0, -1, 0)), second.mul(vec4(0, 0, -1, 0)), follow.z).xyz as Vec3
+		) as Vec3;
 		/** Its skin here, lit by which normal, how much it shines ; its hair cut out of the shells */
 		const surface = () => {
 			const coat = skin(vRest, vTint).toVar() as Vec3;
 			if (!fur) return { coat, n: raised(coat), shine: float(sheen) as Float };
-			const { height, across } = locks(vec3(vCoat.x, vCoat.y.mul(fur.rows), 0).xy as Vec2, vCoat.z.add(0.5).floor() as Float);
+			const { height, across } = locks(
+				vec3(vCoat.x, vCoat.y.mul(fur.rows), 0).xy as Vec2,
+				vCoat.z.add(0.5).floor() as Float
+			);
 			const furred = vTint.w.greaterThan(0.02);
 			If(vShell.greaterThan(0.01).and(furred.not().or(height.lessThan(vShell))), () => {
 				Discard();
@@ -333,10 +504,22 @@ export class Beast {
 			const beside = normalize(cross(n, back));
 			const round = normalize(n.add(beside.mul(across.mul(0.75))).add(back.mul(0.18))) as Vec3;
 			// (short hair hides its roots : no dark between its locks)
-			const deep = mix(float(1), mix(float(0.3), float(1.5), smoothstep(0, 0.85, vShell)).mul(mix(float(0.75), float(1.1), height)), smoothstep(0.05, 0.6, vTint.w).mul(0.8).add(0.2));
-			const shone = hairLight(normalize(back.add(n.mul(0.22))) as Vec3).mul(vShell).mul(0.75);
+			const deep = mix(
+				float(1),
+				mix(float(0.3), float(1.5), smoothstep(0, 0.85, vShell)).mul(mix(float(0.75), float(1.1), height)),
+				smoothstep(0.05, 0.6, vTint.w).mul(0.8).add(0.2)
+			);
+			const shone = hairLight(normalize(back.add(n.mul(0.22))) as Vec3)
+				.mul(vShell)
+				.mul(0.75);
 			return {
-				coat: furred.select(coat.mul(deep).mul(shone.add(1)).add(vec3(0.05, 0.042, 0.034).mul(shone)), coat) as Vec3,
+				coat: furred.select(
+					coat
+						.mul(deep)
+						.mul(shone.add(1))
+						.add(vec3(0.05, 0.042, 0.034).mul(shone)),
+					coat
+				) as Vec3,
 				n: furred.select(round, n) as Vec3,
 				shine: furred.select(float(sheen * 0.25), float(sheen)) as Float
 			};
@@ -357,13 +540,18 @@ export class Beast {
 			const { coat, n, shine } = surface();
 			const lit = underWater(maps, coat, n, depth.max(0), shine);
 			// (just under the face, as plain as out of it)
-			const seen = lit.seen.mul(mix(float(1), float(0.94), smoothstep(0, 0.1, depth))).mul(lit.facing.mul(0.6).add(0.4));
+			const seen = lit.seen
+				.mul(mix(float(1), float(0.94), smoothstep(0, 0.1, depth)))
+				.mul(lit.facing.mul(0.6).add(0.4));
 			If(seen.lessThan(0.01), () => {
 				Discard();
 			});
 			// (a thick coat, part of it out of the water : what is under it is told at once from what is not)
 			const steeped = fur ? smoothstep(0, 0.022, depth) : float(0);
-			return vec4(lit.color.mul(mix(vec3(1), vec3(0.6, 0.76, 0.84), steeped)), seen.mul(mix(float(1), float(0.84), steeped)));
+			return vec4(
+				lit.color.mul(mix(vec3(1), vec3(0.6, 0.76, 0.84), steeped)),
+				seen.mul(mix(float(1), float(0.84), steeped))
+			);
 		})();
 		this.under = new Mesh(geometry, under);
 		this.under.name = name;
@@ -442,7 +630,10 @@ export class Beast {
 				_chain.multiply(_t.compose(_v, _q.setFromEuler(turn), scale));
 			}
 			const { at } = this.joints[held];
-			_held4.copy(root).multiply(_back.makeTranslation(at.x, at.y, at.z)).multiply(_chain.invert());
+			_held4
+				.copy(root)
+				.multiply(_back.makeTranslation(at.x, at.y, at.z))
+				.multiply(_chain.invert());
 			root = _held4;
 		}
 		this.joints.forEach((joint, i) => {
@@ -478,4 +669,4 @@ const _at = new Vector3();
 
 /** Standing at (x, y, z), turned to `heading`, leaning up or down (`pitch`), over on a side (`roll`), `size` long (m) */
 export const standing = (x: number, y: number, z: number, heading: number, pitch: number, roll: number, size: number) =>
-	_root.compose(_at.set(x, y, z), _q.setFromEuler(_euler.set(-pitch, heading, roll)), _one.clone().multiplyScalar(size));
+	_root.compose(_at.set(x, y, z), _q.setFromEuler(_euler.set(-pitch, heading, roll)), _size.setScalar(size));

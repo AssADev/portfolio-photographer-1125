@@ -5,11 +5,11 @@ import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 
 import { reducedMotion } from '#utils/device.ts';
 import { cancelFlight, flying, landFlightOn, rectPoints, reshape, startFlight, wearLook } from '#utils/flight.ts';
+import { isHomeUrl, isProjectUrl } from '#utils/homePath.ts';
 import { leavesProjectLawn } from '#utils/leavingLawn.ts';
 import { frameFractions, stageLanding, stageSources } from '#utils/projectStage.ts';
 import { onceQuiet } from '#utils/stillness.ts';
 import { resized } from '#utils/storyblokImage.ts';
-import { isHomeUrl, isProjectUrl } from '#utils/homePath.ts';
 
 import { $garden, $gardenQuads, $lawnCircle } from '#stores/garden.ts';
 import { $global } from '#stores/global.ts';
@@ -59,7 +59,6 @@ const covered = (items: GardenItem[]) => {
 	return items.map((item) => (covers[item.href] ? { ...item, ...covers[item.href] } : item));
 };
 
-
 const create = () =>
 	(creating ??= (async () => {
 		if (!canvas.value) {
@@ -88,13 +87,16 @@ const create = () =>
 					$gardenQuads.set(quads);
 					// (the pond opening or closing on the lawn's round : the same, frame by frame)
 					const seamless = $seamless.get();
-					if (seamless === 'pond' || $pondWithdraws.get()) $lawnCircle.set(instance.value?.lawnCircle() ?? null);
+					if (seamless === 'pond' || $pondWithdraws.get())
+						$lawnCircle.set(instance.value?.lawnCircle() ?? null);
 				},
 				onHover: (index) => $garden.setKey('hovered', index),
 				onGrown: (grown) => $garden.setKey('grown', grown),
+				onRooted: (rooted) => $garden.setKey('rooted', rooted),
 				onLost: () => void comeBack()
 			});
 			created.setDusk($garden.get().dusk, false);
+			created.setWritings($garden.get().writings);
 			instance.value = created;
 			if (import.meta.env.DEV) (window as Window & { garden?: Garden }).garden = created;
 			$garden.setKey('status', 'ready');
@@ -128,6 +130,7 @@ const comeBack = async () => {
 	backdropped = lawnKept = false;
 	$gardenQuads.set([]);
 	$garden.setKey('grown', false);
+	$garden.setKey('rooted', false);
 	$garden.setKey('status', 'loading');
 	try {
 		lost?.dispose();
@@ -306,6 +309,10 @@ watch(
 	(progress) => instance.value?.setProgress(progress)
 );
 watch(visible, (shown) => $garden.setKey('covering', shown));
+watch(
+	() => garden.value.writings,
+	(writings) => instance.value?.setWritings(writings)
+);
 // The pond is there, under its round : the lawn withdraws from the middle as it opens, then sleeps
 watch(
 	() => garden.value.pond,
@@ -501,9 +508,12 @@ const onBeforePreparation = (event: TransitionBeforePreparationEvent) => {
 		// (on the next project's cover, the last of its own pictures : the one its print shows from then on, not another
 		// project's flying onto it)
 		const current = document.querySelector<HTMLElement>('.project-stage-item.is-current');
-		let item = current?.classList.contains('is-next') ? (current.previousElementSibling as HTMLElement | null) : current;
+		let item = current?.classList.contains('is-next')
+			? (current.previousElementSibling as HTMLElement | null)
+			: current;
 		// (a client's words : the picture before them)
-		while (item && !item.querySelector('.project-stage-frame')) item = item.previousElementSibling as HTMLElement | null;
+		while (item && !item.querySelector('.project-stage-frame'))
+			item = item.previousElementSibling as HTMLElement | null;
 		item?.setAttribute('data-flown', '');
 		const frame = item?.querySelector<HTMLElement>('.project-stage-frame');
 		const image = frame?.querySelector('img');

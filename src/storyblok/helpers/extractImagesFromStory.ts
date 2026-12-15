@@ -12,7 +12,7 @@ interface SitemapImage {
  * Sanitizes a filename to be used in alt text.
  * Removes extension, replaces hyphens/underscores with spaces, and capitalizes.
  */
-export function sanitizeFilename(filename: string): string {
+function sanitizeFilename(filename: string): string {
 	if (!filename) return '';
 	// Remove URL part if it's a full URL :
 	const name = filename.split('/').pop() || filename;

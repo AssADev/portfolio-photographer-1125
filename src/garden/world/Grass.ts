@@ -50,7 +50,6 @@ import {
 	Vector2
 } from 'three/webgpu';
 
-import type { Wind } from './Wind';
 import { GRASS, WIND } from '../config';
 import {
 	type Float,
@@ -71,6 +70,7 @@ import {
 	u
 } from '../shared';
 import { PRESS_REACH } from './Field';
+import type { Wind } from './Wind';
 
 const LODS = [6, 4, 2];
 /** The same where the GPU is small (`isSmallGPU`) : on an Android phone (Mali), the grass took two thirds of a frame */
@@ -79,7 +79,7 @@ const MODEST_LODS = [4, 3, 2];
 const CAPACITY = 420_000;
 const triangles = (segments: number) => 2 * segments - 1;
 
-export function createBlade(segments: number) {
+function createBlade(segments: number) {
 	const t: number[] = [];
 	const side: number[] = [];
 	const index: number[] = [];
@@ -137,7 +137,10 @@ export class Grass {
 		private readonly modest = false
 	) {
 		this.segments = modest ? MODEST_LODS : LODS;
-		this.drawArgs = new IndirectStorageBufferAttribute(new Uint32Array(this.segments.flatMap((segments) => [triangles(segments) * 3, 0, 0, 0, 0])), 1);
+		this.drawArgs = new IndirectStorageBufferAttribute(
+			new Uint32Array(this.segments.flatMap((segments) => [triangles(segments) * 3, 0, 0, 0, 0])),
+			1
+		);
 		this.baseCell = 1 / Math.sqrt(density);
 		this.trailNode = texture(inputs.trail());
 		this.trackNode = texture(inputs.track());
@@ -230,7 +233,9 @@ export class Grass {
 				// (before the blanket rises, the grass still hides the earth)
 				const deep = smoothstep(0.24, 0.6, snowAt(root, seasonShare(root)));
 				const packed = (this.trackNode.sample(coord) as unknown as Vec4).r;
-				const keep = mix(float(1), float(SNOW_BLADES), deep).mul(float(1).sub(smoothstep(0.1, 0.4, packed).mul(deep)));
+				const keep = mix(float(1), float(SNOW_BLADES), deep).mul(
+					float(1).sub(smoothstep(0.1, 0.4, packed).mul(deep))
+				);
 				If(cellRandom(cell, 19).greaterThanEqual(keep), () => {
 					Return();
 				});
@@ -319,9 +324,7 @@ export class Grass {
 		const track = (this.trackNode.sample(coord) as unknown as Vec4).r;
 		// (the few kept in deep snow stand well above it : no tip level with its surface)
 		const deepSnow = smoothstep(0.24, 0.6, snow);
-		const buried = mix(float(1), random(18).mul(0.35).add(0.6), deepSnow).mul(
-			float(1).sub(track.mul(0.3))
-		);
+		const buried = mix(float(1), random(18).mul(0.35).add(0.6), deepSnow).mul(float(1).sub(track.mul(0.3)));
 		const bladeLength = fullLength.mul(keptLength).mul(inside).mul(growing).mul(buried);
 
 		const combAngle = clump.g.mul(Math.PI * 3.2).add(random(4).sub(0.5).mul(2.2));
@@ -342,10 +345,7 @@ export class Grass {
 			.mul(WIND.waveBend * 1.1)
 			.add(u.windDirection.mul(quiver.add(float(0.03).mul(u.windStrength)))) as Vec2;
 		const windBend = length(windVector);
-		const bend2 = lean
-			.add(windVector)
-			.add(trail.xy.mul(1.7))
-			.add(press.ba.mul(0.9));
+		const bend2 = lean.add(windVector).add(trail.xy.mul(1.7)).add(press.ba.mul(0.9));
 		// Never leaning over a print's edge : what bends toward it turns away ; between two (their pushes cancel), it
 		// stands up
 		const between = float(1)
@@ -445,8 +445,28 @@ export class Grass {
 		const vT = varying(t);
 		const vSide = varying(side);
 
-		type Blade = { color: Vec3; normal: Vec3; world: Vec3; occlusion: Float; sunlit: Float; tangent: Vec3; t: Float; through: Float; shade: Float };
-		const litBlade = ({ color, normal: n, world: at, occlusion: hidden, sunlit: sun, tangent: along, t: up, through, shade }: Blade) => {
+		type Blade = {
+			color: Vec3;
+			normal: Vec3;
+			world: Vec3;
+			occlusion: Float;
+			sunlit: Float;
+			tangent: Vec3;
+			t: Float;
+			through: Float;
+			shade: Float;
+		};
+		const litBlade = ({
+			color,
+			normal: n,
+			world: at,
+			occlusion: hidden,
+			sunlit: sun,
+			tangent: along,
+			t: up,
+			through,
+			shade
+		}: Blade) => {
 			const toEye = normalize(cameraPosition.sub(at));
 			const lit = foliageLight(color, n, toEye, at, hidden, sun, through);
 			// Kajiya-Kay highlight : combed grass catches the light in bands
@@ -455,13 +475,22 @@ export class Grass {
 			const sheen = u.sunColor.mul(strand.mul(0.3).mul(sun).mul(up));
 			const grazing = pow(float(1).sub(saturate(abs(dot(n, toEye)))), 4);
 			// (not in a print's shadow : the pressed blades there would shine pale under it)
-			const silver = u.skyColor.mul(grazing.mul(0.5).mul(up.mul(0.7).add(0.3)).mul(smoothstep(0.55, 1, shade)));
+			const silver = u.skyColor.mul(
+				grazing
+					.mul(0.5)
+					.mul(up.mul(0.7).add(0.3))
+					.mul(smoothstep(0.55, 1, shade))
+			);
 			return lit.add(sheen).add(silver) as Vec3;
 		};
 		/** Across the blade : its crease, its rims, its fine streaks (what its colour is multiplied by) */
 		const drawnAcross = () => {
-			const across = abs(vSide).mul(2).mul(float(1).sub(vT.mul(0.6)).max(0.2));
-			const crease = smoothstep(0.16, 0, across).mul(0.2).mul(float(1).sub(vT.mul(0.7)));
+			const across = abs(vSide)
+				.mul(2)
+				.mul(float(1).sub(vT.mul(0.6)).max(0.2));
+			const crease = smoothstep(0.16, 0, across)
+				.mul(0.2)
+				.mul(float(1).sub(vT.mul(0.7)));
 			const rim = smoothstep(0.45, 1, across).mul(0.14);
 			const streaks = sin(vSide.mul(46)).mul(0.035);
 			return { rim, drawn: float(1).sub(crease).add(rim).add(streaks) as Float };
@@ -469,7 +498,19 @@ export class Grass {
 
 		if (this.modest) {
 			// (lit at its points, not at each pixel : a blade is two pixels wide)
-			const vLit = varying(litBlade({ color: albedo, normal: shading, world, occlusion, sunlit, tangent, t, through: t.mul(0.55).add(0.05) as Float, shade: press.g }));
+			const vLit = varying(
+				litBlade({
+					color: albedo,
+					normal: shading,
+					world,
+					occlusion,
+					sunlit,
+					tangent,
+					t,
+					through: t.mul(0.55).add(0.05) as Float,
+					shade: press.g
+				})
+			);
 			material.fragmentNode = Fn(() => output(vLit.mul(drawnAcross().drawn) as Vec3))();
 			return;
 		}

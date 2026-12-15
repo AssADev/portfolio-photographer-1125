@@ -2,16 +2,16 @@
  * The WebGPU preflight, without three : a visitor whose browser can't run the garden never downloads it (the pages
  * show their plain fallback).
  */
-export type GPUUnsupportedReason = 'no-api' | 'compat-only' | 'no-adapter' | 'software' | 'device' | 'timeout';
+type GPUUnsupportedReason = 'no-api' | 'compat-only' | 'no-adapter' | 'software' | 'device' | 'timeout';
 
-export type GPUProbe =
-	| { ok: true; device: GPUDevice; vendor: string; architecture: string }
-	| { ok: false; reason: GPUUnsupportedReason };
+type GPUProbe =
+	{ ok: true; device: GPUDevice; vendor: string; architecture: string } | { ok: false; reason: GPUUnsupportedReason };
 
 const TIMEOUT = 4000;
 
 /** Those that draw far less in a frame than the others, by their maker */
-export const isSmallGPU = (vendor = '') => /intel|qualcomm|arm|img|imagination|samsung|mediatek|broadcom/.test(vendor.toLowerCase());
+export const isSmallGPU = (vendor = '') =>
+	/intel|qualcomm|arm|img|imagination|samsung|mediatek|broadcom/.test(vendor.toLowerCase());
 
 /** Resolves once the page has been visible for `ms` : a tab opened in the background may get no adapter until shown */
 function visibleDelay(ms: number) {
@@ -50,7 +50,8 @@ export const inPreloadFrame = () => import.meta.env.DEV && typeof window !== 'un
  * no storage buffers in the vertex stage there, and the lawn would crawl.
  */
 export function probeGPU(timeout = TIMEOUT): Promise<GPUProbe> {
-	if (!('gpu' in navigator) || !navigator.gpu || inPreloadFrame()) return Promise.resolve({ ok: false, reason: 'no-api' });
+	if (!('gpu' in navigator) || !navigator.gpu || inPreloadFrame())
+		return Promise.resolve({ ok: false, reason: 'no-api' });
 
 	const probe = async (): Promise<GPUProbe> => {
 		const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null);

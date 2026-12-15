@@ -1,16 +1,16 @@
 import {
+	Discard,
+	Fn,
+	If,
 	attribute,
 	cameraPosition,
 	cos,
-	Discard,
 	dot,
 	float,
-	Fn,
-	If,
 	mix,
 	modelWorldMatrix,
-	normalize,
 	normalWorld,
+	normalize,
 	positionWorld,
 	pow,
 	saturate,
@@ -48,7 +48,6 @@ import { between, ease } from '#utils/math.ts';
 import { random } from '../layout';
 import type { Season } from '../seasons';
 import { SEASON_LIFE } from '../seasons';
-import { SOWN } from '../sowing';
 import {
 	type Float,
 	type Vec2,
@@ -64,12 +63,13 @@ import {
 	snowAt,
 	u
 } from '../shared';
-import { createStem, stemAt, stemColor } from './stem';
-import type { Wind } from './Wind';
+import { SOWN } from '../sowing';
 import { MEADOW, flowerRelief, meadowOf, paintedFlower, restingOn, standing } from './Litter';
+import type { Prints } from './Prints';
+import type { Wind } from './Wind';
 import { atlases, cellUV, insideCell } from './atlases';
 import { createFan } from './fan';
-import type { Prints } from './Prints';
+import { createStem, stemAt, stemColor } from './stem';
 
 const MAX_POLLEN = 8;
 
@@ -88,7 +88,6 @@ const LAWN_TOP = 0.36;
 const _q2 = new Quaternion();
 const _q3 = new Quaternion();
 const _ndc = new Vector3();
-
 
 /** A point in a mesh's own frame, followed as it moves */
 type Spot = { mesh: Mesh; local: Vector3; size?: Vector2 };
@@ -165,7 +164,7 @@ const FLIGHT_REACH = 3.2;
 const LANDED_LEAST = 0.8;
 const WALKED_LEAST = 3.5;
 
-export type FaunaFrame = {
+type FaunaFrame = {
 	delta: number;
 	time: number;
 	camera: PerspectiveCamera;
@@ -186,8 +185,6 @@ const toScreen = (point: Vector3, camera: PerspectiveCamera, width: number, heig
 	_ndc.copy(point).project(camera);
 	return { x: (_ndc.x * 0.5 + 0.5) * width, y: (0.5 - _ndc.y * 0.5) * height, ndc: _ndc.clone(), front: _ndc.z < 1 };
 };
-
-
 
 /** Grains of light following the pointer far behind */
 class Pollen {
@@ -249,7 +246,6 @@ class Pollen {
 }
 
 const asVec3 = (node: { value: Vector3 }) => node as unknown as Vec3;
-
 
 /** A species from `scripts/garden/insects.mjs` : its wing and body cells (`glass` : a tint over what is under), sizes, span, wing angles */
 type InsectLook = {
@@ -315,7 +311,10 @@ type InsectState = 'away' | 'arriving' | 'landed' | 'leaving' | 'orbit';
 
 const sheet = (x0: number, x1: number) => {
 	const geometry = new BufferGeometry();
-	geometry.setAttribute('position', new BufferAttribute(new Float32Array([x0, -0.5, 0, x1, -0.5, 0, x1, 0.5, 0, x0, 0.5, 0]), 3));
+	geometry.setAttribute(
+		'position',
+		new BufferAttribute(new Float32Array([x0, -0.5, 0, x1, -0.5, 0, x1, 0.5, 0, x0, 0.5, 0]), 3)
+	);
 	geometry.setAttribute('normal', new BufferAttribute(new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]), 3));
 	geometry.setAttribute('uv', new BufferAttribute(new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), 2));
 	geometry.setIndex([0, 1, 2, 0, 2, 3]);
@@ -426,7 +425,8 @@ class Insect {
 		this.from.copy(this.group.position);
 		const facing = _a.set(0, 1, 0).applyQuaternion(this.group.quaternion);
 		this.way.copy(facing).setY(Math.max(facing.y, 0)).normalize();
-		const ahead = _b.copy(this.group.position).add(facing).project(camera).x - _c.copy(this.group.position).project(camera).x;
+		const ahead =
+			_b.copy(this.group.position).add(facing).project(camera).x - _c.copy(this.group.position).project(camera).x;
 		const side = Math.abs(ahead) > 0.02 ? Math.sign(ahead) : 0;
 		offScreen(this.group.position, camera, this.away, between(1.2, 2), between(-1, 0.5), 0.8, side);
 		this.reach = Math.max(1, this.away.distanceTo(this.from) / FLIGHT_REACH);
@@ -445,7 +445,8 @@ class Insect {
 		const flying = this.state !== 'landed';
 		const phase = time * beat[2] + this.seed * 7;
 		const stroke = 0.5 + 0.5 * Math.sin(phase + 0.55 * Math.sin(phase));
-		const glide = flight === 'flutter' ? MathUtils.smoothstep(Math.sin(time * 1.15 + this.seed * 11), 0.72, 0.95) : 0;
+		const glide =
+			flight === 'flutter' ? MathUtils.smoothstep(Math.sin(time * 1.15 + this.seed * 11), 0.72, 0.95) : 0;
 		const swing = flying
 			? MathUtils.lerp(beat[0] + beat[1] * stroke, beat[0] + beat[1] * 0.78, glide)
 			: rest[0] + rest[1] * (0.5 + 0.5 * Math.sin(time * 1.7 + this.seed * 5)) ** 2;
@@ -459,7 +460,9 @@ class Insect {
 			this.progress = Math.min(1, this.progress + delta / ((flight === 'dart' ? 2.3 : 3.3) * this.reach));
 			const t = this.progress;
 			const target = this.spot.mesh.localToWorld(_v.copy(this.spot.local).setZ(0.02));
-			this.group.position.copy(this.along(this.from, target, t, time)).setY(this.group.position.y + lift * (1 - t));
+			this.group.position
+				.copy(this.along(this.from, target, t, time))
+				.setY(this.group.position.y + lift * (1 - t));
 			// (never through the print it comes to, should it rise toward the eye meanwhile)
 			this.clear(1 - MathUtils.smoothstep(t, 0.72, 0.97));
 			goRound(this.group.position, sheets, this.sides, this.spot.mesh);
@@ -480,7 +483,9 @@ class Insect {
 				this.shadow.visible = true;
 				this.shadowStrength.value = 0.28;
 				this.shadowLift.value = 0;
-				this.shadow.position.copy(this.spot.mesh.localToWorld(_v.copy(this.spot.local).add(_w.set(0.012, -0.01, 0.012))));
+				this.shadow.position.copy(
+					this.spot.mesh.localToWorld(_v.copy(this.spot.local).add(_w.set(0.012, -0.01, 0.012)))
+				);
 				this.spot.mesh.getWorldQuaternion(this.shadow.quaternion);
 				this.shadow.scale.setScalar(span * 0.34 * (0.7 + 0.3 * Math.cos(this.flap)));
 			}
@@ -493,7 +498,8 @@ class Insect {
 			if (spot) spot.mesh.localToWorld(this.from.copy(spot.local).setZ(0.02));
 			const off = Math.sin(Math.min(1, t * 2.5) * Math.PI * 0.5) * 0.22 * (1 - t);
 			this.group.position.copy(this.along(this.from, this.away, ease(t), time));
-			const normal = spot && !this.onFlower ? _w.set(0, 0, 1).applyQuaternion(spot.mesh.getWorldQuaternion(_q3)) : _up;
+			const normal =
+				spot && !this.onFlower ? _w.set(0, 0, 1).applyQuaternion(spot.mesh.getWorldQuaternion(_q3)) : _up;
 			this.group.position.addScaledVector(normal, off);
 			this.group.position.y += lift;
 			this.clear(1);
@@ -559,9 +565,15 @@ class Insect {
 		let aside = 0;
 		let up = 0;
 		if (flight === 'dart') {
-			eased = t < 0.42 ? 0.62 * (1 - (1 - t / 0.42) ** 3) : t < 0.6 ? 0.62 : 0.62 + 0.38 * (1 - (1 - (t - 0.6) / 0.4) ** 3);
+			eased =
+				t < 0.42
+					? 0.62 * (1 - (1 - t / 0.42) ** 3)
+					: t < 0.6
+						? 0.62
+						: 0.62 + 0.38 * (1 - (1 - (t - 0.6) / 0.4) ** 3);
 			const hover = t > 0.4 && t < 0.62 ? 1 : 0.25;
-			aside = (0.22 * Math.sin(Math.PI * Math.min(1, t / 0.42)) + Math.sin(time * 9 + seed) * 0.012 * hover) * loose;
+			aside =
+				(0.22 * Math.sin(Math.PI * Math.min(1, t / 0.42)) + Math.sin(time * 9 + seed) * 0.012 * hover) * loose;
 			up = 0.12 * loose + Math.sin(time * 11 + seed * 2) * 0.01 * hover;
 		} else {
 			aside = (Math.sin(time * 1.9 + seed) * 0.34 + Math.sin(time * 4.3 + seed * 2.3) * 0.12) * loose;
@@ -581,7 +593,12 @@ class Insect {
 			this.way.lerp(moved, 1 - Math.exp(-delta * (flight === 'dart' ? 14 : 6))).normalize();
 		} else this.bank = MathUtils.damp(this.bank, 0, 4, delta);
 		const pitch = flight === 'flutter' ? 0.55 : 0.08;
-		const forward = _a.copy(this.way).setY(this.way.y * 0.5).normalize().multiplyScalar(Math.cos(pitch)).addScaledVector(_up, Math.sin(pitch));
+		const forward = _a
+			.copy(this.way)
+			.setY(this.way.y * 0.5)
+			.normalize()
+			.multiplyScalar(Math.cos(pitch))
+			.addScaledVector(_up, Math.sin(pitch));
 		const right = _b.copy(forward).cross(_up).normalize();
 		const back = _c.copy(right).cross(forward).normalize();
 		back.applyAxisAngle(forward, -this.bank);
@@ -593,7 +610,8 @@ class Insect {
 			if (!this.headed && this.state === 'arriving') {
 				this.headed = true;
 				const local = _v.copy(this.way).applyQuaternion(_q3.copy(_q2).invert());
-				if (Math.hypot(local.x, local.y) > 0.2) this.heading = Math.atan2(-local.x, local.y) + between(-0.15, 0.15);
+				if (Math.hypot(local.x, local.y) > 0.2)
+					this.heading = Math.atan2(-local.x, local.y) + between(-0.15, 0.15);
 			}
 			_q2.multiply(_q3.setFromAxisAngle(_c.set(0, 0, 1), this.heading));
 			_q.slerp(_q2, settle);
@@ -624,7 +642,9 @@ class Insect {
 		const sunlit = dapple(positionWorld);
 		const light = foliageLight(albedo, n, toEye, positionWorld, float(1), sunlit, float(0.6));
 		const half = normalize(u.sunDirection.add(toEye));
-		const glint = pow(saturate(dot(n, half)), 12).mul(sheen).mul(sunlit);
+		const glint = pow(saturate(dot(n, half)), 12)
+			.mul(sheen)
+			.mul(sunlit);
 		return light.add(albedo.mul(u.sunColor).mul(glint)) as Vec3;
 	}
 
@@ -668,7 +688,6 @@ class Insect {
 		return material;
 	}
 }
-
 
 const offSheets = (x: number, z: number, margin: number) => {
 	const rects = u.rects.array as Vector4[];
@@ -749,13 +768,17 @@ class Beds {
 		const reach = few ? 0.24 : 0.34;
 		const free = (px: number, pz: number, size: number) =>
 			this.blooms.every(
-				(bloom) => bloom.age > bloom.life - SOWN.closing || Math.hypot(bloom.x - px, bloom.z - pz) > (bloom.size + size) * 0.92
+				(bloom) =>
+					bloom.age > bloom.life - SOWN.closing ||
+					Math.hypot(bloom.x - px, bloom.z - pz) > (bloom.size + size) * 0.92
 			) && offSheets(px, pz, size + 0.2);
 		let planted = 0;
 		for (let i = 0; i < count; i++) {
 			// (the lawn full : the oldest closes sooner, none vanishes)
 			if (this.blooms.length >= MAX_BLOOMS - 8) {
-				const oldest = this.blooms.reduce((x, y) => (y.life - y.age < x.life - x.age ? x : y.age > x.age ? y : x));
+				const oldest = this.blooms.reduce((x, y) =>
+					y.life - y.age < x.life - x.age ? x : y.age > x.age ? y : x
+				);
 				oldest.life = Math.min(oldest.life, oldest.age + SOWN.closing);
 			}
 			if (this.blooms.length >= MAX_BLOOMS) break;
@@ -872,7 +895,13 @@ class Beds {
 		const nod = this.wind
 			.bendAt(bloom.xz as Vec2)
 			.mul(0.32)
-			.add(u.windDirection.mul(sin(u.time.mul(0.55).add(more.y.mul(3))).mul(0.025).mul(u.windStrength)))
+			.add(
+				u.windDirection.mul(
+					sin(u.time.mul(0.55).add(more.y.mul(3)))
+						.mul(0.025)
+						.mul(u.windStrength)
+				)
+			)
 			.add(vec2(tiltX, tiltZ))
 			.add(trail.xy.mul(0.9)) as Vec2;
 		const sway = trail.xy.mul(0.18).add(nod.mul(bloom.y).mul(0.28)) as Vec2;
@@ -887,12 +916,17 @@ class Beds {
 		const more = attribute('bloomMore', 'vec4');
 		const foot = bloom.xz as Vec2;
 		const size = bloom.w.mul(smoothstep(0.2, 0.03, snowAt(foot, seasonShare(foot)))).mul(lawnAt(foot)) as Float;
-		const shown = smoothstep(0.015, 0.05, size).mul(float(1).sub((attribute('bloomStand', 'float') as Float).abs()));
+		const shown = smoothstep(0.015, 0.05, size).mul(
+			float(1).sub((attribute('bloomStand', 'float') as Float).abs())
+		);
 		const { sway } = this.lean(bloom, more);
 		const base = vec3(bloom.x, 0, bloom.z) as Vec3;
 		const heart = vec3(bloom.x.add(sway.x), bloom.y.sub(0.01), bloom.z.add(sway.y)) as Vec3;
 		const bow = vec2(sin(more.y.mul(7)), cos(more.y.mul(5))).mul(0.03) as Vec2;
-		const width = size.mul(0.05).clamp(0.003, 0.0075).mul(smoothstep(0, 0.3, shown));
+		const width = size
+			.mul(0.05)
+			.clamp(0.003, 0.0075)
+			.mul(smoothstep(0, 0.3, shown));
 		const { position, normal, t, side } = stemAt(base, mix(base, heart, shown) as Vec3, bow, width);
 		material.positionNode = position;
 		const vT = varying(t);
@@ -969,7 +1003,6 @@ class Beds {
 	}
 }
 
-
 /** A ladybird lands on a print's chin, walks along it, then flies off. A seven-spot, or in winter a harlequin */
 class Ladybird {
 	public readonly group = new Group();
@@ -1007,9 +1040,19 @@ class Ladybird {
 			const p = vFlat as Vec2;
 			const painted = atlases.insects.sample(cellUV(this.cell, p.mul(0.497).add(0.5) as Vec2));
 			const toEye = normalize(cameraPosition.sub(positionWorld));
-			const lit = foliageLight(painted.rgb, vec3(0, 1, 0), toEye, positionWorld, float(1), dapple(positionWorld), float(0.1));
+			const lit = foliageLight(
+				painted.rgb,
+				vec3(0, 1, 0),
+				toEye,
+				positionWorld,
+				float(1),
+				dapple(positionWorld),
+				float(0.1)
+			);
 			const round = normalize(vDome);
-			const gloss = smoothstep(0.28, 0, p.sub(vec2(0.2, 0.22)).length()).mul(0.14).add(pow(float(1).sub(round.z), 2).mul(0.06));
+			const gloss = smoothstep(0.28, 0, p.sub(vec2(0.2, 0.22)).length())
+				.mul(0.14)
+				.add(pow(float(1).sub(round.z), 2).mul(0.06));
 			return output(lit.add(u.skyColor.mul(gloss)) as Vec3);
 		})();
 		this.mesh = new Mesh(geometry, material);
@@ -1020,7 +1063,15 @@ class Ladybird {
 		wingMaterial.fragmentNode = Fn(() => {
 			const toEye = normalize(cameraPosition.sub(positionWorld));
 			return output(
-				foliageLight(vec3(0.5, 0.46, 0.4), vec3(0, 1, 0), toEye, positionWorld, float(1), dapple(positionWorld), float(0.4)) as Vec3
+				foliageLight(
+					vec3(0.5, 0.46, 0.4),
+					vec3(0, 1, 0),
+					toEye,
+					positionWorld,
+					float(1),
+					dapple(positionWorld),
+					float(0.4)
+				) as Vec3
 			);
 		})();
 		const wingGeometry = sheet(0, 1.7);
@@ -1070,14 +1121,19 @@ class Ladybird {
 		if (!this.active || !this.spot) return;
 		const flying = this.state !== 'walking';
 		this.spot.mesh.getWorldQuaternion(this.group.quaternion);
-		this.group.quaternion.multiply(_q.setFromAxisAngle(_w.set(0, 0, 1), this.direction > 0 ? -Math.PI / 2 : Math.PI / 2));
+		this.group.quaternion.multiply(
+			_q.setFromAxisAngle(_w.set(0, 0, 1), this.direction > 0 ? -Math.PI / 2 : Math.PI / 2)
+		);
 		const buzz = (from: Vector3, to: Vector3, t: number) => {
 			const loose = Math.sin(Math.PI * Math.min(1, t * 1.05)) ** 0.8;
 			const side = _w.copy(to).sub(from).cross(_up).normalize();
 			const eased = ease(t);
 			return _p
 				.lerpVectors(from, to, eased)
-				.addScaledVector(side, (Math.sin(time * 2.6 + this.seed) * 0.16 + Math.sin(time * 7.1 + this.seed * 3) * 0.03) * loose)
+				.addScaledVector(
+					side,
+					(Math.sin(time * 2.6 + this.seed) * 0.16 + Math.sin(time * 7.1 + this.seed * 3) * 0.03) * loose
+				)
 				.addScaledVector(_up, (0.22 + Math.sin(time * 3.3 + this.seed * 2) * 0.06) * loose);
 		};
 
@@ -1124,7 +1180,10 @@ class Ladybird {
 					: 1;
 		const lifted = 1 - landed;
 		if (lifted > 0) {
-			const head = _w.copy(this.way).setY(this.way.y * 0.5 + 0.22).normalize();
+			const head = _w
+				.copy(this.way)
+				.setY(this.way.y * 0.5 + 0.22)
+				.normalize();
 			const right = _v.crossVectors(head, _up).normalize();
 			const top = _p.crossVectors(right, head).normalize();
 			_q2.setFromRotationMatrix(_m.makeBasis(right, head, top));
@@ -1174,7 +1233,10 @@ export class Fauna {
 		this.beds = new Beds(trail, wind);
 		this.life = SEASON_LIFE[season];
 		this.pollen = new Pollen(this.viewRight, this.viewUp);
-		this.fliers = [new Insect(SEASON_INSECTS[season].fliers[0], 0.2), new Insect(SEASON_INSECTS[season].fliers[0], 0.7)];
+		this.fliers = [
+			new Insect(SEASON_INSECTS[season].fliers[0], 0.2),
+			new Insect(SEASON_INSECTS[season].fliers[0], 0.7)
+		];
 		this.moths = [new Insect('moth', 0.3), new Insect('moth', 0.7)];
 		this.group.add(this.pollen.mesh, this.ladybird.group);
 		this.season = season;
@@ -1238,7 +1300,8 @@ export class Fauna {
 	public leave(camera: PerspectiveCamera) {
 		this.resting = true;
 		this.nextReturn = Infinity;
-		for (const insect of this.fliers) if (insect.state === 'landed' || insect.state === 'arriving') insect.leave(camera);
+		for (const insect of this.fliers)
+			if (insect.state === 'landed' || insect.state === 'arriving') insect.leave(camera);
 		this.ladybird.leave(camera);
 		this.wither(() => Math.random() * 0.8);
 	}
@@ -1289,7 +1352,8 @@ export class Fauna {
 			if (insect.state === 'landed' || insect.state === 'arriving') {
 				const screen = toScreen(insect.group.position, camera, width, height);
 				// (the pointer passing by : as far on any screen, a share of its height)
-				const near = pointer && Math.hypot(screen.x - pointer.x, screen.y - pointer.y) < Math.max(150, height * 0.17);
+				const near =
+					pointer && Math.hypot(screen.x - pointer.x, screen.y - pointer.y) < Math.max(150, height * 0.17);
 				const timeUp = insect.state === 'landed' && insect.timer <= 0;
 				const gone =
 					!season.includes(insect.name) ||
@@ -1320,7 +1384,13 @@ export class Fauna {
 			if (moth.group.visible) prints.flyOver(moth.group.position, camera.position, position);
 		});
 
-		this.ladybird.update(delta, frame.time, hovered !== null && hovered === prints.nearest(position), camera, sheets);
+		this.ladybird.update(
+			delta,
+			frame.time,
+			hovered !== null && hovered === prints.nearest(position),
+			camera,
+			sheets
+		);
 		if (this.ladybird.group.visible) prints.flyOver(this.ladybird.group.position, camera.position, position);
 	}
 
@@ -1353,11 +1423,14 @@ export class Fauna {
 		const names = SEASON_INSECTS[this.season].fliers;
 		if (!free.length || !names.length || this.life.fliers <= 0) return;
 		// On a lawn flower as often as on a print (not in winter : its flowers are small, the snow may lie there)
-		const taken = this.fliers.filter((insect) => insect.onFlower && insect.state !== 'away').map((insect) => insect.print);
+		const taken = this.fliers
+			.filter((insect) => insect.onFlower && insect.state !== 'away')
+			.map((insect) => insect.print);
 		const flowers = this.perches.filter(({ bloom, id }) => this.beds.open(bloom) && !taken.includes(id));
-		const flower = this.season !== 'winter' && flowers.length && Math.random() < 0.55
-			? flowers[Math.floor(Math.random() * flowers.length)]
-			: null;
+		const flower =
+			this.season !== 'winter' && flowers.length && Math.random() < 0.55
+				? flowers[Math.floor(Math.random() * flowers.length)]
+				: null;
 		const candidates = frame.prints.landable(frame.position).filter((index) => index !== frame.hovered);
 		if (!flower && !candidates.length) return;
 		const print = flower ? flower.id : candidates[Math.floor(Math.random() * candidates.length)];

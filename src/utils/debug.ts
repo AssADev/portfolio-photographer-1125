@@ -42,7 +42,7 @@ export type DebugInfo = {
 };
 
 /** A scene drawn on the GPU (the garden, the pond), as the meter reads it : null while it is not running */
-export type DebugScene = {
+type DebugScene = {
 	debugInfo(): DebugInfo | null;
 };
 
@@ -50,4 +50,5 @@ export type DebugScene = {
 export const debugScenes = new Set<DebugScene>();
 
 // (read by tools/perf/perf.mjs, in production too, where `window.garden` and `window.pond` are not there)
-if (typeof window !== 'undefined') Object.defineProperty(window, '__scenes', { value: debugScenes, configurable: true });
+if (typeof window !== 'undefined')
+	Object.defineProperty(window, '__scenes', { value: debugScenes, configurable: true });

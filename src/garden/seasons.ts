@@ -119,7 +119,7 @@ export const SPECIES_INDEX = Object.fromEntries(SPECIES.map((name, index) => [na
  * the cold leaves of the eucalyptus. Petals, never whole flowers : a head lying flat over one of the lawn's read as a
  * flower in a flower
  */
-export const SEASON_AIR: Record<Season, Partial<Record<Species, number>>> = {
+const SEASON_AIR: Record<Season, Partial<Record<Species, number>>> = {
 	spring: { cherry: 1.75 },
 	summer: { poppy: 0.55, lavender: 0.6, rose: 0.75 },
 	autumn: { ginkgo: 0.9, samara: 0.18, olive: 0.45, eucalyptus: 0.3, rose: 0.25 },
@@ -148,4 +148,3 @@ export function seasonOf(date = new Date()): Season {
 	if (day >= 923 && day < 1221) return 'autumn';
 	return 'winter';
 }
-

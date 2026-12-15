@@ -32,7 +32,7 @@ export type BiographyFilm = {
 	link: { url: string; target?: string };
 };
 /** Its title as the CMS has it, its italics with it */
-export type BiographyStory = { id: string; title: TextRun[]; text: string; films: BiographyFilm[] };
+type BiographyStory = { id: string; title: TextRun[]; text: string; films: BiographyFilm[] };
 
 export type BiographyPageData = {
 	portrait: BiographyPicture | null;
@@ -76,7 +76,8 @@ const photoOf = (project: Project, title: string): BiographyPicture | null => {
 /** The picture a project shows for a film : the same one's, else that of its only film */
 const posterOf = (project: Project, video?: string | null) => {
 	const films = picturesOf(project).filter((picture) => picture.video);
-	return (films.find((film) => nameOf(film.video) === nameOf(video)) ?? (films.length === 1 ? films[0] : undefined))?.file;
+	return (films.find((film) => nameOf(film.video) === nameOf(video)) ?? (films.length === 1 ? films[0] : undefined))
+		?.file;
 };
 
 const firstSentence = (text: string) => text.match(/^.*?[.!?…](?=\s|$)/s)?.[0] ?? text;

@@ -79,8 +79,12 @@ const TAG_TURN = (3 * Math.PI) / 180;
 const TAG_RIGHT = 0.12;
 /** How far its centre is under the band's lower edge, a share of its height (seen on the band, about the label's 72 % off it) */
 const TAG_BELOW = 0.45;
-/** Its line's tag : how far in from the band's left edge, over its upper one */
-const LINE_TAG = { left: 0.05, above: 0.34 };
+/**
+ * On a label with a line (the links' page) : its line's tag, how far in from the band's left edge and its centre over
+ * the upper one ; the service tag's centre under the lower one (both a share of their height : each about 72 % off
+ * the band, a corner stuck on it, as on a project's label)
+ */
+const LINE_TAG = { left: 0.05, above: 0.69, below: 0.61 };
 
 /** A print's photo (units) : a project's, upright or lying ; a product's square, but for the ones far from it */
 export const photoOf = ({ width, height, product }: Pick<GardenItem, 'width' | 'height' | 'product'>) => {
@@ -94,7 +98,13 @@ export const photoOf = ({ width, height, product }: Pick<GardenItem, 'width' | '
  * (the screen is too narrow for both side by side) ; `tagScale` : how much larger its service's tag is (a small screen) ;
  * `origin` : where on the lawn the path starts
  */
-export function placeItem(item: GardenItem, index: number, portrait: number, tagScale = 1, origin = new Vector2()): Placement {
+export function placeItem(
+	item: GardenItem,
+	index: number,
+	portrait: number,
+	tagScale = 1,
+	origin = new Vector2()
+): Placement {
 	const spot = item.at?.[portrait ? 'narrow' : 'wide'];
 	const photo = photoOf(item);
 	const size = new Vector2(photo.x + PRINT.border * 2, photo.y + PRINT.border + PRINT.chin);
@@ -112,7 +122,8 @@ export function placeItem(item: GardenItem, index: number, portrait: number, tag
 	// the band never narrower than the tag laid over it)
 	const tagHeight = PRINT.tag * tagScale;
 	const tagSize = new Vector2(
-		tagWidth(item.service, tagHeight) ?? MathUtils.clamp(0.065 + item.service.length * 0.0174, 0.14, 0.4) * tagScale,
+		tagWidth(item.service, tagHeight) ??
+			MathUtils.clamp(0.065 + item.service.length * 0.0174, 0.14, 0.4) * tagScale,
 		tagHeight
 	);
 	const lineSize = new Vector2(
@@ -127,7 +138,10 @@ export function placeItem(item: GardenItem, index: number, portrait: number, tag
 		MathUtils.clamp(Math.max(named, tagSize.x + 0.16, lineSize.x + 0.1, 0.42), 0.42, widest),
 		PRINT.note.height + ((title?.lines.length ?? 1) - 1) * NOTE_LINE - (item.line ? NOTE_LIFT : 0)
 	);
-	const sideOffset = new Vector2(side * (size.x / 2 + noteSize.x / 2 + 0.14), -0.16 + (random(index + 7) - 0.5) * 0.2);
+	const sideOffset = new Vector2(
+		side * (size.x / 2 + noteSize.x / 2 + 0.14),
+		-0.16 + (random(index + 7) - 0.5) * 0.2
+	);
 	const underOffset = new Vector2(side * (size.x * 0.2), size.y / 2 + noteSize.y * 0.2);
 	const offset = sideOffset.lerp(underOffset, portrait);
 	// (a product's close by it, level with its foot : they follow one another tightly)
@@ -143,10 +157,18 @@ export function placeItem(item: GardenItem, index: number, portrait: number, tag
 	// 404's — turned a little the other way)
 	// (where they are on the band, along its own axes : turned with it)
 	const onBand = (x: number, y: number) =>
-		new Vector2(x * Math.cos(noteYaw) + y * Math.sin(noteYaw), y * Math.cos(noteYaw) - x * Math.sin(noteYaw)).add(note);
-	const tagAt = [noteSize.x * (0.5 - TAG_RIGHT) - tagSize.x / 2, noteSize.y / 2 + tagSize.y * TAG_BELOW] as const;
+		new Vector2(x * Math.cos(noteYaw) + y * Math.sin(noteYaw), y * Math.cos(noteYaw) - x * Math.sin(noteYaw)).add(
+			note
+		);
+	const tagAt = [
+		noteSize.x * (0.5 - TAG_RIGHT) - tagSize.x / 2,
+		noteSize.y / 2 + tagSize.y * (item.line ? LINE_TAG.below : TAG_BELOW)
+	] as const;
 	const tag = item.line ? onBand(...tagAt) : note.clone().add(new Vector2(...tagAt));
-	const line = onBand(noteSize.x * (LINE_TAG.left - 0.5) + lineSize.x / 2, -noteSize.y / 2 - lineSize.y * LINE_TAG.above);
+	const line = onBand(
+		noteSize.x * (LINE_TAG.left - 0.5) + lineSize.x / 2,
+		-noteSize.y / 2 - lineSize.y * LINE_TAG.above
+	);
 
 	return {
 		print,

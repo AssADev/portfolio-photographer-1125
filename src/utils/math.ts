@@ -39,8 +39,6 @@ export const ease = (t: number) => smoothstep(0, 1, t);
 /** A number between two, at random */
 export const between = (min: number, max: number) => min + Math.random() * (max - min);
 
-export const interpolate = (min: number, max: number, ratio: number) => min + ratio * (max - min);
-
 export const findClosestIndex = (target: number, steps: number[], sorted = false, reverse = false) => {
 	if (steps.length === 0) {
 		return -1; // Handle empty array case
@@ -66,4 +64,3 @@ export const findClosestIndex = (target: number, steps: number[], sorted = false
 
 	return closestIndex;
 };
-

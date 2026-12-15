@@ -1,6 +1,6 @@
 import { parseDimensionsFromUrl } from '#utils/image.ts';
 
-export type MarqueeImageOptions = {
+type MarqueeImageOptions = {
 	maxWidth?: number;
 	maxHeight?: number;
 	minWidth?: number;

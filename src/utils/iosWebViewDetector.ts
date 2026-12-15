@@ -1,4 +1,4 @@
-export function detectIosWebView() {
+function detectIosWebView() {
 	const savedFlag = sessionStorage.getItem('is-ios-webview');
 	if (savedFlag === 'true') return true;
 
