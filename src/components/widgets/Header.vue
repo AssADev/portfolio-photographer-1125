@@ -4,8 +4,8 @@ import { useEventListener, useResizeObserver } from '@vueuse/core';
 import gsap from 'gsap';
 import { computed, onMounted, onUnmounted, provide, ref, useTemplateRef, watch, watchEffect } from 'vue';
 
-import { reducedMotion } from '#utils/device.ts';
 import { animations } from '#utils/Animations.ts';
+import { reducedMotion } from '#utils/device.ts';
 import { homePath } from '#utils/homePath.ts';
 import locales from '#utils/locales.json';
 import { trackNavigationClick } from '#utils/tracking.ts';
@@ -18,6 +18,7 @@ import GardenControls from '#components/widgets/GardenControls.vue';
 import Menu from '#components/widgets/Menu.vue';
 
 import type { StoryblokSiteConfig } from '#types/component-types-sb.js';
+import type { MenuServices } from '#types/menu.ts';
 import type { LanguageAlternate } from '#types/seo.ts';
 
 import { useRouter } from '#composables/useRouter.ts';
@@ -26,7 +27,7 @@ import { $garden } from '#stores/garden.ts';
 import { $global } from '#stores/global.ts';
 
 // Props :
-const { siteConfig, language, languageAlternates } = defineProps<{
+const { siteConfig, menuServices, language, languageAlternates } = defineProps<{
 	siteConfig: Pick<
 		StoryblokSiteConfig,
 		| 'identity'
@@ -38,6 +39,7 @@ const { siteConfig, language, languageAlternates } = defineProps<{
 		| 'socials'
 		| 'formsContact'
 	>;
+	menuServices?: MenuServices;
 	language: string;
 	languageAlternates?: LanguageAlternate[];
 }>();
@@ -311,7 +313,10 @@ watch(isContactToggled, (val) => {
 /** The panels' state last drawn : asked to change while it was moving, the header catches up once it has stopped */
 let drawn: [boolean, boolean] = [false, false];
 
-const animateHeader = async ([contactVal, menuVal]: [boolean, boolean], [oldContact, oldMenu]: [boolean | undefined, boolean | undefined]) => {
+const animateHeader = async (
+	[contactVal, menuVal]: [boolean, boolean],
+	[oldContact, oldMenu]: [boolean | undefined, boolean | undefined]
+) => {
 	if (isAnimating.value) return;
 	isAnimating.value = true;
 	drawn = [contactVal, menuVal];
@@ -586,6 +591,7 @@ onUnmounted(() => {
 				<Menu
 					ref="menuRef"
 					:toggled="isMenuToggled"
+					:services="menuServices"
 					:language="language"
 					:language-alternates="languageAlternates"
 					@update:toggled="onMenuToggled"

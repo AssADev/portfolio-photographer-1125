@@ -24,7 +24,9 @@ import ScriptUtilities from '#components/scripts/ScriptUtilities.astro';
 import { setState } from '#utils/astro-state.ts';
 import locales from '#utils/locales.json';
 import localesRegions from '#utils/localesRegions.ts';
-import { summaryOf } from '#storyblok/helpers/projectPage.ts';
+import { localizedSlug, summaryOf } from '#storyblok/helpers/projectPage.ts';
+import { getServices } from '#storyblok/helpers/getServices.ts';
+import { richTextToPlainText } from '#utils/richTextToPlainText.ts';
 import { projectSeo, projectTitle } from '#storyblok/helpers/projectSeo.ts';
 import getAlternatesForStory from '#storyblok/helpers/getAlternatesForStory.ts';
 import { fetchProjectImagesServer } from '#storyblok/helpers/getProjectImages.ts';
@@ -62,6 +64,18 @@ const projectTitleText = projectWords && projectTitle(projectWords);
 // (without an SEO description in the CMS : its own summary, instead of the site's description)
 const projectDescription = projectWords && summaryOf(projectStory!, projectWords);
 const projectCover = [projectInformations?.cover, projectInformations?.coverMobile].find((asset) => asset?.filename);
+
+// The services the menu lists in place of its link to their folder, in the CMS order :
+const services = await getServices(undefined, language, Astro.locals.isPreviewMode);
+const menuServices = {
+	folder: services[0]?.full_slug.split('/').slice(-2, -1)[0] ?? '',
+	items: [...services]
+		.sort((a, b) => a.position - b.position)
+		.map((service) => ({
+			label: richTextToPlainText(service.content.informations?.[0]?.name).trim() || service.name,
+			link: `/${localizedSlug(service.full_slug, language)}`
+		}))
+};
 
 // Only what the Header (menu & contact forms) needs, as its props are serialized in every page :
 const headerSiteConfig = {
@@ -175,11 +189,14 @@ setState('url', Astro.url);
 		<Loader client:only="vue" identity={siteConfig.identity} />
 		<Interloader client:only="vue" />
 		<div id="app">
-			<a class="skip-link sr-only-focusable" href="#main">{language === 'en' ? 'Skip to content' : 'Aller au contenu'}</a>
+			<a class="skip-link sr-only-focusable" href="#main">
+				{language === 'en' ? 'Skip to content' : 'Aller au contenu'}
+			</a>
 			<Cursor client:load />
 			{showCursorProjects && <CursorProjects client:load images={projectImages} />}
 			<Header
 				siteConfig={headerSiteConfig}
+				menuServices={menuServices}
 				language={language}
 				languageAlternates={languageAlternates}
 				client:load
