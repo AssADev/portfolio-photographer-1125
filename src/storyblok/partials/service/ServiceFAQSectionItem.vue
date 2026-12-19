@@ -1,125 +1,123 @@
 <script setup lang="ts">
-import { ScrollTrigger } from 'gsap/ScrollTrigger';
-import { ref, watch } from 'vue';
+import { ref, useId } from 'vue';
 
 import IconPlusMinus from '#components/partials/IconPlusMinus.vue';
-import Button from '#components/utils/Button.vue';
 import RichText from '#components/utils/RichText.vue';
 
 import type { StoryblokServiceFAQSectionItem } from '#types/component-types-sb.js';
 
-// Props :
-defineProps<{
-	blok: StoryblokServiceFAQSectionItem;
-}>();
+/** A question on a label, its answer unfolding under it */
+defineProps<{ blok: StoryblokServiceFAQSectionItem }>();
 
-// Refs :
+const id = useId();
 const isToggled = ref(false);
-
-// Variables :
-const transitionDuration = 0.6;
-
-// Watchers :
-watch(isToggled, () => {
-	setTimeout(() => {
-		ScrollTrigger.refresh();
-	}, transitionDuration * 1000);
-});
 </script>
 
 <template>
-	<div class="partials-service-faq-section-item" :class="{ toggle: isToggled }">
-		<hr v-animate="'scale-from-left'" />
-		<Button class="question-header" :aria-expanded="isToggled" @click="isToggled = !isToggled">
-			<p v-animate="{ type: 'reveal-paragraphs', options: { delay: 0.1 } }">{{ blok.question }}</p>
-			<IconPlusMinus
-				v-animate="{ type: 'scale-up', options: { delay: 0.275, rotate: -90, reset: true } }"
-				:active="isToggled"
-			/>
-		</Button>
-		<div class="question-answer-container" :inert="!isToggled">
-			<div class="question-answer-wrapper">
-				<div class="question-answer">
-					<RichText :doc="blok.answer" />
-				</div>
+	<div class="service-question" :class="{ 'is-open': isToggled }">
+		<h4 class="service-question-title">
+			<button type="button" :aria-expanded="isToggled" :aria-controls="id" @click="isToggled = !isToggled">
+				<span>{{ blok.question }}</span>
+				<IconPlusMinus :active="isToggled" aria-hidden="true" />
+			</button>
+		</h4>
+		<div :id class="service-question-answer" :inert="!isToggled">
+			<div class="service-question-wrapper">
+				<RichText class="service-question-text" :doc="blok.answer" />
 			</div>
 		</div>
 	</div>
 </template>
 
 <style lang="scss" scoped>
-.partials-service-faq-section-item {
-	display: flex;
-	flex-direction: column;
+.service-question {
+	border-bottom: 1px solid rgba($ink, 0.14);
 
-	hr {
+	&:last-child {
+		border-bottom: 0;
+	}
+}
+
+.service-question-title {
+	margin: 0;
+	font-weight: 400;
+
+	button {
+		@include romie(400);
+		@include a11y-focus(3px);
+
+		position: relative;
+		display: flex;
+		gap: 20px;
+		align-items: center;
+		justify-content: space-between;
 		width: 100%;
-		height: 1px;
-		background: $white;
+		padding: max(13px, 14 * var(--u)) 0;
+		font-size: max(20px, 23 * var(--u));
+		line-height: 1.15;
+		color: $ink;
+		text-align: left;
 	}
 
-	&.toggle {
-		.question-answer-container {
-			grid-template-rows: 1fr;
-			transition: grid-template-rows v-bind("transitionDuration + 's'") $power2Out;
-		}
+	span {
+		text-wrap: pretty;
 	}
-}
 
-.question-header {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	padding-block: fluidSize(16px, 12px) fluidSize(20px, 16px);
-
-	& > p {
-		@include roobert-14-uppercase;
+	:deep(.partials-icon-plus-minus) {
+		flex: none;
+		width: 14px;
+		height: 14px;
 	}
 }
 
-.question-answer-container {
+.service-question-answer {
 	display: grid;
 	grid-template-rows: 0fr;
 	overflow: hidden;
-	transition: grid-template-rows v-bind("transitionDuration + 's'") $power2InOut;
+	transition: grid-template-rows 0.6s $power2InOut;
+
+	.is-open & {
+		grid-template-rows: 1fr;
+		transition: grid-template-rows 0.6s $power2Out;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		transition-duration: 0.01s !important;
+	}
+
+	@media (scripting: none) {
+		grid-template-rows: 1fr;
+	}
 }
 
-.question-answer-wrapper {
+.service-question-wrapper {
 	min-height: 0;
 }
 
-.question-answer {
-	max-width: fluidSize(460px, 320px);
-	padding-block-end: fluidSize(40px, 32px);
-	color: $grey;
+.service-question-text {
+	@include roobert-16;
 
-	& > :deep(.partials-rich-text) {
-		@include roobert-14;
+	padding-bottom: 20px;
+	color: rgba($ink, 0.82);
 
-		& > * {
-			margin-block-start: fluidSize(10px, 8px) !important;
-		}
+	:deep(> * + *) {
+		margin-top: 10px;
+	}
 
-		a {
-			position: relative;
-			text-decoration: underline;
-			transition: color 0.4s $power2Out;
+	:deep(a) {
+		text-decoration: underline;
+		text-underline-offset: 0.2em;
+	}
 
-			@include hover {
-				color: $white;
-			}
-		}
+	:deep(ol),
+	:deep(ul) {
+		all: revert;
+		padding-inline-start: 18px;
+		margin-block: 0;
+	}
 
-		ol,
-		ul {
-			all: revert;
-			padding-inline-start: fluidSize(16px, 12px);
-			margin-block: 0;
-		}
-
-		ul {
-			list-style: square;
-		}
+	:deep(ul) {
+		list-style: square;
 	}
 }
 </style>

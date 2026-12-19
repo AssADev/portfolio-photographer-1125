@@ -124,11 +124,6 @@ display:revert; revert to element instead of attribute */
 	-webkit-user-drag: element;
 }
 
-// /* Add support for color-scheme */
-// :root {
-//     color-scheme: light dark;color-schemecolor-schemecolor-schemecolor-schemecolor-schemecolor-schemecolor-schemecolor-schemecolor-schemecolor-schemecolor-schemecolor-schemecolor-schemecolor-schemecolor-schemecolor-schemecolor-schemecolor-scheme
-// }
-
 /* Add support for newer form controls */
 :where(input[type='file']) {
 	appearance: none;

@@ -6,7 +6,6 @@ import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { reducedMotion } from '#utils/device.ts';
 import { cancelFlight, flying, landFlightOn, rectPoints, reshape, startFlight, wearLook } from '#utils/flight.ts';
 import { isHomeUrl, isProjectUrl } from '#utils/homePath.ts';
-import { leavesProjectLawn } from '#utils/leavingLawn.ts';
 import { frameFractions, stageLanding, stageSources } from '#utils/projectStage.ts';
 import { onceQuiet } from '#utils/stillness.ts';
 import { resized } from '#utils/storyblokImage.ts';
@@ -478,7 +477,7 @@ const FILM_FADE = 380;
 /**
  * The lawn goes for the page loaded. To the page that does not exist, it does not withdraw : it draws in to the round in
  * the middle of the screen, where the 4 — 4 comes back. To the pond, it stays until the pond is there, then withdraws as
- * it opens (`watch` of `pond`). To another path through the garden (`data-lawn`), it stays. All known once the page is there
+ * it opens (`watch` of `pond`). To a project whose print is not there, it stays, veiled. To another path through the garden (`data-lawn`), it stays. All known once the page is there
  */
 const goFor = async (created: Garden, event: TransitionBeforePreparationEvent, gone?: Promise<void>) => {
 	if (!reducedMotion() && event.newDocument?.querySelector('.error-page')) {
@@ -490,9 +489,16 @@ const goFor = async (created: Garden, event: TransitionBeforePreparationEvent, g
 		created.scatter();
 		// (its prints off the screen first : the pond opening under the one in the middle cut through it)
 		await gone;
+	} else if (!reducedMotion() && event.newDocument?.querySelector('.project-stage')) {
+		$garden.setKey('backdrop', true);
+		lawnKept = true;
+		created.scatter();
+		created.widen();
+		await gone;
 	} else if (!reducedMotion() && event.newDocument?.querySelector('[data-lawn]')) {
 		$seamless.set('stroll');
 		created.scatter();
+		created.widen();
 		await gone;
 	} else await created.leave(null);
 };
@@ -579,7 +585,7 @@ const onBeforePreparation = (event: TransitionBeforePreparationEvent) => {
 	const created = instance.value;
 	// From a project to another page than the home : its page has gone by itself first (`ProjectStage`, heard before),
 	// then the lawn goes as from the home
-	if (created && visible.value && leavesProjectLawn(event.from, event.to)) {
+	if (created && visible.value && $garden.get().backdrop && !toHome && !isProjectUrl(event.to)) {
 		const load = event.loader;
 		event.loader = async () => {
 			await load();
@@ -622,6 +628,7 @@ const onBeforePreparation = (event: TransitionBeforePreparationEvent) => {
 		lawnKept = true;
 		// (its print goes once its picture shows over it, the frame after : never a frame without either)
 		created.scatter(null, index);
+		created.widen();
 		void flown?.then(() => requestAnimationFrame(() => created.take(index)));
 		event.loader = async () => {
 			await Promise.all([new Promise((resolve) => setTimeout(resolve, 280)), load()]);

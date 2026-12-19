@@ -123,7 +123,12 @@ const build = (panel: HTMLElement) => {
 			{ autoAlpha: 1, y: 0, duration: 0.6, ease: 'power3.out', stagger: 0.06 },
 			0.2
 		)
-		.fromTo(panel.querySelector('.index-rule'), { scaleX: 0 }, { scaleX: 1, duration: 0.7, ease: 'power3.inOut' }, 0.2)
+		.fromTo(
+			panel.querySelector('.index-rule'),
+			{ scaleX: 0 },
+			{ scaleX: 1, duration: 0.7, ease: 'power3.inOut' },
+			0.2
+		)
 		.fromTo(
 			rows,
 			{ autoAlpha: 0, y: 14 },
@@ -220,14 +225,20 @@ onKeyStroke('Escape', () => (indexOpen.value = false));
 						<path d="M5.6 18.4C4.6 10.9 9.6 4.6 19.4 4.6c0 9.8-6.3 14.8-13.8 13.8zM3.6 20.4 13.6 10.4" />
 					</svg>
 					<svg v-else-if="season === 'summer'" key="summer" viewBox="0 0 24 24">
-						<circle cx="12" cy="12" r="4.1"/>
-						<path d="M12 2.6v2.3M12 19.1v2.3M2.6 12h2.3M19.1 12h2.3M5.35 5.35l1.65 1.65M17 17l1.65 1.65M5.35 18.65 7 17M17 7l1.65-1.65"/>
+						<circle cx="12" cy="12" r="4.1" />
+						<path
+							d="M12 2.6v2.3M12 19.1v2.3M2.6 12h2.3M19.1 12h2.3M5.35 5.35l1.65 1.65M17 17l1.65 1.65M5.35 18.65 7 17M17 7l1.65-1.65"
+						/>
 					</svg>
 					<svg v-else-if="season === 'autumn'" key="autumn" viewBox="0 0 24 24">
-						<path d="M18.11 16.05Q18.82 15.69 19.54 15.33L20.81 14.7Q21.49 14.36 20.95 13.82L20.85 13.72Q20.31 13.18 20.65 12.5L21.13 11.54Q21.49 10.82 20.69 10.82L19.93 10.82Q19.13 10.82 19.13 10.02L19.13 9.26Q19.13 8.46 18.41 8.81L15.08 10.47Q14.36 10.82 14.52 10.04L15.38 5.69Q15.54 4.91 14.82 5.27L13.9 5.73Q13.18 6.09 12.93 5.33L12.25 3.27Q12 2.51 11.75 3.27L11.07 5.33Q10.82 6.09 10.1 5.73L9.18 5.27Q8.46 4.91 8.62 5.69L9.48 10.04Q9.64 10.82 8.92 10.47L5.59 8.81Q4.87 8.46 4.87 9.26L4.87 10.02Q4.87 10.82 4.07 10.82L3.31 10.82Q2.51 10.82 2.87 11.54L3.35 12.5Q3.69 13.18 3.15 13.72L3.05 13.82Q2.51 14.36 3.19 14.7L6.52 16.37Q7.24 16.73 6.99 17.49L6.3 19.51Q6.05 20.27 6.79 19.98L11.26 18.2Q12 17.91 12.74 18.2L17.21 19.98Q17.95 20.27 17.7 19.51L17.01 17.49Q16.76 16.73 17.47 16.37z" />
+						<path
+							d="M18.11 16.05Q18.82 15.69 19.54 15.33L20.81 14.7Q21.49 14.36 20.95 13.82L20.85 13.72Q20.31 13.18 20.65 12.5L21.13 11.54Q21.49 10.82 20.69 10.82L19.93 10.82Q19.13 10.82 19.13 10.02L19.13 9.26Q19.13 8.46 18.41 8.81L15.08 10.47Q14.36 10.82 14.52 10.04L15.38 5.69Q15.54 4.91 14.82 5.27L13.9 5.73Q13.18 6.09 12.93 5.33L12.25 3.27Q12 2.51 11.75 3.27L11.07 5.33Q10.82 6.09 10.1 5.73L9.18 5.27Q8.46 4.91 8.62 5.69L9.48 10.04Q9.64 10.82 8.92 10.47L5.59 8.81Q4.87 8.46 4.87 9.26L4.87 10.02Q4.87 10.82 4.07 10.82L3.31 10.82Q2.51 10.82 2.87 11.54L3.35 12.5Q3.69 13.18 3.15 13.72L3.05 13.82Q2.51 14.36 3.19 14.7L6.52 16.37Q7.24 16.73 6.99 17.49L6.3 19.51Q6.05 20.27 6.79 19.98L11.26 18.2Q12 17.91 12.74 18.2L17.21 19.98Q17.95 20.27 17.7 19.51L17.01 17.49Q16.76 16.73 17.47 16.37z"
+						/>
 					</svg>
 					<svg v-else key="winter" viewBox="0 0 24 24">
-						<path d="M12 12L12 2.6M9.7 4.4L12 6.7L14.3 4.4M12 12L20.14 7.3M17.43 6.21L16.59 9.35L19.73 10.19M12 12L20.14 16.7M19.73 13.81L16.59 14.65L17.43 17.79M12 12L12 21.4M14.3 19.6L12 17.3L9.7 19.6M12 12L3.86 16.7M6.57 17.79L7.41 14.65L4.27 13.81M12 12L3.86 7.3M4.27 10.19L7.41 9.35L6.57 6.21"/>
+						<path
+							d="M12 12L12 2.6M9.7 4.4L12 6.7L14.3 4.4M12 12L20.14 7.3M17.43 6.21L16.59 9.35L19.73 10.19M12 12L20.14 16.7M19.73 13.81L16.59 14.65L17.43 17.79M12 12L12 21.4M14.3 19.6L12 17.3L9.7 19.6M12 12L3.86 16.7M6.57 17.79L7.41 14.65L4.27 13.81M12 12L3.86 7.3M4.27 10.19L7.41 9.35L6.57 6.21"
+						/>
 					</svg>
 				</transition>
 			</button>
@@ -352,18 +363,7 @@ onKeyStroke('Escape', () => (indexOpen.value = false));
 }
 
 .control {
-	@include a11y-focus(-3px);
-
-	position: relative;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	width: var(--header-height);
-	height: var(--header-height);
-	overflow: hidden;
-	color: $white;
-	background: $eerieBlack;
-	border-radius: var(--border-radius);
+	@include control-button;
 
 	// Its arrival : grown from its centre, one after the other from the corner (the index, the day, the seasons),
 	// its icon growing in after it ; gone the other way round (the seasons first), quicker, its icon shrinking away with it
@@ -786,5 +786,12 @@ onKeyStroke('Escape', () => (indexOpen.value = false));
 	to {
 		rotate: 2.5deg;
 	}
+}
+</style>
+
+<style lang="scss">
+// (a panel of the header open : on a low screen it comes up to them, over them)
+body.has-panel-open .garden-controls {
+	z-index: -1;
 }
 </style>

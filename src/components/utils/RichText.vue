@@ -1,55 +1,17 @@
 <script setup lang="ts">
 import { StoryblokRichText, type StoryblokRichTextNode } from '@storyblok/vue';
-import { type VNode, computed, h, useTemplateRef } from 'vue';
-
-import LabelShuffle from '#components/partials/LabelShuffle.vue';
+import { type VNode, h } from 'vue';
 
 import type { StoryblokRichtext } from '#types/component-types-sb.js';
 
 import { useRouter } from '#composables/useRouter.ts';
 import { $global } from '#stores/global.ts';
 
-// Props :
-const {
-	doc,
-	resolvers,
-	shuffle = false,
-	noSnap = false,
-	reveal = false,
-	prefix = '',
-	speed = 'fast',
-	tag = 'div'
-} = defineProps<{
-	doc: StoryblokRichtext;
-	resolvers?: Record<string, (node: StoryblokRichTextNode<VNode>) => VNode>;
-	shuffle?: boolean;
-	noSnap?: boolean;
-	reveal?: boolean;
-	prefix?: string;
-	speed?: 'normal' | 'fast';
-	tag?: string;
-}>();
-
-// Refs :
-const el = useTemplateRef('el');
+/** A rich text of the CMS : its links followed within the site, those to a form opening it over the page */
+const { doc } = defineProps<{ doc: StoryblokRichtext }>();
 
 // Router :
 const { location } = useRouter();
-
-// Computed :
-const plaintext = computed(() => {
-	if (!shuffle || !doc) return '';
-
-	const extractText = (node: StoryblokRichtext): string => {
-		if (node.text) return node.text;
-		if (node.content && Array.isArray(node.content)) {
-			return node.content.map(extractText).join('');
-		}
-		return '';
-	};
-
-	return extractText(doc);
-});
 
 // Resolvers (RichText) :
 // Storyblok expects a flat map of resolvers keyed by node/mark type.
@@ -132,21 +94,10 @@ const markResolvers = {
 		);
 	}
 };
-
-// The default `text` resolver must be kept, as it is the one applying the marks (bold, italic, links...) :
-const mergedResolvers = {
-	...markResolvers,
-	...resolvers
-};
-
-// Expose :
-defineExpose({ el });
 </script>
 
 <template>
-	<component :is="tag" ref="el" class="partials-rich-text">
-		<span v-if="prefix">{{ prefix }}</span>
-		<LabelShuffle v-if="shuffle" :label="plaintext" :no-snap :reveal :speed />
-		<StoryblokRichText v-else-if="doc && Array.isArray(doc.content)" :doc="doc" :resolvers="mergedResolvers" />
-	</component>
+	<div class="partials-rich-text">
+		<StoryblokRichText v-if="Array.isArray(doc?.content)" :doc="doc" :resolvers="markResolvers" />
+	</div>
 </template>

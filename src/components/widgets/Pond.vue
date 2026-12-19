@@ -4,9 +4,9 @@ import type { TransitionBeforePreparationEvent } from 'astro:transitions/client'
 import gsap from 'gsap';
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
 
-import { clamp } from '#utils/math.ts';
 import { reducedMotion } from '#utils/device.ts';
-import { isOnLawn } from '#utils/homePath.ts';
+import { isOnLawn, isOnPond } from '#utils/homePath.ts';
+import { clamp } from '#utils/math.ts';
 import { onceQuiet, whenQuiet } from '#utils/stillness.ts';
 
 import { $garden, $lawnCircle, type LawnCircle } from '#stores/garden.ts';
@@ -23,7 +23,7 @@ import { SHORE } from '../../pond/shore';
 /**
  * The pond's canvas. It lies under the page as the garden does (over it : the two kept from page to page, outside the
  * page swapped), its season and its night those of the garden, the page's scroll moving it. It runs on the pages that ask for it (`[data-pond]`, the
- * biography's). From the home, it opens from the middle as the lawn withdraws there ; back to it, it withdraws from the
+ * biography's, the services') and runs on from one to another. From the home, it opens from the middle as the lawn withdraws there ; back to it, it withdraws from the
  * middle as the lawn spreads there : on the lawn's own round (`$lawnCircle`), frame by frame.
  */
 const canvas = useTemplateRef<HTMLCanvasElement>('canvas');
@@ -37,9 +37,10 @@ const season = ref<Season>($garden.get().season);
 const night = ref($garden.get().dusk);
 /**
  * `off` (not there), `arriving` (opening on the lawn's round), `shown`, `leaving` (withdrawing as the lawn
- * spreads) ; `plain` : on its own (a first visit, or after the panels), opening in its round from the middle
+ * spreads) ; `plain` : on its own (no lawn before it), opening in its round from the middle ; `receding` : on its own too,
+ * withdrawing from the middle (to a page without the lawn)
  */
-const phase = ref<'off' | 'plain' | 'arriving' | 'shown' | 'leaving'>('off');
+const phase = ref<'off' | 'plain' | 'arriving' | 'shown' | 'leaving' | 'receding'>('off');
 const visible = computed(() => phase.value !== 'off');
 /** The GPU lost, the pond made again : the water's plain colour meanwhile, never the bare paper */
 const recovering = ref(false);
@@ -65,9 +66,14 @@ const onResize = () => pond?.resize(window.innerWidth, stageHeight());
 const onMove = (event: PointerEvent) =>
 	event.pointerType !== 'touch' && active() && pond?.pointerMove(event.clientX, event.clientY);
 const onLeave = () => pond?.pointerLeave();
+/**
+ * Where the top of the page lies along the water (screens). From one of its pages to another, the water runs on : it
+ * carries over what was scrolled of the page left (`kept`), and slides a little further as its things go up (`slid`)
+ */
+const along = { kept: 0, slid: 0 };
+const follow = () => pond?.setScroll(along.kept + along.slid + window.scrollY / stageHeight());
 // (leaving, its page gone : the next one starts from its top, the water stays where it was rather than sweep back)
-const onScroll = () =>
-	active() && (phase.value !== 'leaving' || wanted()) && pond?.setScroll(window.scrollY / stageHeight());
+const onScroll = () => active() && (phase.value !== 'leaving' || wanted()) && follow();
 const INTERACTIVE = 'button, a, input, textarea, select, label, [data-afloat]';
 /** The last press was a finger's : it answers once it is a tap (a click), never as it starts a scroll */
 let touched = false;
@@ -119,7 +125,7 @@ const ensure = () =>
 		if (night.value) created.setNight(true, false);
 		if (import.meta.env.DEV) (window as Window & { pond?: Pond }).pond = created;
 		onResize();
-		created.setScroll(window.scrollY / stageHeight());
+		follow();
 		created.write($waterTitle.get().title, $waterTitle.get().amount);
 		$pondStatus.set('ready');
 		window.addEventListener('resize', onResize);
@@ -192,7 +198,8 @@ const clip = (circle: LawnCircle | null) => {
 		return;
 	}
 	const height = Math.max(1, stageHeight());
-	const corner = Math.hypot(Math.max(circle.x, innerWidth - circle.x), Math.max(circle.y, stageHeight() - circle.y)) / height;
+	const corner =
+		Math.hypot(Math.max(circle.x, innerWidth - circle.x), Math.max(circle.y, stageHeight() - circle.y)) / height;
 	// (its own round shows a frame after the lawn's : opening, ahead by as much as the lawn goes in one, never behind it
 	// on the paper ; closing, a frame late is only a little more pond)
 	const now = performance.now();
@@ -244,27 +251,35 @@ let unwaitLoaded: (() => void) | undefined;
 
 /** How long it takes to open on its own, as the garden's lawn spreads (s) */
 const OPEN_DURATION = 4.2;
+/** How long it takes to withdraw so (s) */
+const RECEDE_DURATION = 2.4;
 const opening = { front: 0 };
 
 /** On its own (no lawn withdrawing for it) : it opens from the middle in its ragged round, out past the corners */
 const openRound = (created: Pond) => {
+	if (reducedMotion()) return created.shore(0);
+	drawRound(created, 1, { duration: OPEN_DURATION, ease: 'power2.out', onComplete: () => created.shore(0) });
+};
+const drawRound = (created: Pond, mode: 1 | -1, options: gsap.TweenVars) => {
 	gsap.killTweensOf(opening);
 	const x = innerWidth / 2;
 	const y = stageHeight() / 2;
 	const beyond = Math.hypot(x, y) / Math.max(1, stageHeight()) + SHORE.ragged + SHORE.soft;
-	if (reducedMotion()) return created.shore(0);
 	opening.front = 0;
-	gsap.to(opening, {
-		front: beyond,
-		duration: OPEN_DURATION,
-		ease: 'power2.out',
-		onUpdate: () => created.shore(1, x, y, opening.front),
-		onComplete: () => created.shore(0)
-	});
+	gsap.to(opening, { front: beyond, onUpdate: () => created.shore(mode, x, y, opening.front), ...options });
+};
+
+/** To a page without the lawn : it withdraws by itself, from the middle, off the paper of that page */
+const recede = () => {
+	if (!pond || reducedMotion()) return settle('off');
+	clearTimeout(giveUp);
+	phase.value = 'receding';
+	$garden.setKey('pond', false);
+	drawRound(pond, -1, { duration: RECEDE_DURATION, ease: 'sine.inOut', onComplete: () => settle('off') });
 };
 
 /**
- * Its life comes once it shows : at once from the home, once the loader or the panels open otherwise (`round` : it
+ * Its life comes once it shows : at once from another page, once the loader opens otherwise (`round` : it
  * opens in its round then too, on its own)
  */
 const unfoldOnceShown = (created: Pond, round: boolean) => {
@@ -284,23 +299,28 @@ const unfoldOnceShown = (created: Pond, round: boolean) => {
 /** How long it is waited for, at most, while the pond's shaders are made (ms) */
 const LONGEST_WAIT = 8000;
 
+const isThere = () => ['plain', 'shown', 'arriving'].includes(phase.value);
+
 /** A page is there : the pond comes (opening on the lawn's round if the lawn is withdrawing for it), or goes */
 const onPage = async () => {
 	onWater.value = wanted();
 	if (!wanted()) {
-		// (to a page without the lawn : under the panels)
-		if (phase.value !== 'leaving' && phase.value !== 'off') settle('off');
+		if (active() && phase.value !== 'leaving' && phase.value !== 'receding') recede();
 		return;
 	}
-	if (phase.value === 'plain' || phase.value === 'shown' || phase.value === 'arriving') return;
+	if (isThere()) return;
 	const created = await ensure();
-	// (from the home the lawn still there meanwhile, else the loader or the panels moving : never the page frozen)
+	// (from the home the lawn still there meanwhile, else the loader moving : never the page frozen)
 	await created?.hurry(LONGEST_WAIT);
 	if (!created || !wanted()) {
 		if ($seamless.get() === 'pond') $seamless.set(null);
 		return;
 	}
-	created.setScroll(window.scrollY / stageHeight());
+	// (another of its pages came meanwhile, and opened it)
+	if (isThere()) return;
+	gsap.killTweensOf(along);
+	along.kept = along.slid = 0;
+	follow();
 	// (it comes to be as the garden does, once it shows : the water first, then all that lives in it)
 	created.hold();
 	created.start();
@@ -325,9 +345,22 @@ const onPage = async () => {
 	settle('plain');
 };
 
+/** To another of its pages : it stays, and runs on under the things going up (screens, s) */
+const RUN = 0.9;
+const RUN_DURATION = 1.9;
+const runOn = () => {
+	if (reducedMotion()) return;
+	gsap.to(along, { slid: `+=${RUN}`, duration: RUN_DURATION, ease: 'power2.inOut', onUpdate: follow });
+};
+// (the page swapped, back at its top : the water where it was)
+const onSwap = () => {
+	if (active() && phase.value !== 'leaving') along.kept += window.scrollY / stageHeight();
+};
+
 /** Leaving for the home, or for a project : it stays, and withdraws from the middle as the lawn spreads there */
 const onLeaving = (event: TransitionBeforePreparationEvent) => {
-	if (phase.value === 'off' || phase.value === 'leaving') return;
+	if (!isThere()) return;
+	if (isOnPond(event.to)) return runOn();
 	if (!isOnLawn(event.to) || reducedMotion() || garden.value.status === 'unsupported') return;
 	$seamless.set('shore');
 	$lawnCircle.set(null);
@@ -368,6 +401,7 @@ onMounted(() => {
 	window.addEventListener('scroll', onScroll, { passive: true });
 	document.addEventListener('astro:page-load', onPage);
 	document.addEventListener('astro:before-preparation', onLeaving);
+	document.addEventListener('astro:before-swap', onSwap);
 	unlisten = $lawnCircle.subscribe(clip);
 	unlistenTitle = $waterTitle.listen(({ title, amount }) => pond?.write(title, amount));
 	unlistenLanding = $waterLanding.listen((box) => box && active() && pond?.land(box));
@@ -388,6 +422,8 @@ onBeforeUnmount(() => {
 	unlistenLanding?.();
 	document.removeEventListener('astro:page-load', onPage);
 	document.removeEventListener('astro:before-preparation', onLeaving);
+	document.removeEventListener('astro:before-swap', onSwap);
+	gsap.killTweensOf(along);
 	window.removeEventListener('scroll', onScroll);
 	window.removeEventListener('resize', onResize);
 	window.removeEventListener('pointermove', onMove);
@@ -402,7 +438,15 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-	<div class="pond" :class="{ 'is-visible': visible, 'is-recovering': recovering || (status === 'lost' && onWater), 'is-lost': status === 'lost', 'is-night': night }">
+	<div
+		class="pond"
+		:class="{
+			'is-visible': visible,
+			'is-recovering': recovering || (status === 'lost' && onWater),
+			'is-lost': status === 'lost',
+			'is-night': night
+		}"
+	>
 		<canvas ref="canvas" class="pond-canvas" aria-hidden="true" />
 	</div>
 </template>

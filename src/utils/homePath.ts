@@ -4,7 +4,7 @@ import locales from '#utils/locales.json';
 export const homePath = (language: string) => (language === locales[0] ? '/' : `/${language}`);
 
 /** A path without its locale nor its last slash (`/en/projects/x/` : `/projects/x` ; a home's : empty) */
-export const barePath = (url: URL) => {
+const barePath = (url: URL) => {
 	const path = url.pathname.replace(/\/$/, '');
 	const locale = locales.slice(1).find((each) => path === `/${each}` || path.startsWith(`/${each}/`));
 	return locale ? path.slice(locale.length + 1) : path;
@@ -21,3 +21,6 @@ const isLinksUrl = (url: URL) => barePath(url) === '/links';
 
 /** Whether its page lies on the garden's lawn : a home, the links' page, or a project's page, veiled over it */
 export const isOnLawn = (url: URL) => isHomeUrl(url) || isLinksUrl(url) || isProjectUrl(url);
+
+/** Whether its page lies on the pond : the biography, or a service's */
+export const isOnPond = (url: URL) => /^\/(biography|services\/[^/]+)$/.test(barePath(url));

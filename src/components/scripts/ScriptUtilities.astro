@@ -1,14 +1,15 @@
 <script>
-	import gsap from 'gsap';
-	import { ScrollTrigger } from 'gsap/ScrollTrigger';
 	import { type TransitionBeforeSwapEvent, swapFunctions } from 'astro:transitions/client';
+	import gsap from 'gsap';
 
 	import { isDebug, isRemote } from '#utils/debug.ts';
 	import { isWebView } from '#utils/iosWebViewDetector.ts';
 	import locales from '#utils/locales.json';
+	import { startPlainPassages } from '#utils/plainPassage.ts';
 
 	/* ----- `?debug` : Stats.js over the site (loaded only then) ----- */
-	const debug = () => isDebug() && void import('#utils/debugOverlay.ts').then(({ startDebugOverlay }) => startDebugOverlay());
+	const debug = () =>
+		isDebug() && void import('#utils/debugOverlay.ts').then(({ startDebugOverlay }) => startDebugOverlay());
 	debug();
 	document.addEventListener('astro:after-swap', debug);
 
@@ -35,6 +36,9 @@
 		window.scrollTo(0, 0);
 	});
 
+	/* ----- From page to page, without the garden ----- */
+	startPlainPassages();
+
 	/* ----- Language switch ----- */
 	// Another language is another site : a shutter of the loader's paper comes down over this one, from the top, then
 	// the page of the other language loads whole, its loader playing as on a first visit (nothing carried over : the
@@ -49,7 +53,14 @@
 	addEventListener(
 		'click',
 		(event) => {
-			if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+			if (
+				event.defaultPrevented ||
+				event.button !== 0 ||
+				event.metaKey ||
+				event.ctrlKey ||
+				event.shiftKey ||
+				event.altKey
+			)
 				return;
 			const link = (event.target as Element | null)?.closest?.('a');
 			if (!link || (link.target && link.target !== '_self') || link.hasAttribute('download')) return;
@@ -115,21 +126,13 @@
 		const oldApp = document.body.querySelector('#app')!;
 		const newApp = doc.body.querySelector('#app')!;
 
-		// Astro islands inside #app aren't unmounted by the swap (their DOM node is simply
-		// discarded), so any ScrollTrigger they created is never killed. Left alone, these stale
-		// triggers can pile up across navigations and corrupt GSAP's internal ScrollTrigger
-		// bookkeeping, making ScrollTrigger.create() throw on the new page :
-		// (those of an island kept from page to page, the header, stay : it is not rebuilt)
-		ScrollTrigger.getAll().forEach((st) => {
-			if (st.trigger && oldApp.contains(st.trigger) && !st.trigger.closest('[data-astro-transition-persist]')) st.kill();
-		});
-
 		// In development, the styles of the components rendered late lie in the body, outside #app : brought into the
 		// head (left behind, a component already loaded once, as the home's garden, would come back without its style)
 		if (import.meta.env.DEV)
 			doc.body.querySelectorAll<HTMLStyleElement>('style[data-vite-dev-id]').forEach((style) => {
 				const id = style.dataset.viteDevId!;
-				if (newApp.contains(style) || document.querySelector(`style[data-vite-dev-id="${CSS.escape(id)}"]`)) return;
+				if (newApp.contains(style) || document.querySelector(`style[data-vite-dev-id="${CSS.escape(id)}"]`))
+					return;
 				document.head.append(style);
 			});
 
@@ -138,7 +141,8 @@
 		// the site running (its garden, its listeners), one more at every page
 		if (import.meta.env.DEV)
 			document.body.querySelectorAll<HTMLIFrameElement>(':scope > iframe').forEach((frame) => {
-				if (frame.style.display === 'none' && new URL(frame.src, location.href).origin === location.origin) frame.remove();
+				if (frame.style.display === 'none' && new URL(frame.src, location.href).origin === location.origin)
+					frame.remove();
 			});
 
 		// (Astro adds a new announcer of the page's title after each swap, counting on the body being replaced)
@@ -171,7 +175,9 @@
 					id,
 					import(/* @vite-ignore */ `/@fs${id.startsWith('/') ? '' : '/'}${id}`)
 						.then(() => {
-							const fresh = [...document.querySelectorAll(`style[data-vite-dev-id="${CSS.escape(id)}"]`)].find(isScoped);
+							const fresh = [
+								...document.querySelectorAll(`style[data-vite-dev-id="${CSS.escape(id)}"]`)
+							].find(isScoped);
 							return fresh?.textContent ?? null;
 						})
 						.catch(() => null)

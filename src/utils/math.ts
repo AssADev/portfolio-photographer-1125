@@ -38,29 +38,3 @@ export const ease = (t: number) => smoothstep(0, 1, t);
 
 /** A number between two, at random */
 export const between = (min: number, max: number) => min + Math.random() * (max - min);
-
-export const findClosestIndex = (target: number, steps: number[], sorted = false, reverse = false) => {
-	if (steps.length === 0) {
-		return -1; // Handle empty array case
-	}
-
-	const initialIndex = reverse ? steps.length - 1 : 0;
-	let closestDifference = Math.abs(target - steps[initialIndex]);
-
-	let closestIndex = reverse ? steps.length - 1 : 0;
-
-	for (let i = 0; i < steps.length; i++) {
-		const normalizedIndex = reverse ? steps.length - 1 - i : i;
-		const difference = Math.abs(target - steps[normalizedIndex]);
-
-		if (difference <= closestDifference) {
-			closestIndex = normalizedIndex;
-			closestDifference = difference;
-		} else {
-			// Early exit if the difference starts increasing
-			if (sorted) break;
-		}
-	}
-
-	return closestIndex;
-};

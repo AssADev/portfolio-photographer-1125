@@ -1,6 +1,11 @@
 ---
 import type { ISbStoryData } from '@storyblok/astro';
 
+import { getState } from '#utils/astro-state.ts';
+import locales from '#utils/locales.json';
+
+import type { StoryblokHome, StoryblokProject } from '#types/component-types-sb.js';
+
 import fetchStory from '#storyblok/helpers/fetchStory.ts';
 import { getProjects } from '#storyblok/helpers/getProjects.ts';
 import { getServices } from '#storyblok/helpers/getServices.ts';
@@ -8,10 +13,6 @@ import { nextProject, projectsOrder, toProjectPage } from '#storyblok/helpers/pr
 import { HOME_SLUG } from '#storyblok/helpers/specialSlugs.ts';
 import { readTwins } from '#storyblok/helpers/twinPictures.ts';
 import ProjectStage from '#storyblok/modules/project/ProjectStage.vue';
-import { getState } from '#utils/astro-state.ts';
-import locales from '#utils/locales.json';
-
-import type { StoryblokHome, StoryblokProject } from '#types/component-types-sb.js';
 
 type Props = { blok: StoryblokProject };
 
@@ -35,13 +36,3 @@ const next = following ? toProjectPage(following, order, services, language, ide
 ---
 
 <ProjectStage project={project} next={next} client:load transition:persist="project-stage" />
-
-<style lang="scss" is:global>
-	body {
-		background: #f7f5f1;
-	}
-
-	.grainient-canvas {
-		display: none;
-	}
-</style>

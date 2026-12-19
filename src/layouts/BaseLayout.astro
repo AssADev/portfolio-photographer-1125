@@ -1,39 +1,35 @@
 ---
-import type { StoryblokSEO } from '#types/component-types-sb.js';
-import type { PageContentTypes } from '#types/utils.ts';
-import type { LanguageAlternate } from '#types/seo.ts';
 import type { ISbStoryData } from '@storyblok/astro';
 import Analytics from '@vercel/analytics/astro';
 import SpeedInsights from '@vercel/speed-insights/astro';
-import Lenis from '#components/providers/Lenis.vue';
-
-import SEO from '#components/widgets/Head/SEO.astro';
-import StructuredData from '#components/widgets/Head/StructuredData.astro';
-import Head from '#components/widgets/Head/Head.astro';
-import Interloader from '#components/widgets/Interloader.vue';
-import Loader from '#components/widgets/Loader.vue';
-import Pond from '#components/widgets/Pond.vue';
-import TrackingScripts from '#components/scripts/TrackingScripts.astro';
-
-import Header from '#components/widgets/Header.vue';
-import Cursor from '#components/widgets/Cursor.vue';
-import CursorProjects from '#components/widgets/CursorProjects.vue';
-
-import ScriptUtilities from '#components/scripts/ScriptUtilities.astro';
 
 import { setState } from '#utils/astro-state.ts';
 import locales from '#utils/locales.json';
 import localesRegions from '#utils/localesRegions.ts';
-import { localizedSlug, summaryOf } from '#storyblok/helpers/projectPage.ts';
-import { getServices } from '#storyblok/helpers/getServices.ts';
 import { richTextToPlainText } from '#utils/richTextToPlainText.ts';
-import { projectSeo, projectTitle } from '#storyblok/helpers/projectSeo.ts';
-import getAlternatesForStory from '#storyblok/helpers/getAlternatesForStory.ts';
-import { fetchProjectImagesServer } from '#storyblok/helpers/getProjectImages.ts';
-import { slimRelations, slimStoryMeta } from '#storyblok/helpers/slimStory.ts';
-import Grainient from '#components/widgets/Grainient.vue';
+
+import Lenis from '#components/providers/Lenis.vue';
+import ScriptUtilities from '#components/scripts/ScriptUtilities.astro';
+import TrackingScripts from '#components/scripts/TrackingScripts.astro';
+import Cursor from '#components/widgets/Cursor.vue';
 import Garden from '#components/widgets/Garden.vue';
-import type { StoryblokAsset, StoryblokProject } from '#types/component-types-sb.js';
+import Head from '#components/widgets/Head/Head.astro';
+import SEO from '#components/widgets/Head/SEO.astro';
+import StructuredData from '#components/widgets/Head/StructuredData.astro';
+import Header from '#components/widgets/Header.vue';
+import Loader from '#components/widgets/Loader.vue';
+import Pond from '#components/widgets/Pond.vue';
+
+import type { StoryblokSEO } from '#types/component-types-sb.js';
+import type { StoryblokProject, StoryblokService } from '#types/component-types-sb.js';
+import type { LanguageAlternate } from '#types/seo.ts';
+import type { PageContentTypes } from '#types/utils.ts';
+
+import getAlternatesForStory from '#storyblok/helpers/getAlternatesForStory.ts';
+import { getServices } from '#storyblok/helpers/getServices.ts';
+import { localizedSlug, summaryOf } from '#storyblok/helpers/projectPage.ts';
+import { projectSeo, projectTitle } from '#storyblok/helpers/projectSeo.ts';
+import { slimRelations, slimStoryMeta } from '#storyblok/helpers/slimStory.ts';
 
 type Props = {
 	language: string;
@@ -65,6 +61,10 @@ const projectTitleText = projectWords && projectTitle(projectWords);
 const projectDescription = projectWords && summaryOf(projectStory!, projectWords);
 const projectCover = [projectInformations?.cover, projectInformations?.coverMobile].find((asset) => asset?.filename);
 
+// A service : what its page opens on
+const serviceInformations =
+	story?.content?.component === 'Service' ? (story.content as StoryblokService).informations?.[0] : undefined;
+
 // The services the menu lists in place of its link to their folder, in the CMS order :
 const services = await getServices(undefined, language, Astro.locals.isPreviewMode);
 const menuServices = {
@@ -89,20 +89,6 @@ const headerSiteConfig = {
 	formsContact: siteConfig.formsContact?.map(slimStoryMeta)
 };
 
-// The projects cursor is only used by the modules having the `cursorProjects` option :
-const hasCursorProjects = (value: unknown): boolean => {
-	if (Array.isArray(value)) return value.some(hasCursorProjects);
-	if (!value || typeof value !== 'object') return false;
-	return (value as Record<string, unknown>).cursorProjects === true || Object.values(value).some(hasCursorProjects);
-};
-
-const showCursorProjects = hasCursorProjects(story?.content);
-
-// Get project images :
-const projectImages = showCursorProjects
-	? (await fetchProjectImagesServer()).map(({ filename, alt }) => ({ filename, alt }) as StoryblokAsset)
-	: [];
-
 // State :
 setState('language', language);
 setState('url', Astro.url);
@@ -114,8 +100,8 @@ setState('url', Astro.url);
 			storyTitle={story?.name}
 			seo={seo}
 			fallbackTitle={projectTitleText}
-			fallbackDescription={projectDescription}
-			fallbackImage={projectCover}
+			fallbackDescription={projectDescription ?? serviceInformations?.summary}
+			fallbackImage={projectCover ?? serviceInformations?.cover}
 			type={projectStory ? 'article' : undefined}
 			languageAlternates={languageAlternates}
 			locale={lang}
@@ -183,17 +169,14 @@ setState('url', Astro.url);
 		<slot name="head" />
 	</Head>
 	<body>
-		<Grainient client:only="vue" />
 		<Garden client:only="vue" />
 		<Pond client:only="vue" />
 		<Loader client:only="vue" identity={siteConfig.identity} />
-		<Interloader client:only="vue" />
 		<div id="app">
 			<a class="skip-link sr-only-focusable" href="#main">
 				{language === 'en' ? 'Skip to content' : 'Aller au contenu'}
 			</a>
 			<Cursor client:load />
-			{showCursorProjects && <CursorProjects client:load images={projectImages} />}
 			<Header
 				siteConfig={headerSiteConfig}
 				menuServices={menuServices}

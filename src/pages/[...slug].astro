@@ -1,19 +1,21 @@
 ---
+import { type ISbStoryData, type SbBlokData } from '@storyblok/astro';
+import { useStoryblokApi } from '@storyblok/astro';
+import StoryblokComponent from '@storyblok/astro/StoryblokComponent.astro';
+
+import { homePath } from '#utils/homePath.ts';
+import locales from '#utils/locales.json';
+import parseUrl from '#utils/parseUrl.ts';
+
+import type { PageContentTypes } from '#types/utils.ts';
+
 import '#styles/app.scss';
 
 import BaseLayout from '#layouts/BaseLayout.astro';
-import { type ISbStoryData, type SbBlokData } from '@storyblok/astro';
-
-import { useStoryblokApi } from '@storyblok/astro';
-import StoryblokComponent from '@storyblok/astro/StoryblokComponent.astro';
-import type { PageContentTypes } from '#types/utils.ts';
-
-import parseUrl from '#utils/parseUrl.ts';
-import locales from '#utils/locales.json';
-import { HOME_SLUG } from '#storyblok/helpers/specialSlugs.ts';
-import fetchStory from '#storyblok/helpers/fetchStory.ts';
 import { AppError } from '#lib/AppError.ts';
+import fetchStory from '#storyblok/helpers/fetchStory.ts';
 import getSiteConfig from '#storyblok/helpers/getSiteConfig.ts';
+import { HOME_SLUG } from '#storyblok/helpers/specialSlugs.ts';
 
 // Variables :
 let story: ISbStoryData<PageContentTypes>;
@@ -59,6 +61,9 @@ try {
 	Astro.response.status = error.statusCode;
 	return Astro.rewrite(error.redirectPath);
 }
+
+// The services are listed in the menu, each with its own page : their old list leads to the home
+if (story.content.component === 'Services') return Astro.redirect(homePath(language), 301);
 ---
 
 <BaseLayout language={language} story={story} noindex={story.content.component === 'Links'}>

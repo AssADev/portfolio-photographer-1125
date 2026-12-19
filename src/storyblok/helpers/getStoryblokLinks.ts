@@ -157,8 +157,10 @@ export async function getSitemapEntries(): Promise<SitemapEntry[]> {
 		const story = storiesBySlug.get(link.slug) ?? storiesBySlug.get(link.trimmedPath || HOME_SLUG);
 		const component = story?.content?.component;
 
-		// Only the pages (not the forms, the config...), except the "links" pages which are not indexed :
-		if (!story || !component || !pageContentTypes.includes(component) || component === 'Links') continue;
+		// Only the pages (not the forms, the config...), except the "links" pages which are not indexed, and the list of the
+		// services, which leads to the home :
+		if (!story || !component || !pageContentTypes.includes(component) || ['Links', 'Services'].includes(component))
+			continue;
 
 		// Localized URLs (the translated slugs are used when they exist) :
 		const urls = locales.map((locale) => {

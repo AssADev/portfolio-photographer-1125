@@ -2,7 +2,6 @@ import type { ISbStoryData } from '@storyblok/astro';
 
 import { t } from '#utils/i18n.ts';
 import { type TextRun, richTextRuns } from '#utils/richTextRuns.ts';
-import { richTextToPlainText } from '#utils/richTextToPlainText.ts';
 import { assetSize } from '#utils/storyblokImage.ts';
 
 import type {
@@ -15,17 +14,14 @@ import type {
 	StoryblokRichtext
 } from '#types/component-types-sb.js';
 
-import { localizedSlug, picturesOf } from './projectPage';
+import { type PondPicture, type PondProject, titleOf, toPondPrint } from './pondPrints';
+import { picturesOf } from './projectPage';
 
-/** A picture laid on the water */
-export type BiographyPicture = { file: string; width: number; height: number; alt: string };
-/** A print of a project, and its page */
-export type BiographyPrint = BiographyPicture & { title: string; href: string };
 /** A film : its first picture, the photo taken that day (none : the film alone), where it is watched */
 export type BiographyFilm = {
 	video: string;
 	poster: string;
-	photo: BiographyPicture | null;
+	photo: PondPicture | null;
 	/** That day's project, if it has one */
 	title: string;
 	/** The film itself, where it was posted */
@@ -35,8 +31,8 @@ export type BiographyFilm = {
 type BiographyStory = { id: string; title: TextRun[]; text: string; films: BiographyFilm[] };
 
 export type BiographyPageData = {
-	portrait: BiographyPicture | null;
-	prints: BiographyPrint[];
+	portrait: PondPicture | null;
+	prints: PondProject[];
 	stories: BiographyStory[];
 	contact: StoryblokLabelLink | null;
 };
@@ -64,10 +60,8 @@ const projectOf = ({ link, video }: StoryblokBiographyStrangersPortraitsVideo, p
 	return shot && shot.length === 1 ? shot[0] : undefined;
 };
 
-const titleOf = (project: Project) => richTextToPlainText(project.content.informations?.[0]?.name) || project.name;
-
 /** The photo behind a film : upright as it is, if the project has one, else its cover */
-const photoOf = (project: Project, title: string): BiographyPicture | null => {
+const photoOf = (project: Project, title: string): PondPicture | null => {
 	const photos = picturesOf(project).filter(({ video }) => !video);
 	const photo = photos.find(({ width, height }) => height > width) ?? photos[0];
 	return photo ? { file: photo.file, width: photo.width, height: photo.height, alt: title } : null;
@@ -127,21 +121,7 @@ export function toBiographyPage(blok: StoryblokBiography, projects: Project[], l
 		};
 	});
 
-	const prints = found.flatMap((project): BiographyPrint[] => {
-		const [cover] = picturesOf(project);
-		if (!cover) return [];
-		const title = titleOf(project);
-		return [
-			{
-				file: cover.file,
-				width: cover.width,
-				height: cover.height,
-				alt: title,
-				title,
-				href: `/${localizedSlug(project.full_slug, language)}`
-			}
-		];
-	});
+	const prints = found.flatMap((project) => toPondPrint(project, language) ?? []);
 
 	const size = assetSize(hero?.picturePrimary?.filename);
 	return {

@@ -54,10 +54,8 @@ export default [
 	{
 		rules: {
 			'vuejs-accessibility/label-has-for': ['error', { required: { some: ['nesting', 'id'] } }],
-			'vuejs-accessibility/anchor-has-content': [
-				'error',
-				{ accessibleChildren: ['LabelShuffle', 'LabelName', 'RichText'] }
-			]
+			'vuejs-accessibility/anchor-has-content': ['error', { accessibleChildren: ['LabelShuffle', 'RichText'] }],
+			'vuejs-accessibility/heading-has-content': ['error', { accessibleChildren: ['TextRuns'] }]
 		}
 	},
 	// Prettier integration (MUST BE LAST) :

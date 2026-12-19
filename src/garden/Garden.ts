@@ -622,17 +622,24 @@ export class Garden {
 	}
 
 	public fall() {
+		this.prints.drop(this.position, 0);
+		this.widen(SURROUNDINGS_START);
+	}
+
+	/** The 404 meadow's round spreads into the whole lawn (nothing, where the lawn is not drawn in) */
+	public widen(delay = 0) {
+		if (!this.meadowing) return;
 		this.meadowing = false;
 		this.meadowFrom = SPREAD.none;
 		gsap.killTweensOf(this.tweens, 'meadow');
-		this.prints.drop(this.position, 0);
 		this.fauna.wake();
 		this.stopSpread();
-		this.spreadCall = gsap.delayedCall(SURROUNDINGS_START, () => {
-			gsap.to(this.tweens, { spread: SPREAD.full, duration: SPREAD_DURATION, ease: 'power2.out' });
+		const duration = this.reducedMotion ? 0.6 : SPREAD_DURATION;
+		this.spreadCall = gsap.delayedCall(delay, () => {
+			gsap.to(this.tweens, { spread: SPREAD.full, duration, ease: 'power2.out' });
 			gsap.to(this.tweens, { band: GROWTH_BAND, duration: 1.6, ease: 'sine.inOut' });
-			gsap.to(this.tweens, { vignette: 1, duration: SPREAD_DURATION, ease: 'sine.inOut' });
-			this.growIn(SPREAD_DURATION);
+			gsap.to(this.tweens, { vignette: 1, duration, ease: 'sine.inOut' });
+			this.growIn(duration);
 		});
 	}
 

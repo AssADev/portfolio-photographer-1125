@@ -17,7 +17,7 @@ import type { PageContentTypes } from '#types/utils.ts';
 
 import { getLocalizedUrl } from '#storyblok/helpers/getAlternatesForStory.ts';
 import { picturesOf, summaryOf } from '#storyblok/helpers/projectPage.ts';
-import { isWrittenAlt, projectPictureAlt, projectSeo } from '#storyblok/helpers/projectSeo.ts';
+import { isWrittenAlt, projectPictureAlt, projectSeo, sessionOf } from '#storyblok/helpers/projectSeo.ts';
 
 /**
  * Structured data (JSON-LD) describing the business, the photographer and the current page,
@@ -120,15 +120,17 @@ if (content?.component === 'Service') {
 	const service = content as StoryblokService;
 	const informations = service.informations?.[0];
 	const name = richTextToPlainText(informations?.name);
-	const servicesLink = getMenuLabel('Services');
+	const session = sessionOf(story?.slug, language);
 
 	graph.push({
 		'@type': 'Service',
 		'@id': `${pageUrl}#service`,
-		name,
-		serviceType: name,
+		name: session ?? name,
+		alternateName: session ? name : undefined,
+		serviceType: session ?? name,
 		description: informations?.summary,
 		url: pageUrl,
+		mainEntityOfPage: pageUrl,
 		image: imageUrl(informations?.cover),
 		provider: { '@id': ids.business },
 		areaServed,
@@ -142,13 +144,7 @@ if (content?.component === 'Service') {
 		}))
 	});
 
-	graph.push(
-		breadcrumb([
-			homeItem,
-			{ name: servicesLink?.label || servicesLink?.link?.name, url: absoluteUrl(servicesLink?.link?.url) },
-			{ name, url: pageUrl }
-		])
-	);
+	graph.push(breadcrumb([homeItem, { name, url: pageUrl }]));
 
 	// The FAQ module displays the sections of the service and the ones of the site config :
 	if (service.moduleFAQ?.length) {
@@ -191,7 +187,9 @@ if (content?.component === 'Project') {
 	const all = picturesOf(story as ISbStoryData<StoryblokProject>);
 	const pictures = all.map((picture, index) => ({
 		file: picture.file,
-		alt: isWrittenAlt(picture.alt, picture.file, story as ISbStoryData) ? picture.alt : projectPictureAlt(seo, index, all.length)
+		alt: isWrittenAlt(picture.alt, picture.file, story as ISbStoryData)
+			? picture.alt
+			: projectPictureAlt(seo, index, all.length)
 	}));
 
 	graph.push({
@@ -230,11 +228,6 @@ if (content?.component === 'Biography') {
 	});
 	const biographyLink = getMenuLabel('Biography');
 	graph.push(breadcrumb([homeItem, { name: biographyLink?.label || story?.name, url: pageUrl }]));
-}
-
-if (content?.component === 'Services') {
-	const servicesLink = getMenuLabel('Services');
-	graph.push(breadcrumb([homeItem, { name: servicesLink?.label || servicesLink?.link?.name, url: pageUrl }]));
 }
 
 // Remove the empty values to keep the output light :

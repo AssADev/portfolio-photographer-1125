@@ -89,30 +89,28 @@
 	object-fit: cover;
 }
 
-// Gradient :
-@mixin pseudo-gradient($pseudo: 'before', $position: 'top', $gradient: 'white-ivory', $zIndex: 0, $height: 640px) {
-	&::#{$pseudo} {
-		content: '';
-		position: absolute;
-		left: 0;
-		width: 100%;
-		height: #{$height};
-		pointer-events: none;
-		background: map.get($gradients, $gradient);
-		#{$position}: 0;
-
-		@if $zIndex != 0 {
-			z-index: $zIndex;
-		}
-	}
-}
-
 // Small capitals : the labels of the interface
 @mixin caps($size: 11px, $spacing: 0.14em) {
 	@include roobert(500, uppercase, $spacing);
 
 	font-size: $size;
 	line-height: 1.3;
+}
+
+// The square buttons of the interface (the day and the night, a cross that closes) : an icon on black
+@mixin control-button {
+	@include a11y-focus(-3px);
+
+	position: relative;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: var(--header-height);
+	height: var(--header-height);
+	overflow: hidden;
+	color: $white;
+	background: $eerieBlack;
+	border-radius: var(--border-radius);
 }
 
 // A museum's label : a card, a hairline frame inside its edge, its shadow on the ground
@@ -131,6 +129,22 @@
 	bottom: 0;
 }
 
+// A cream tag over a label's upper edge, toward its start : what it is about
+@mixin paper-tag($left: 7%) {
+	@include caps(11px, 0.08em);
+
+	position: absolute;
+	top: 0;
+	left: $left;
+	z-index: 1;
+	padding: 5px 9px 6px;
+	color: $ink;
+	white-space: nowrap;
+	background: $whiteChoco;
+	border-radius: 3px;
+	translate: 0 -72%;
+}
+
 // The tag itself : turned a little the other way, `$below` of it past the edge
 @mixin label-tag-sheet($below: 72%) {
 	display: block;
@@ -142,6 +156,32 @@
 $water-shadow:
 	0 2px 5px rgb(8 30 38 / 22%),
 	0 22px 46px -16px rgb(6 28 38 / 55%);
+
+// The words coming on it (`writeWords`), their lines as they rise : room round each for its letters' tails, none of it cut ;
+// each as high as it will be once whole again, the room over it given back under it (two margins under zero would not add
+// up)
+@mixin pond-words {
+	:deep(.pond-words-mask) {
+		position: relative;
+		top: -0.14em;
+		padding: 0.14em 0.1em 0.2em;
+		margin: 0 -0.1em -0.34em;
+	}
+}
+
+// A print lying turned (`--turn`), looked at : it straightens, larger, over the others
+@mixin print-picked($turn: 0deg) {
+	transition:
+		rotate 0.8s $power4Out,
+		translate 0.8s $power4Out,
+		scale 0.8s $power4Out;
+
+	@include hover {
+		z-index: 1;
+		rotate: $turn;
+		scale: 1.07;
+	}
+}
 
 // A white print laid on it : a thin border, a deeper chin
 @mixin print-on-water($border: 4.5%, $chin: 14%) {

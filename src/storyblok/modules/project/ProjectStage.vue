@@ -5,31 +5,32 @@ let gardenOwner = 0;
 
 <script setup lang="ts">
 import { useEventListener } from '@vueuse/core';
+import { navigate } from 'astro:transitions/client';
+import type { TransitionBeforePreparationEvent } from 'astro:transitions/client';
 import gsap from 'gsap';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue';
 
-import { clamp } from '#utils/math.ts';
 import { reducedMotion } from '#utils/device.ts';
-import { cancelFlight, flying, landFlight } from '#utils/flight.ts';
-import { createLean, leanToward, leanTransform } from '#utils/lean.ts';
-import { leavesProjectLawn } from '#utils/leavingLawn.ts';
 import { fitQuote } from '#utils/fitQuote.ts';
+import { cancelFlight, flying, landFlight } from '#utils/flight.ts';
+import { isProjectUrl } from '#utils/homePath.ts';
+import { createLean, leanToward, leanTransform } from '#utils/lean.ts';
+import { clamp } from '#utils/math.ts';
 import { frameFractions, frameOf, pad, sizeIn, stageMetrics, stageSources } from '#utils/projectStage.ts';
 import { storyblokImage } from '#utils/storyblokImage.ts';
 
 import Button from '#components/utils/Button.vue';
+
+import { $garden, setProjectFirst } from '#stores/garden.ts';
+import { $global } from '#stores/global.ts';
+import { $seamless } from '#stores/transit.ts';
+import type { ProjectPageData, ProjectPicture, ProjectQuote } from '#storyblok/helpers/projectPage.ts';
 import ProjectStageBack from '#storyblok/modules/project/ProjectStageBack.vue';
 import ProjectStageCount from '#storyblok/modules/project/ProjectStageCount.vue';
 import ProjectStageLabel from '#storyblok/modules/project/ProjectStageLabel.vue';
 import ProjectStageQuote from '#storyblok/modules/project/ProjectStageQuote.vue';
 
-import { $garden } from '#stores/garden.ts';
 import { lawnVeil } from '../../../garden/veil';
-import { $global } from '#stores/global.ts';
-import { $seamless } from '#stores/transit.ts';
-import type { ProjectPageData, ProjectPicture, ProjectQuote } from '#storyblok/helpers/projectPage.ts';
-import { navigate } from 'astro:transitions/client';
-import type { TransitionBeforePreparationEvent, TransitionBeforeSwapEvent } from 'astro:transitions/client';
 
 /**
  * A project's page : the line of its pictures across the screen, over the home's lawn veiled under it. The one in the
@@ -69,7 +70,9 @@ const slides = computed<Entry[]>(() =>
 /** The line : its slides, then the next project's cover (the same element as its first picture, once it is there) */
 const line = computed<Entry[]>(() => [
 	...slides.value,
-	...(next && nextCover.value ? [{ key: nextCover.value.file, picture: nextCover.value, quote: null, next: true }] : [])
+	...(next && nextCover.value
+		? [{ key: nextCover.value.file, picture: nextCover.value, quote: null, next: true }]
+		: [])
 ]);
 const count = computed(() => line.value.length);
 /** The networks a film can be watched on too, by their names */
@@ -119,11 +122,9 @@ const dragging = ref(false);
 
 const metrics = ref(stageMetrics(1440, 900));
 // (the lawn's blur follows the line of pictures : `lawnVeil`)
-watch(
-	metrics,
-	({ centre, main, bottom }) => Object.assign(lawnVeil, { top: centre - main / 2, bottom }),
-	{ immediate: true }
-);
+watch(metrics, ({ centre, main, bottom }) => Object.assign(lawnVeil, { top: centre - main / 2, bottom }), {
+	immediate: true
+});
 const sizeAt = (index: number) => {
 	if (line.value[index]?.quote) {
 		const high = metrics.value.main;
@@ -222,7 +223,13 @@ const tilt = (delta: number) => {
 	// (the one leant goes on settling back flat, gliding along with the line, before another may lean)
 	if (leaning !== framed && !leant) leaning = framed;
 	const over =
-		leaning === framed && finePointer && pointer.inside && laid && !drag && !scrub && Math.abs(aim - position) < 0.01;
+		leaning === framed &&
+		finePointer &&
+		pointer.inside &&
+		laid &&
+		!drag &&
+		!scrub &&
+		Math.abs(aim - position) < 0.01;
 	const rest = leanToward(lean, over ? pointer : null, delta);
 	const element = tilts[leaning];
 	if (!element || (rest && !leant)) return;
@@ -310,7 +317,10 @@ const playVideos = () => {
 		entries.forEach(({ target, isIntersecting }) => {
 			const video = target as HTMLVideoElement;
 			// (it may not play, on a phone saving its battery : its photo then, plain)
-			if (isIntersecting) void video.play().catch((error) => error?.name === 'NotAllowedError' && video.classList.add('is-known'));
+			if (isIntersecting)
+				void video
+					.play()
+					.catch((error) => error?.name === 'NotAllowedError' && video.classList.add('is-known'));
 			else video.pause();
 		})
 	);
@@ -326,7 +336,9 @@ watch(current, (index) => {
 	const focused = document.activeElement;
 	if (!(focused instanceof HTMLElement) || !focused.closest('.project-stage-line')) return;
 	const item = rootRef.value?.querySelectorAll('.project-stage-item')[index];
-	item?.querySelector<HTMLElement>('.project-stage-next, .project-stage-frame:not([tabindex="-1"])')?.focus({ preventScroll: true });
+	item?.querySelector<HTMLElement>('.project-stage-next, .project-stage-frame:not([tabindex="-1"])')?.focus({
+		preventScroll: true
+	});
 });
 
 // Walking through it
@@ -391,11 +403,22 @@ const onWheel = (event: WheelEvent) => {
 let drag: { x: number; from: number; last: number; time: number; speed: number; moved: boolean } | null = null;
 let dragged = false;
 const onPointerDown = (event: PointerEvent) => {
-	if (!laid || event.button !== 0 || (event.target as HTMLElement).closest('a, .project-stage-social, .project-stage-label, .project-stage-count'))
+	if (
+		!laid ||
+		event.button !== 0 ||
+		(event.target as HTMLElement).closest('a, .project-stage-social, .project-stage-label, .project-stage-count')
+	)
 		return;
 	stopGliding();
 	aim = position;
-	drag = { x: event.clientX, from: pixelsAt(position), last: event.clientX, time: performance.now(), speed: 0, moved: false };
+	drag = {
+		x: event.clientX,
+		from: pixelsAt(position),
+		last: event.clientX,
+		time: performance.now(),
+		speed: 0,
+		moved: false
+	};
 	dragged = false;
 	dragging.value = true;
 };
@@ -422,7 +445,11 @@ const onPointerUp = () => {
 	const start = indexAt(drag.from);
 	const thrown = indexAt(pixelsAt(aim) - thrownAt * 260);
 	const moved = thrown - start;
-	aim = clampAim(drag.moved && Math.abs(moved) > 0.18 && Math.abs(moved) < 1 ? Math.round(start) + Math.sign(moved) : Math.round(thrown));
+	aim = clampAim(
+		drag.moved && Math.abs(moved) > 0.18 && Math.abs(moved) < 1
+			? Math.round(start) + Math.sign(moved)
+			: Math.round(thrown)
+	);
 	drag = null;
 };
 const onItemClick = (index: number) => {
@@ -438,7 +465,12 @@ const onKey = (event: KeyboardEvent) => {
 	if (!laid || event.metaKey || event.ctrlKey || event.altKey) return;
 	// (keys typed in a field, or in a panel over the page — the menu, the contact form — are theirs)
 	const target = event.target as HTMLElement | null;
-	if (target?.closest?.('input, textarea, select, [contenteditable="true"], [role="dialog"], dialog, [aria-modal="true"]')) return;
+	if (
+		target?.closest?.(
+			'input, textarea, select, [contenteditable="true"], [role="dialog"], dialog, [aria-modal="true"]'
+		)
+	)
+		return;
 	// (on the next project's cover, Enter opens it : not the picture, or the tick, last clicked, still holding the focus)
 	if (event.key === 'Enter' && current.value === count.value - 1 && next) {
 		const link = rootRef.value?.querySelector<HTMLAnchorElement>('.project-stage-next');
@@ -463,7 +495,8 @@ const onKey = (event: KeyboardEvent) => {
 	event.preventDefault();
 	const way = { ArrowDown: 1, ArrowUp: -1 }[event.key];
 	const words = longQuote();
-	if (way && words && canScroll(words, way)) return void words.scrollBy({ top: way * words.clientHeight * 0.6, behavior: 'smooth' });
+	if (way && words && canScroll(words, way))
+		return void words.scrollBy({ top: way * words.clientHeight * 0.6, behavior: 'smooth' });
 	goTo(keys[event.key]);
 };
 /** The count's range held (fractional), or let go (null) : the line follows it, then rests on the nearest */
@@ -499,15 +532,16 @@ const onBeforePreparation = (event: TransitionBeforePreparationEvent) => {
 		return;
 	}
 	chaining = unchaining = rightward = false;
-	const toHome = path === project.home.replace(/\/$/, '');
-	// (to the biography, a service… : the lawn goes after its page, once the last picture is off : `Garden`)
-	if (!toHome && leavesProjectLawn(event.from, event.to)) {
-		const gone = leave('lawn');
+	// (home, over its lawn : the picture looked at flies back to it, `Garden` ; anywhere else, it goes last, the lawn after)
+	const { status, covering } = $garden.get();
+	const flies = path === project.home.replace(/\/$/, '') && status === 'ready' && covering;
+	const gone = leave(flies ? 'home' : isProjectUrl(event.to) ? 'project' : 'away');
+	if (!flies) {
 		const load = event.loader;
 		event.loader = async () => {
 			await Promise.all([gone, load()]);
 		};
-	} else void leave(toHome ? 'home' : 'panels');
+	}
 	remember(shown.value);
 };
 /**
@@ -520,7 +554,15 @@ let backing = false;
 const pathOf = (href: string) => new URL(href, location.href).pathname.replace(/\/$/, '');
 const onHomeClick = (event: MouseEvent) => {
 	const link = (event.target as Element | null)?.closest?.<HTMLAnchorElement>('a[href]');
-	if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+	if (
+		!link ||
+		event.defaultPrevented ||
+		event.button !== 0 ||
+		event.metaKey ||
+		event.ctrlKey ||
+		event.shiftKey ||
+		event.altKey
+	)
 		return;
 	const own = ownPicture(current.value);
 	if (!laid || own === current.value || reducedMotion() || pathOf(link.href) !== pathOf(project.home)) return;
@@ -531,21 +573,14 @@ const onHomeClick = (event: MouseEvent) => {
 	goTo(own);
 	const since = performance.now();
 	const wait = () => {
-		if (Math.abs(position - aim) > 0.06 && performance.now() - since < BACK_MOST) return void requestAnimationFrame(wait);
+		if (Math.abs(position - aim) > 0.06 && performance.now() - since < BACK_MOST)
+			return void requestAnimationFrame(wait);
 		backing = false;
 		void navigate(link.href);
 	};
 	requestAnimationFrame(wait);
 };
 
-/** Moving on or back, the page staying : no cross-fade of the whole page (the browser's view transition) */
-const onBeforeSwap = (event: TransitionBeforeSwapEvent) => {
-	const transition = event.viewTransition;
-	if (!(chaining || unchaining) || !transition) return;
-	// (skipped, its animation's promise rejects : nothing to hear)
-	transition.ready.catch(() => undefined);
-	transition.skipTransition();
-};
 /** The project's own picture at `index` of the line, or the nearest before (a quote, the next project's cover) */
 const ownPicture = (index: number) => {
 	let at = Math.min(index, slides.value.length - 1);
@@ -558,12 +593,10 @@ const remember = (index: number) => {
 	const picture = pictureAt(ownPicture(index));
 	if (!picture || picture === pictures.value[0]) return;
 	const files = [picture.file, ...pictures.value.map(({ file }) => file).filter((file) => file !== picture.file)];
-	const { covers, orders } = $garden.get();
-	const nextCovers = { ...covers };
-	if (picture.file === project.pictures[0]?.file) delete nextCovers[project.href];
-	else
-		nextCovers[project.href] = { image: storyblokImage(picture.file, 2560), width: picture.width, height: picture.height };
-	$garden.set({ ...$garden.get(), covers: nextCovers, orders: { ...orders, [project.href]: files } });
+	const { file, width, height } = picture;
+	const own = file === project.pictures[0]?.file;
+	const cover = own ? undefined : { image: storyblokImage(file, 2560), width, height };
+	setProjectFirst(project.href, { order: files, cover });
 };
 
 const ownerId = ++gardenOwner;
@@ -599,7 +632,12 @@ const PICTURES_WAIT = 1500;
 const picturesReady = (from: number) =>
 	Promise.race([
 		Promise.all(
-			items.slice(from, from + 3).map((item) => item.querySelector('img')?.decode().catch(() => undefined))
+			items.slice(from, from + 3).map((item) =>
+				item
+					.querySelector('img')
+					?.decode()
+					.catch(() => undefined)
+			)
 		),
 		new Promise((resolve) => setTimeout(resolve, PICTURES_WAIT))
 	]);
@@ -617,11 +655,11 @@ const closeIn = (targets: { x: number }[], from: number) => {
 
 /**
  * Coming in : the first picture is where the home's print lands (`flight`), or falls from above the screen onto the
- * loader (`drop`, the site's first page), or comes up (`plain`) ; the others close in from beyond the right edge, one
+ * loader (`drop`, the site's first page), or comes up from under the screen (`plain`) ; the others close in from beyond the right edge, one
  * after the other ; then the cards are laid down
  */
 const enter = (mode: 'flight' | 'drop' | 'plain') => {
-	framing = Array.from({ length: count.value }, (_, index) => ({ amount: index === 0 && mode !== 'plain' ? 1 : 0 }));
+	framing = Array.from({ length: count.value }, (_, index) => ({ amount: index === 0 ? 1 : 0 }));
 	entering = [];
 	const lefts = layout();
 	const beyond = lefts.length > 1 ? Math.max(0, innerWidth - lefts[1]) + 80 : 0;
@@ -629,20 +667,26 @@ const enter = (mode: 'flight' | 'drop' | 'plain') => {
 	layout();
 	entrance = gsap.timeline({ paused: mode === 'drop', onComplete: () => (laid = true) });
 	if (mode === 'drop' && tilts[0])
+		entrance
+			.fromTo(
+				tilts[0],
+				{ y: -(tilts[0].getBoundingClientRect().bottom + 60), rotation: -6 },
+				{ y: 0, rotation: 0, duration: FALL, ease: falling, clearProps: 'transform' },
+				0
+			)
+			.call(() => $garden.setKey('lawnHeld', false), [], IMPACT);
+	else if (mode === 'plain' && tilts[0])
 		entrance.fromTo(
 			tilts[0],
-			{ y: -(tilts[0].getBoundingClientRect().bottom + 60), rotation: -6 },
-			{ y: 0, rotation: 0, duration: FALL, ease: falling, clearProps: 'transform' },
+			{ y: innerHeight - tilts[0].getBoundingClientRect().top + 80, rotation: 6 },
+			{ y: 0, rotation: 0, duration: 1.2, ease: 'power3.out', clearProps: 'transform' },
 			0
-		).call(() => $garden.setKey('lawnHeld', false), [], IMPACT);
-	else if (mode === 'plain' && frames[0])
-		entrance
-			.fromTo(frames[0], { autoAlpha: 0, scale: 0.94 }, { autoAlpha: 1, scale: 1, duration: 1.1, ease: 'power3.out' }, 0)
-			.to(framing[0], { amount: 1, duration: 1, ease: 'power3.out' }, 0.45);
+		);
 	// (its tint here, its blur in the garden's own depth of field : `lawnVeil`)
-	entrance.fromTo(veilRef.value, { '--veil': 0 }, { '--veil': 1, duration: 1.4, ease: 'sine.inOut' }, 0);
-	entrance.fromTo(lawnVeil, { amount: 0 }, { amount: 1, duration: 1.4, ease: 'sine.inOut' }, 0);
-	const others = { flight: 0.15, drop: IMPACT - 0.2, plain: 0.35 }[mode];
+	// (from another project, gone to through the history : there already)
+	entrance.to(veilRef.value, { '--veil': 1, duration: 1.4, ease: 'sine.inOut' }, 0);
+	entrance.to(lawnVeil, { amount: 1, duration: 1.4, ease: 'sine.inOut' }, 0);
+	const others = { flight: 0.15, drop: IMPACT - 0.2, plain: 0.65 }[mode];
 	closingIn.forEach((tween) => tween.kill());
 	closingIn = [];
 	if (entering.length > 1) entrance.call(() => closeIn(entering.slice(1), 1), [], others);
@@ -670,11 +714,11 @@ const LAST_OFF = 0.6;
 
 /**
  * Going : its cards go the way they came, backwards ; its pictures slide off the screen, those before the one looked at
- * to the left, those after it to the right (the one looked at flies back home, or goes with the last of them). To a
- * page the lawn goes for (`lawn`), the one looked at, the next project's cover too, goes last, alone : up off the
- * screen, as the prints of the home do. Resolves once it has
+ * to the left, those after it to the right. The one looked at flies back `home`, or, to any other page, the next
+ * project's cover too, goes last, alone : up off the screen, as the prints of the home do. Resolves once it has (to
+ * another `project`, the lawn stays veiled)
  */
-const leave = async (toward: 'home' | 'lawn' | 'panels') => {
+const leave = async (toward: 'home' | 'project' | 'away') => {
 	if (reducedMotion()) {
 		lawnVeil.amount = 0;
 		return;
@@ -686,12 +730,14 @@ const leave = async (toward: 'home' | 'lawn' | 'panels') => {
 	deal((card) => {
 		if (card.time() > 0) card.timeScale(Math.max(1, card.time() / CARD_OUT)).reverse();
 	}, CARDS_APART.out);
-	gsap.to(veilRef.value, { '--veil': 0, duration: LEAVING + 0.15, ease: 'sine.inOut', overwrite: true });
-	gsap.to(lawnVeil, { amount: 0, duration: LEAVING + 0.15, ease: 'sine.inOut', overwrite: true });
+	if (toward !== 'project') {
+		gsap.to(veilRef.value, { '--veil': 0, duration: LEAVING + 0.15, ease: 'sine.inOut', overwrite: true });
+		gsap.to(lawnVeil, { amount: 0, duration: LEAVING + 0.15, ease: 'sine.inOut', overwrite: true });
+	}
 	const lefts = layout();
 	entering = lefts.map((_, index) => entering[index] ?? { x: 0 });
 	const looked = Math.round(aim);
-	const last = toward === 'lawn' ? looked : -1;
+	const last = toward === 'home' ? -1 : looked;
 	departing.value = last >= 0;
 	const before = (index: number) => index < looked || (index === looked && looked === count.value - 1);
 	const edges = lefts.map((left, index) => {
@@ -705,10 +751,16 @@ const leave = async (toward: 'home' | 'lawn' | 'panels') => {
 	// (those on screen one after the other, the farthest first ; those off it go with the first, unseen)
 	const seen = (index: number) => edges[index][1] > 0 && edges[index][0] < innerWidth;
 	const farthest = (side: boolean) =>
-		Math.max(0, ...entering.map((_, index) => (seen(index) && before(index) === side ? Math.abs(index - looked) : 0)));
+		Math.max(
+			0,
+			...entering.map((_, index) => (seen(index) && before(index) === side ? Math.abs(index - looked) : 0))
+		);
 	const reach = { left: farthest(true), right: farthest(false) };
 	// (home, a film playing on the picture looked at stays where it is : it fades onto its poster, which then flies)
-	const staying = toward === 'home' ? items.findIndex((item) => item.classList.contains('is-current') && item.querySelector('video.is-playing')) : -1;
+	const staying =
+		toward === 'home'
+			? items.findIndex((item) => item.classList.contains('is-current') && item.querySelector('video.is-playing'))
+			: -1;
 	entering.forEach((offset, index) => {
 		if (index === staying || index === last) return;
 		const away = before(index);
@@ -901,6 +953,8 @@ watch(
 		else {
 			gsap.killTweensOf(entering);
 			gsap.killTweensOf(framing);
+			departing.value = false;
+			gsap.set(tilts, { clearProps: 'transform' });
 			position = aim = 0;
 			speed = 0;
 			cards.forEach((card) => card.kill());
@@ -922,9 +976,8 @@ if (typeof window !== 'undefined') {
 	useEventListener('keydown', onKey);
 	useEventListener(document, 'click', onHomeClick, { capture: true });
 	useEventListener('resize', onResize);
-	// (before the interloader hears it : moving along the line, its panels must not come)
+	// (heard before the garden does, whose lawn goes after the page)
 	useEventListener(document, 'astro:before-preparation', onBeforePreparation, { capture: true });
-	useEventListener(document, 'astro:before-swap', onBeforeSwap);
 }
 
 onMounted(async () => {
@@ -953,7 +1006,10 @@ onMounted(async () => {
 		// The print opened lands on the first picture (hidden until then : `is-flight-landing`), once its file is there
 		const frame = frames[0];
 		const image = frame?.querySelector('img');
-		await Promise.race([image?.decode().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 2500))]);
+		await Promise.race([
+			image?.decode().catch(() => undefined),
+			new Promise((resolve) => setTimeout(resolve, 2500))
+		]);
 		if (frame) await landFlight(frame, frameFractions(frame.offsetWidth, frame.offsetHeight));
 		else cancelFlight();
 	}
@@ -991,7 +1047,12 @@ onBeforeUnmount(() => {
 	>
 		<div ref="veil" class="project-stage-veil" aria-hidden="true" />
 
-		<ProjectStageBack ref="back" class="project-stage-card" :href="project.home" :files="project.pictures.filter(({ twin }) => !twin).map(({ file }) => file)" />
+		<ProjectStageBack
+			ref="back"
+			class="project-stage-card"
+			:href="project.home"
+			:files="project.pictures.filter(({ twin }) => !twin).map(({ file }) => file)"
+		/>
 
 		<ol class="project-stage-line">
 			<li
@@ -1023,7 +1084,15 @@ onBeforeUnmount(() => {
 							decoding="async"
 							draggable="false"
 						/>
-						<video v-if="entry.picture.video && !entry.next" :class="{ 'is-twin': entry.picture.twin && index > 0 }" :src="entry.picture.video" muted loop playsinline preload="none" />
+						<video
+							v-if="entry.picture.video && !entry.next"
+							:class="{ 'is-twin': entry.picture.twin && index > 0 }"
+							:src="entry.picture.video"
+							muted
+							loop
+							playsinline
+							preload="none"
+						/>
 					</button>
 					<span
 						v-for="network in socials(entry.picture.links)"
@@ -1060,7 +1129,14 @@ onBeforeUnmount(() => {
 		</ol>
 
 		<ProjectStageLabel ref="label" class="project-stage-card" :project="labelled" />
-		<ProjectStageCount ref="count" class="project-stage-card" :shown="held ?? shown" :total="slides.length" @go="goTo" @scrub="onScrub" />
+		<ProjectStageCount
+			ref="count"
+			class="project-stage-card"
+			:shown="held ?? shown"
+			:total="slides.length"
+			@go="goTo"
+			@scrub="onScrub"
+		/>
 	</section>
 </template>
 
@@ -1089,7 +1165,8 @@ onBeforeUnmount(() => {
 
 // The lawn under a veil, as through a lens : soft in a band behind the line, sharp above and below it
 .project-stage-veil {
-	--band: transparent calc(var(--line-top) - 170px), #000 calc(var(--line-top) - 20px),
+	--band:
+		transparent calc(var(--line-top) - 170px), #000 calc(var(--line-top) - 20px),
 		#000 calc(var(--line-bottom) - 20px), transparent calc(var(--line-bottom) + 150px);
 	--veil: 0;
 

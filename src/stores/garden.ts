@@ -97,3 +97,18 @@ export const setGardenSeason = (season: Season) => $garden.setKey('season', seas
  */
 export type LawnCircle = { x: number; y: number; inner: number; outer: number; band: number; whole: boolean };
 export const $lawnCircle = atom<LawnCircle | null>(null);
+
+/**
+ * What a project opens on next (by its address) : `order`, its pictures' files, that one first ; `cover`, what its print
+ * shows on the home. Without them, its own
+ */
+export const setProjectFirst = (href: string, { order, cover }: { order?: string[]; cover?: GardenPicture } = {}) => {
+	const { covers, orders } = $garden.get();
+	const others = <T>(record: Record<string, T>) =>
+		Object.fromEntries(Object.entries(record).filter(([key]) => key !== href));
+	$garden.set({
+		...$garden.get(),
+		covers: cover ? { ...covers, [href]: cover } : others(covers),
+		orders: order ? { ...orders, [href]: order } : others(orders)
+	});
+};

@@ -105,7 +105,9 @@ export default defineConfig({
 	vite: {
 		// `astro build` and `astro check`, a Vite cache of their own : run beside the dev server, they rewrote its
 		// optimised dependencies under it, and its islands no longer hydrated
-		cacheDir: argv.slice(2).some((arg) => arg === 'build' || arg === 'check') ? 'node_modules/.vite-build' : undefined,
+		cacheDir: argv.slice(2).some((arg) => arg === 'build' || arg === 'check')
+			? 'node_modules/.vite-build'
+			: undefined,
 		ssr: {
 			noExternal: ['gsap']
 		},
@@ -140,10 +142,16 @@ export default defineConfig({
 						req.on('end', () => {
 							try {
 								const line = JSON.parse(body);
-								const visit = String(line.session).replace(/[^a-z0-9]/gi, '').slice(0, 12) || 'unknown';
+								const visit =
+									String(line.session)
+										.replace(/[^a-z0-9]/gi, '')
+										.slice(0, 12) || 'unknown';
 								mkdirSync('.perf/remote', { recursive: true });
 								appendFileSync(`.perf/remote/${visit}.jsonl`, `${JSON.stringify(line)}\n`);
-								if (line.device) server.config.logger.info(`[perf] mesures reçues (${visit}) : ${line.device.agent}`);
+								if (line.device)
+									server.config.logger.info(
+										`[perf] mesures reçues (${visit}) : ${line.device.agent}`
+									);
 							} catch {
 								// (not a measure)
 							}
@@ -194,7 +202,7 @@ export default defineConfig({
 			}
 		},
 		build: {
-			cssCodeSplit: false
+			cssCodeSplit: true
 		}
 	}
 });

@@ -111,7 +111,7 @@ onBeforeUnmount(() => unsubscribe?.());
 
 <template>
 	<ol class="garden-sheets" :class="{ 'is-live': live }">
-		<li v-for="(item, index) in items" :key="item.id" class="garden-sheets-item">
+		<li v-for="(item, index) in items" :key="item.id" class="garden-sheets-item" data-sheet>
 			<a
 				:ref="(element) => (printLinks[index] = element as HTMLAnchorElement | null)"
 				class="garden-sheets-print"

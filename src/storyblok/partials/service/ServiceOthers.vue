@@ -1,0 +1,110 @@
+<script setup lang="ts">
+import TextRuns from '#components/utils/TextRuns.vue';
+
+import type { ServicePageData } from '#storyblok/helpers/servicePage.ts';
+import PondHeading from '#storyblok/partials/pond/PondHeading.vue';
+import PondLine from '#storyblok/partials/pond/PondLine.vue';
+import PondPrint from '#storyblok/partials/pond/PondPrint.vue';
+
+/** The other services : a print of each pegged on a line over the water, its name under it */
+defineProps<{ others: ServicePageData['others']; ready: boolean }>();
+</script>
+
+<template>
+	<section class="service-others">
+		<PondHeading :title="others.title" :ready centered />
+		<PondLine v-slot="{ item }" :items="others.items" :ready lifts>
+			<PondPrint
+				:picture="item"
+				:ratio="0.8"
+				:href="item.href"
+				:action="$t('discoverService')"
+				sizes="(max-width: 767px) 62vw, 24vw"
+			>
+				<span class="service-others-words">
+					<span class="service-others-name"><TextRuns :runs="item.name" /></span>
+					<span class="service-others-line">{{ item.line }}</span>
+				</span>
+			</PondPrint>
+		</PondLine>
+	</section>
+</template>
+
+<style lang="scss" scoped>
+.service-others {
+	:deep(.pond-line-items) {
+		display: flex;
+		gap: calc(76 * var(--u));
+		align-items: flex-start;
+		justify-content: center;
+		padding: calc(96 * var(--u)) 5vw 0;
+	}
+
+	:deep(.pond-line-item) {
+		--turn: -3deg;
+
+		flex: 0 1 calc(306 * var(--u));
+
+		&:nth-child(2) {
+			--turn: 2deg;
+			--pace: 8.5s;
+		}
+
+		&:nth-child(3) {
+			--turn: -1.4deg;
+			--pace: 6.4s;
+		}
+	}
+
+	:deep(.pond-print) {
+		padding-bottom: max(18px, 20 * var(--u));
+	}
+}
+
+.service-others-words {
+	display: block;
+	padding: max(14px, 18 * var(--u)) 2px 0;
+	color: $ink;
+}
+
+.service-others-name {
+	@include romie(400);
+
+	display: block;
+	font-size: max(28px, 34 * var(--u));
+	font-style: italic;
+	line-height: 1;
+
+	:deep(em) {
+		font-style: inherit;
+	}
+}
+
+.service-others-line {
+	@include caps(12px, 0.06em);
+
+	display: block;
+	margin-top: 9px;
+	color: $mute;
+}
+
+// On a phone : each on its own line, on one side then on the other
+@include mq($until: tablet) {
+	.service-others {
+		:deep(.pond-line-items) {
+			flex-direction: column;
+			gap: 88px;
+			padding: 84px 26px 0;
+		}
+
+		:deep(.pond-line-item) {
+			flex: none;
+			width: 62vw;
+
+			&:nth-child(even) {
+				align-self: flex-end;
+			}
+		}
+	}
+}
+</style>

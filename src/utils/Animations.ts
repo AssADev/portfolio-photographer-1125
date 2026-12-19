@@ -43,42 +43,6 @@ export const killSplits = (el: HTMLElement) => {
 };
 
 export const animations: Record<string, (el: HTMLElement, options: AnimationOptions) => gsap.core.Animation> = {
-	'fade-in': (el, options) => {
-		return gsap.fromTo(
-			el,
-			{ opacity: 0 },
-			{
-				opacity: 1,
-				duration: 1.2,
-				ease: 'power2.inOut',
-				delay: options.delay || 0,
-				immediateRender: true
-			}
-		);
-	},
-
-	'mask-reveal': (el, options) => {
-		const direction = options.direction || 'up';
-		const axis = direction === 'up' || direction === 'down' ? 'Y' : 'X';
-
-		return gsap.from(el, {
-			clipPath:
-				direction === 'up'
-					? 'inset(101% 0% 0% 0%)'
-					: direction === 'down'
-						? 'inset(0% 0% 101% 0%)'
-						: direction === 'left'
-							? 'inset(0% 0% 0% 101%)'
-							: 'inset(0% 101% 0% 0%)',
-			y: axis === 'Y' && options.withTranslate ? (direction === 'up' ? 75 : -75) : 0,
-			x: axis === 'X' && options.withTranslate ? (direction === 'left' ? 75 : -75) : 0,
-			duration: 1.6,
-			delay: options.delay || 0,
-			ease: 'power3.inOut',
-			immediateRender: true
-		});
-	},
-
 	'reveal-button-dot': (el, options) => {
 		const tl = gsap.timeline({
 			delay: options.delay || 0
@@ -131,42 +95,6 @@ export const animations: Record<string, (el: HTMLElement, options: AnimationOpti
 		}
 
 		return tl;
-	},
-
-	'reveal-label-shuffle': (el, options) => {
-		const tl = gsap.timeline({
-			delay: options.delay || 0
-		});
-
-		tl.add(() => {
-			// Trigger on the element itself (in case it IS the LabelShuffle) :
-			el.dispatchEvent(new CustomEvent('label-shuffle-reveal', { bubbles: true }));
-
-			// Also search for any LabelShuffle children if the directive is on a wrapper :
-			el.querySelectorAll('.partials-label-shuffle').forEach((child) => {
-				child.dispatchEvent(new CustomEvent('label-shuffle-reveal', { bubbles: false }));
-			});
-		}, 0.01);
-
-		tl.to({}, { duration: 0.1 });
-
-		return tl;
-	},
-
-	'reveal-chars': (el, options) => {
-		const chars = el.querySelectorAll('.char');
-
-		return gsap.from(chars, {
-			x: '120%',
-			duration: options.duration || 1.1,
-			stagger: options.staggers || 0.075,
-			ease: 'power4.out',
-			delay: options.delay || 0,
-			immediateRender: true,
-			onComplete: () => {
-				options.onComplete?.();
-			}
-		});
 	},
 
 	'reveal-letters': (el, options) => {
@@ -258,111 +186,6 @@ export const animations: Record<string, (el: HTMLElement, options: AnimationOpti
 				}
 			}
 		});
-	},
-
-	'reveal-titles': (el, options) => {
-		const originalHTML = el.innerHTML;
-		el.innerHTML = originalHTML.replace(/[ \t\n\r]*<br\s*\/?>[ \t\n\r]*/gi, '\u200B<br>\u200B');
-
-		const targets = el.querySelectorAll('p, h1, h2, h3, h4, h5, h6, li');
-		const splitTarget = targets.length > 0 ? Array.from(targets) : [el];
-
-		const split = splitText(el, splitTarget, { type: 'lines', linesClass: 'line', tag: 'span' });
-		split.lines.forEach((line) => {
-			line.innerHTML = line.innerHTML.replace(/^[\s\u200B]+|[\s\u200B]+$/g, '');
-		});
-		const lines = split.lines;
-
-		const tl = gsap.timeline({
-			delay: options.delay || 0,
-			onComplete: () => {
-				if (options.revert !== false) {
-					split.revert();
-					el.innerHTML = originalHTML;
-				}
-			}
-		});
-
-		lines.forEach((line, index) => {
-			const wrapper = document.createElement('div');
-			wrapper.className = 'reveal-titles-line-wrapper';
-			line.parentNode?.insertBefore(wrapper, line);
-			wrapper.appendChild(line);
-
-			const block = document.createElement('div');
-			block.className = 'reveal-titles-block-revealer';
-			wrapper.appendChild(block);
-
-			// Animation :
-			const lineTl = gsap.timeline();
-
-			lineTl.to(block, {
-				scaleX: 1,
-				duration: 0.525,
-				ease: 'power2.inOut'
-			});
-
-			lineTl.set(line, { opacity: 1 });
-			lineTl.set(block, { transformOrigin: 'right center' });
-
-			lineTl.to(block, {
-				scaleX: 0,
-				duration: 0.525,
-				ease: 'power2.inOut'
-			});
-
-			tl.add(lineTl, index * 0.125);
-		});
-
-		return tl;
-	},
-
-	'reveal-square': (el, options) => {
-		const tl = gsap.timeline({
-			delay: options.delay || 0
-		});
-
-		// Calculate starting inset based on origin :
-		let startInset = 'inset(0% 100% 100% 0%)'; // default: Top-Left
-		if (options.fromTopRight) startInset = 'inset(0% 0% 100% 100%)';
-		if (options.fromBottomLeft) startInset = 'inset(100% 100% 0% 0%)';
-		if (options.fromBottomRight) startInset = 'inset(100% 0% 0% 100%)';
-
-		tl.from(el, {
-			clipPath: startInset,
-			duration: 1.2,
-			ease: 'power3.inOut',
-			immediateRender: true,
-			onStart: () => {
-				gsap.set(el, { transition: 'none', pointerEvents: 'none' });
-			},
-			onComplete: () => {
-				gsap.set(el, { clearProps: 'all' });
-			}
-		});
-
-		return tl;
-	},
-
-	'hide-square': (el, options) => {
-		const tl = gsap.timeline({
-			delay: options.delay || 0
-		});
-
-		tl.to(el, {
-			clipPath: options.toTopRight ? 'inset(0% 0% 100% 100%)' : 'inset(100% 100% 0% 0%)',
-			duration: 1.2,
-			ease: 'power3.inOut',
-			onStart: () => {
-				gsap.set(el, { transition: 'none', pointerEvents: 'none' });
-			},
-			onComplete: () => {
-				gsap.set(el, { clearProps: 'all' });
-				options.onComplete?.();
-			}
-		});
-
-		return tl;
 	},
 
 	/** A button's ground unrolled sideways (`from` : the side it comes from), its corners kept round */
@@ -474,19 +297,5 @@ export const animations: Record<string, (el: HTMLElement, options: AnimationOpti
 				}
 			}
 		);
-	},
-
-	'scale-from-left': (el, options) => {
-		return gsap.from(el, {
-			scale: 0,
-			duration: options.duration || 1.2,
-			ease: 'power3.out',
-			delay: options.delay || 0,
-			immediateRender: true,
-			transformOrigin: 'left center',
-			onComplete: () => {
-				if (options.reset) gsap.set(el, { clearProps: 'all' });
-			}
-		});
 	}
 };

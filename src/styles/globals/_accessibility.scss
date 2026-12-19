@@ -8,10 +8,6 @@
 	@include sr-only;
 }
 
-body:not(.a11y-active) .a11y-only {
-	@include sr-only;
-}
-
 // The way past the header, for the keyboard : unseen until it has the focus, then a card in the corner (out of the
 // flow either way : never pushing the page down)
 .skip-link {

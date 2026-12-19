@@ -74,7 +74,7 @@ defineExpose({
 			--thickness: 2px;
 
 			position: absolute;
-			background: $white;
+			background: currentcolor;
 			transition: transform 0.6s $power2Out;
 
 			&:nth-child(1) {

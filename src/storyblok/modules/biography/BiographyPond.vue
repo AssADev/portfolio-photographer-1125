@@ -1,29 +1,19 @@
 <script setup lang="ts">
-import type { TransitionBeforePreparationEvent } from 'astro:transitions/client';
-
-import { useStore } from '@nanostores/vue';
 import gsap from 'gsap';
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
+import { computed, onBeforeUnmount, ref, useTemplateRef } from 'vue';
 
-import { smoothstep } from '#utils/math.ts';
 import { reducedMotion } from '#utils/device.ts';
-import { cancelFlight, cornersOnScreen, startFlight } from '#utils/flight.ts';
-import { isOnLawn, isProjectUrl } from '#utils/homePath.ts';
-import { frameFractions, stageLanding, stageSources } from '#utils/projectStage.ts';
-import { storyblokImage } from '#utils/storyblokImage.ts';
-import { drawTitleInk } from '#utils/titleInk.ts';
 
 import Button from '#components/utils/Button.vue';
+import TextRuns from '#components/utils/TextRuns.vue';
 
-import { $garden } from '#stores/garden.ts';
-import { $global } from '#stores/global.ts';
-import { $pondStatus, $waterLanding, $waterTitle, type WaterTitle } from '#stores/pond.ts';
-import { $seamless } from '#stores/transit.ts';
+import { usePondPage } from '#composables/usePondPage.ts';
 import type { BiographyPageData } from '#storyblok/helpers/biographyPage.ts';
-import BiographyAfloat from '#storyblok/partials/biography/BiographyAfloat.vue';
 import BiographyFilm from '#storyblok/partials/biography/BiographyFilm.vue';
-import BiographyNote from '#storyblok/partials/biography/BiographyNote.vue';
-import BiographyPrint from '#storyblok/partials/biography/BiographyPrint.vue';
+import PondAfloat from '#storyblok/partials/pond/PondAfloat.vue';
+import PondNote from '#storyblok/partials/pond/PondNote.vue';
+import PondPrint from '#storyblok/partials/pond/PondPrint.vue';
 
 /**
  * The biography, on the pond. Its titles are written in the water, at the middle of the screen, one after the other
@@ -33,73 +23,7 @@ import BiographyPrint from '#storyblok/partials/biography/BiographyPrint.vue';
  */
 const { page, identity } = defineProps<{ page: BiographyPageData; identity: string }>();
 
-const pondStatus = useStore($pondStatus);
-const dry = computed(() => pondStatus.value === 'unsupported' || pondStatus.value === 'lost');
-
 const rootRef = useTemplateRef<HTMLElement>('root');
-const scenes = () => [...(rootRef.value?.querySelectorAll<HTMLElement>('[data-scene]') ?? [])];
-
-/** Nothing comes before the loader (or the panels) has gone, the pond opening */
-const ready = ref(false);
-
-/** A title comes while its scene nears the top of the screen, goes as it leaves it (screen heights) */
-const COMES = [0.42, 0.04];
-const GOES = [0.12, 0.5];
-
-/** Where each scene lies on the page and its title's words (px) */
-let stage: { top: number; height: number; title: WaterTitle | null }[] = [];
-/** The first one comes up by itself, as the pond opens */
-const opening = { amount: 0 };
-/** The title there goes with the page's things (`depart`) */
-const staying = { amount: 1 };
-
-const measure = () => {
-	if (!rootRef.value) return;
-	stage = scenes().map((scene) => {
-		const heading = scene.querySelector<HTMLElement>('[data-title]');
-		const within = heading?.parentElement;
-		const { top, height } = scene.getBoundingClientRect();
-		const middle = { x: document.documentElement.clientWidth / 2, y: (within?.offsetHeight ?? innerHeight) / 2 };
-		return { top: top + scrollY, height, title: heading && within ? drawTitleInk(heading, within, middle) : null };
-	});
-	write();
-};
-
-/** The title of the scene on screen, as far as it has come */
-const write = () => {
-	const high = innerHeight;
-	let title: WaterTitle | null = null;
-	let amount = 0;
-	stage.forEach((scene, index) => {
-		const into = (scrollY - scene.top) / high;
-		const past = (scrollY - (scene.top + scene.height - high)) / high;
-		const come = index === 0 ? opening.amount : smoothstep(-COMES[0], -COMES[1], into);
-		const gone = index === stage.length - 1 ? 0 : smoothstep(GOES[0], GOES[1], past);
-		const here = come * (1 - gone) * staying.amount;
-		// (the next one wanted as soon as none is there : its words are in the GPU before it shows)
-		if (here > amount || (!title && into > -1.2 && past < GOES[1])) {
-			title = scene.title;
-			amount = here;
-		}
-	});
-	$waterTitle.set({ title, amount });
-};
-
-let width = 0;
-let height = 0;
-let resizing: ReturnType<typeof setTimeout> | undefined;
-const onResize = () => {
-	// (Safari's bar growing or shrinking as the page scrolls : nothing of the layout moves)
-	if (innerWidth === width && Math.abs(innerHeight - height) < 120) return;
-	width = innerWidth;
-	height = innerHeight;
-	clearTimeout(resizing);
-	resizing = setTimeout(measure, 160);
-};
-
-let alive = true;
-const unlisteners: (() => void)[] = [];
-let drift: gsap.Context | undefined;
 
 /**
  * The portrait, with two prints under it, their edges showing : they come out on either side of it while the mouse is on
@@ -127,252 +51,44 @@ const onFanTap = () => {
 	if (matchMedia('(hover: none)').matches) fanned.value = !fanned.value;
 };
 
-/** The pond there and the loader gone : the first title comes up, the first prints come in */
-const begin = () => {
-	if (ready.value) return;
-	ready.value = true;
-	peek = gsap.delayedCall(PEEK_AFTER, () => (peeking.value = true));
-	gsap.to(opening, { amount: 1, duration: 2.4, delay: 0.5, ease: 'sine.inOut', onUpdate: write });
-};
-
-/** How long a thing takes to go up off the screen, and how far apart they leave (s) */
-const OFF = 0.65;
-const OFF_APART = 0.07;
-
-const sheetsOnScreen = () =>
-	[...(rootRef.value?.querySelectorAll<HTMLElement>('.biography-afloat-sheet') ?? [])]
-		.map((sheet) => ({ sheet, box: sheet.getBoundingClientRect() }))
-		.filter(({ box }) => box.bottom > 0 && box.top < innerHeight);
-/** The title on screen comes apart in the water */
-const dissolve = () => gsap.to(staying, { amount: 0, duration: 0.9, ease: 'sine.inOut', onUpdate: write });
-
-/**
- * Going home : what lies on the water goes up off the screen, the highest first (none crosses another), the title
- * coming apart meanwhile ; the lawn then spreads over an empty pond. Resolves once the last one is off
- */
-const depart = () => {
-	const sheets = sheetsOnScreen().sort((a, b) => a.box.top - b.box.top);
-	dissolve();
-	const going = sheets.map(({ sheet, box }, index) =>
-		gsap.to(sheet, {
-			y: -(box.bottom + 80),
-			rotation: box.left + box.width / 2 < innerWidth / 2 ? -6 : 6,
-			duration: OFF,
-			delay: index * OFF_APART,
-			ease: 'power2.in',
-			overwrite: true
-		})
-	);
-	return Promise.all(going);
-};
-
-/** How long what makes way for a photo takes to go off, and how far apart they leave (s) */
-const ASIDE = 0.6;
-const ASIDE_APART = 0.04;
-
-/**
- * To a project : all that lies on the water makes way for the photo opened (`opened`, its sheet : none by the history),
- * each off the side of the screen it is nearest to, the farthest from the middle first (none crosses another) ; the
- * title comes apart meanwhile. Resolves once the last one is off
- */
-const makeWay = (opened: HTMLElement | null) => {
-	const sheets = sheetsOnScreen()
-		.filter(({ sheet }) => sheet !== opened)
-		.map(({ sheet, box }) => {
-			const across = (box.left + box.width / 2) / innerWidth - 0.5;
-			const down = (box.top + box.height / 2) / innerHeight - 0.5;
-			return { sheet, box, across, down };
-		})
-		.sort((a, b) => Math.hypot(b.across, b.down) - Math.hypot(a.across, a.down));
-	dissolve();
-	const going = sheets.map(({ sheet, box, across, down }, index) => {
-		const off =
-			Math.abs(across) >= Math.abs(down)
-				? { x: across < 0 ? -(box.right + 120) : innerWidth - box.left + 120 }
-				: { y: down < 0 ? -(box.bottom + 80) : innerHeight - box.top + 80 };
-		return gsap.to(sheet, {
-			...off,
-			rotation: across < 0 ? -7 : 7,
-			duration: ASIDE,
-			delay: index * ASIDE_APART,
-			ease: 'power2.in',
-			overwrite: true
+/** The last prints drift off to the screen's edges as the last question comes up */
+let drift: gsap.Context | undefined;
+const driftOff = () => {
+	if (!rootRef.value || reducedMotion()) return;
+	gsap.registerPlugin(ScrollTrigger);
+	drift = gsap.context(() => {
+		rootRef.value!.querySelectorAll<HTMLElement>('.biography-scene.is-you [data-drift]').forEach((print) => {
+			const away = Number(print.dataset.drift);
+			gsap.fromTo(
+				print,
+				{ xPercent: away * -42, rotation: away * -5 },
+				{
+					xPercent: away * 30,
+					rotation: away * 5,
+					ease: 'none',
+					scrollTrigger: { trigger: print, start: 'top bottom', end: 'bottom top', scrub: 0.8 }
+				}
+			);
 		});
-	});
-	return Promise.all(going);
+	}, rootRef.value);
 };
 
-/**
- * How long after a project is opened its lawn begins to spread (s) : under the photo coming to the middle, it shows past
- * its edges once it is there, however long the page takes to come
- */
-const LAWN_AFTER = 0.4;
-let spreading: gsap.core.Tween | undefined;
-const spreadLawn = () => {
-	spreading = gsap.delayedCall(LAWN_AFTER, () => $garden.setKey('backdrop', true));
-};
-
-/** The paper of the prints laid on the water (`$card`) */
-const CARD = [252, 251, 247];
-
-/** A print's photo, and its white frame around it (fractions of the photo : left, top, right, bottom) */
-const photoIn = (print: HTMLElement) => {
-	const image = print.querySelector('img');
-	if (!image) return null;
-	const { offsetLeft: left, offsetTop: top, offsetWidth: width, offsetHeight: height } = image;
-	const side = left / width;
-	const frame: [number, number, number, number] = [side, top / height, side, (print.offsetHeight - top - height) / height];
-	return { image, frame, aspect: width / height };
-};
-const isOnScreen = ({ left, top, right, bottom }: DOMRect) => right > 0 && left < innerWidth && bottom > 0 && top < innerHeight;
-
-/** The print lying over `print` (laid after it, and meeting it) : its corners on screen, until it has left it */
-const lyingOver = (print: HTMLElement) => {
-	const box = print.getBoundingClientRect();
-	const over = [...(rootRef.value?.querySelectorAll<HTMLElement>('.biography-print') ?? [])].find((other) => {
-		if (!(print.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
-		const { left, top, right, bottom } = other.getBoundingClientRect();
-		return right > box.left && left < box.right && bottom > box.top && top < box.bottom;
-	});
-	const photo = over && photoIn(over);
-	if (!photo) return undefined;
-	return () => (over.isConnected && isOnScreen(over.getBoundingClientRect()) ? cornersOnScreen(photo.image, photo.frame) : null);
-};
-
-/** The print that leads to a page, on screen : the one clicked, else (through the history) the one lying there */
-const printTo = (event: TransitionBeforePreparationEvent) => {
-	const clicked = event.sourceElement?.closest<HTMLElement>('.biography-print');
-	if (clicked) return clicked;
-	const path = event.to.pathname.replace(/\/$/, '');
-	const prints = [...(rootRef.value?.querySelectorAll<HTMLElement>('.biography-print[href]') ?? [])];
-	return prints.find((print) => print.getAttribute('href') === path && isOnScreen(print.getBoundingClientRect())) ?? null;
-};
-
-/**
- * A print opened : it is lifted off the water, rings leaving from where it lay, and flies to the middle of the screen,
- * where it becomes the first picture of its project (`ProjectStage`), in its white frame all the way. Returns its sheet
- */
-const takeOff = (print: HTMLElement) => {
-	const photo = photoIn(print);
-	const sheet = print.closest<HTMLElement>('.biography-afloat-sheet');
-	const cover = page.prints.find(({ href }) => href === print.getAttribute('href'));
-	if (!photo || !sheet || !cover) return null;
-	const { image, frame, aspect } = photo;
-	const ratio = cover.width / cover.height;
-	$seamless.set('shore');
-	document.body.classList.add('is-flight-landing');
-	// (its project opens on it, whichever of its pictures was looked at last there)
-	const { covers, orders } = $garden.get();
-	if (orders[cover.href] || covers[cover.href]) {
-		const without = <T,>(record: Record<string, T>) =>
-			Object.fromEntries(Object.entries(record).filter(([href]) => href !== cover.href));
-		$garden.set({ ...$garden.get(), covers: without(covers), orders: without(orders) });
+const { dry, plainWater, ready } = usePondPage(rootRef, {
+	prints: () => page.prints,
+	onBegin: () => {
+		peek = gsap.delayedCall(PEEK_AFTER, () => (peeking.value = true));
+		driftOff();
+	},
+	onLeave: () => {
+		left = true;
+		clearTimeout(folding);
 	}
-	const box = print.getBoundingClientRect();
-	$waterLanding.set({ left: box.left, top: box.top, width: box.width, height: box.height });
-	// (the print goes once its photo shows over it : never a frame without either)
-	void startFlight({
-		src: image.currentSrc || image.src,
-		sharp: stageSources((wide) => storyblokImage(cover.file, wide), ratio),
-		points: cornersOnScreen(image),
-		frame,
-		under: lyingOver(print),
-		paper: CARD,
-		frameGoal: frameFractions(cover.width, cover.height),
-		keepFrame: true,
-		toward: stageLanding(ratio),
-		aspect,
-		aspectGoal: ratio
-	}).then(() => requestAnimationFrame(() => gsap.set(sheet, { autoAlpha: 0, overwrite: true })));
-	return sheet;
-};
-
-const onLeaving = (event: TransitionBeforePreparationEvent) => {
-	// (another way taken while a project was coming : its photo lands nowhere, its lawn is no longer wanted)
-	if (spreading) {
-		spreading.kill();
-		cancelFlight();
-		document.body.classList.remove('is-flight-landing');
-		$garden.setKey('backdrop', false);
-	}
-	// (to a page without the lawn : under the panels)
-	const { pond, status } = $garden.get();
-	if (!isOnLawn(event.to) || !pond || status === 'unsupported' || reducedMotion()) return;
-	left = true;
-	clearTimeout(folding);
-	const toProject = isProjectUrl(event.to);
-	const print = toProject ? printTo(event) : null;
-	if (toProject) spreadLawn();
-	const gone = toProject ? makeWay(print ? takeOff(print) : null) : depart();
-	const load = event.loader;
-	event.loader = async () => {
-		await Promise.all([gone, load()]);
-	};
-};
-
-onMounted(async () => {
-	// (heard before the pond itself does, which says at once that it goes)
-	document.addEventListener('astro:before-preparation', onLeaving, { capture: true });
-	width = innerWidth;
-	height = innerHeight;
-	// (the words are drawn in the site's own letters : once they are there)
-	const faces = ['400 100px Romie', 'italic 400 100px Romie'].map((font) =>
-		document.fonts.load(font, 'Téo').catch(() => [])
-	);
-	await Promise.all(faces);
-	await nextTick();
-	if (!alive) return;
-	measure();
-	addEventListener('scroll', write, { passive: true });
-	addEventListener('resize', onResize);
-	// (a font late, a picture without its size : the scenes lie elsewhere)
-	const observer = new ResizeObserver(() => {
-		const moved = scenes().some((scene, index) => Math.abs(scene.offsetHeight - (stage[index]?.height ?? 0)) > 1);
-		if (moved) measure();
-	});
-	scenes().forEach((scene) => observer.observe(scene));
-	unlisteners.push(() => observer.disconnect());
-
-	const check = () => {
-		const opened = $garden.get().pond || dry.value;
-		if (opened && $global.get().isSiteLoaded) begin();
-	};
-	unlisteners.push($garden.listen(check), $pondStatus.listen(check), $global.listen(check));
-	check();
-
-	// The last prints drift off to the screen's edges as the last question comes up
-	if (rootRef.value && !reducedMotion())
-		drift = gsap.context(() => {
-			const scene = rootRef.value!.querySelector('.biography-scene.is-you');
-			if (!scene) return;
-			scene.querySelectorAll<HTMLElement>('[data-drift]').forEach((print) => {
-				const away = Number(print.dataset.drift);
-				gsap.fromTo(
-					print,
-					{ xPercent: away * -42, rotation: away * -5 },
-					{
-						xPercent: away * 30,
-						rotation: away * 5,
-						ease: 'none',
-						scrollTrigger: { trigger: print, start: 'top bottom', end: 'bottom top', scrub: 0.8 }
-					}
-				);
-			});
-		}, rootRef.value);
 });
 
 onBeforeUnmount(() => {
-	alive = false;
-	clearTimeout(resizing);
 	clearTimeout(folding);
 	peek?.kill();
-	gsap.killTweensOf([opening, staying]);
-	document.removeEventListener('astro:before-preparation', onLeaving, { capture: true });
 	drift?.revert();
-	unlisteners.forEach((unlisten) => unlisten());
-	removeEventListener('scroll', write);
-	removeEventListener('resize', onResize);
-	$waterTitle.set({ title: null, amount: 0 });
 });
 
 /** Where things lie in a scene : their middle across (vw from the screen's), their top (svh), their width (vw) */
@@ -456,7 +172,7 @@ const parting = computed(() => {
 </script>
 
 <template>
-	<div ref="root" class="biography-pond" :class="{ 'is-dry': dry, 'is-plain-water': pondStatus === 'lost' }">
+	<div ref="root" class="biography-pond" :class="{ 'is-dry': dry, 'is-plain-water': plainWater }">
 		<section class="biography-scene is-hero" data-scene>
 			<div class="biography-title-frame">
 				<h1 class="biography-title is-name" data-title>{{ identity }}</h1>
@@ -467,7 +183,7 @@ const parting = computed(() => {
 				@pointerover="onFanOver"
 				@pointerout="onFanOut"
 			>
-				<BiographyAfloat
+				<PondAfloat
 					v-for="(print, index) in heroPrints"
 					:key="print.file"
 					class="biography-thing is-behind"
@@ -477,15 +193,15 @@ const parting = computed(() => {
 					:ready
 					data-fan
 				>
-					<BiographyPrint
+					<PondPrint
 						:picture="print"
 						:href="print.href"
 						:ratio="0.8"
 						sizes="(max-width: 767px) 30vw, 15vw"
 						eager
 					/>
-				</BiographyAfloat>
-				<BiographyAfloat
+				</PondAfloat>
+				<PondAfloat
 					v-if="page.portrait"
 					class="biography-thing is-portrait"
 					:style="place({ x: 0, y: 3.5, w: 16.6, turn: -2, pace: 10 })"
@@ -495,21 +211,21 @@ const parting = computed(() => {
 					data-fan
 					@click="onFanTap"
 				>
-					<BiographyPrint
+					<PondPrint
 						:picture="{ ...page.portrait, alt: page.portrait.alt || identity }"
 						:ratio="0.8"
 						sizes="(max-width: 767px) 52vw, 19vw"
 						eager
 					/>
-				</BiographyAfloat>
-				<BiographyAfloat
+				</PondAfloat>
+				<PondAfloat
 					class="biography-thing is-note"
 					:style="place({ x: 18, y: 78.5, w: 25, turn: 2, pace: 11 })"
 					:delay="1.5"
 					:ready
 				>
-					<BiographyNote :text="$t('biographyIntro')" :tag="$t('biographyPlaces')" />
-				</BiographyAfloat>
+					<PondNote :text="$t('biographyIntro')" :tag="$t('biographyPlaces')" />
+				</PondAfloat>
 			</div>
 		</section>
 
@@ -518,40 +234,40 @@ const parting = computed(() => {
 				<h2 class="biography-title is-word" data-title>{{ $t('biographySelfTaught') }}</h2>
 			</div>
 			<div class="biography-things">
-				<BiographyAfloat
+				<PondAfloat
 					v-if="learntBehind"
 					class="biography-thing is-behind"
 					:style="place({ x: -41, y: 118, w: 14, turn: -7, pace: 8 })"
 					:delay="0.12"
 					:ready
 				>
-					<BiographyPrint
+					<PondPrint
 						:picture="learntBehind"
 						:href="learntBehind.href"
 						:ratio="0.8"
 						sizes="(max-width: 767px) 40vw, 15vw"
 					/>
-				</BiographyAfloat>
-				<BiographyAfloat
+				</PondAfloat>
+				<PondAfloat
 					v-if="learnt"
 					class="biography-thing is-wide"
 					:style="place({ x: -23, y: 100, w: 33, turn: 1.5, pace: 10 })"
 					:ready
 				>
-					<BiographyPrint
+					<PondPrint
 						:picture="learnt"
 						:href="learnt.href"
 						:ratio="1.45"
 						sizes="(max-width: 767px) 84vw, 36vw"
 					/>
-				</BiographyAfloat>
-				<BiographyAfloat
+				</PondAfloat>
+				<PondAfloat
 					class="biography-thing is-note"
 					:style="place({ x: 24, y: 138, w: 28, turn: -2, pace: 11 })"
 					:ready
 				>
-					<BiographyNote :text="$t('biographySelfTaughtText')" />
-				</BiographyAfloat>
+					<PondNote :text="$t('biographySelfTaughtText')" />
+				</PondAfloat>
 			</div>
 		</section>
 
@@ -565,14 +281,11 @@ const parting = computed(() => {
 		>
 			<div class="biography-title-frame">
 				<h2 class="biography-title" data-title>
-					<template v-for="(run, rank) in story.title" :key="rank"
-						><em v-if="run.em">{{ run.text }}</em
-						><template v-else>{{ run.text }}</template></template
-					>
+					<TextRuns :runs="story.title" />
 				</h2>
 			</div>
 			<div class="biography-things">
-				<BiographyAfloat
+				<PondAfloat
 					v-for="(film, filmIndex) in story.films"
 					:key="film.video"
 					class="biography-thing is-film"
@@ -581,20 +294,18 @@ const parting = computed(() => {
 					:ready
 				>
 					<BiographyFilm :film="film" :side="storyAt(index).films[filmIndex % 2].side" />
-				</BiographyAfloat>
-				<BiographyAfloat
-					class="biography-thing is-note"
-					:style="place(storyAt(index).note)"
-					:ready
-				>
-					<BiographyNote :text="story.text" />
-				</BiographyAfloat>
+				</PondAfloat>
+				<PondAfloat class="biography-thing is-note" :style="place(storyAt(index).note)" :ready>
+					<PondNote :text="story.text" />
+				</PondAfloat>
 			</div>
 		</section>
 
 		<section class="biography-scene is-you" data-scene>
 			<div class="biography-title-frame">
-				<h2 class="biography-title is-question" :style="{ '--letters': $t('biographyYou').length }" data-title>{{ $t('biographyYou') }}</h2>
+				<h2 class="biography-title is-question" :style="{ '--letters': $t('biographyYou').length }" data-title>
+					{{ $t('biographyYou') }}
+				</h2>
 			</div>
 			<div class="biography-things">
 				<div
@@ -605,29 +316,29 @@ const parting = computed(() => {
 					:style="place(each)"
 					:data-drift="away"
 				>
-					<BiographyAfloat :ready>
-						<BiographyPrint
+					<PondAfloat :ready>
+						<PondPrint
 							:picture="print"
 							:href="print.href"
 							:ratio="print.width > print.height ? 1.35 : 0.8"
 							sizes="(max-width: 767px) 44vw, 20vw"
 						/>
-					</BiographyAfloat>
+					</PondAfloat>
 				</div>
 				<div
 					class="biography-thing is-note is-contact"
 					:style="place({ x: 0, y: 158, w: 28, turn: -1.5, pace: 10 })"
 				>
-					<BiographyAfloat class="biography-contact" from="bottom" :ready>
-						<BiographyNote :title="$t('biographyYouTitle')" :text="$t('biographyYouText')">
+					<PondAfloat class="biography-contact" from="bottom" :ready>
+						<PondNote :title="$t('biographyYouTitle')" :text="$t('biographyYouText')">
 							<Button
 								v-if="page.contact"
 								:link="page.contact.link"
 								:text="page.contact.label || $t('biographyContact')"
 								theme="dot-dark"
 							/>
-						</BiographyNote>
-					</BiographyAfloat>
+						</PondNote>
+					</PondAfloat>
 				</div>
 			</div>
 		</section>
@@ -797,8 +508,8 @@ const parting = computed(() => {
 
 	:deep(a),
 	:deep(button),
-	:deep(.biography-note),
-	:deep(.biography-print) {
+	:deep(.pond-note),
+	:deep(.pond-print) {
 		pointer-events: auto;
 	}
 

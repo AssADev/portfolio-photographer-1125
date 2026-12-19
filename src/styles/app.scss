@@ -16,6 +16,7 @@ html {
 body {
 	overflow-x: clip;
 	color: $eerieBlack;
+	background: #f7f5f1;
 	-moz-font-smoothing: antialiased;
 	-moz-osx-font-smoothing: grayscale;
 	-webkit-font-smoothing: antialiased;
@@ -33,11 +34,6 @@ body.has-panel-open {
 	.garden-controls {
 		pointer-events: none !important;
 	}
-}
-
-.modules {
-	position: relative;
-	overflow-x: clip;
 }
 
 // Picture :

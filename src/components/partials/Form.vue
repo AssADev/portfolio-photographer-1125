@@ -2,11 +2,9 @@
 import type { ISbStoryData } from '@storyblok/vue';
 import { useResizeObserver } from '@vueuse/core';
 import { PUBLIC_WEB3FORMS_ACCESS_KEY } from 'astro:env/client';
-import gsap from 'gsap';
 import { useForm } from 'vee-validate';
 import { type Component, type Ref, computed, ref, useTemplateRef, watch } from 'vue';
 
-import { animations } from '#utils/Animations.ts';
 import { escapeHtml } from '#utils/escapeHtml.ts';
 import { getFieldConfig, mapToProps } from '#utils/form.ts';
 import { formatDateForSubmission } from '#utils/formatDate.ts';
@@ -18,6 +16,7 @@ import Button from '#components/utils/Button.vue';
 import type { StoryblokForms, StoryblokInputRadiosItem } from '#types/component-types-sb.js';
 
 import { useDeferredLoading } from '#composables/useDeferredLoading.ts';
+import { useLabelSwap } from '#composables/useLabelSwap.ts';
 
 // Dynamic imports (Inputs) :
 const formInputs = Object.fromEntries(
@@ -190,36 +189,7 @@ watch(submitError, (val: boolean) => {
 });
 
 // Animations :
-const onActionLeave = (el: Element, done: () => void) => {
-	isAnimating.value = true;
-
-	const label = el.querySelector('span');
-	if (label) {
-		const anim = animations['hide-letters-speed'](label, { onComplete: done });
-		gsap.delayedCall(Math.max(0, anim.totalDuration() - 0.25), done);
-	} else {
-		done();
-	}
-};
-
-const onActionEnter = (el: Element, done: () => void) => {
-	const label = el.querySelector('span');
-	if (label) {
-		const anim = animations['reveal-letters-speed'](label, {
-			onComplete: () => {
-				isAnimating.value = false;
-				done();
-			}
-		});
-		gsap.delayedCall(Math.max(0, anim.totalDuration() - 0.25), () => {
-			isAnimating.value = false;
-			done();
-		});
-	} else {
-		isAnimating.value = false;
-		done();
-	}
-};
+const { onLabelLeave, onLabelEnter } = useLabelSwap(isAnimating);
 </script>
 
 <template>
@@ -254,7 +224,7 @@ const onActionEnter = (el: Element, done: () => void) => {
 
 					<Button ref="submitCtaRef" type="submit" class="submit-cta" :disabled="loading || isAnimating">
 						<div class="inner-submit-cta">
-							<transition mode="out-in" :css="false" @leave="onActionLeave" @enter="onActionEnter">
+							<transition mode="out-in" :css="false" @leave="onLabelLeave" @enter="onLabelEnter">
 								<div :key="loading ? 'sending' : 'submit'" class="label-submit">
 									<span>{{ loading ? $t('contactIsSending') : form.content.submitLabel }}</span>
 								</div>

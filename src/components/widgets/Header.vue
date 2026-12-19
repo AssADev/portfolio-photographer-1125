@@ -21,6 +21,7 @@ import type { StoryblokSiteConfig } from '#types/component-types-sb.js';
 import type { MenuServices } from '#types/menu.ts';
 import type { LanguageAlternate } from '#types/seo.ts';
 
+import { useLabelSwap } from '#composables/useLabelSwap.ts';
 import { useRouter } from '#composables/useRouter.ts';
 import { useTrap } from '#composables/useTrap.ts';
 import { $garden } from '#stores/garden.ts';
@@ -225,37 +226,7 @@ const handleIdentityAction = (e: MouseEvent) => {
 	trackNavigationClick(e);
 };
 
-const onActionLeave = (el: Element, done: () => void) => {
-	isAnimating.value = true;
-
-	const label = el.querySelector('span');
-	if (label) {
-		const anim = animations['hide-letters-speed'](label, { onComplete: done });
-		gsap.delayedCall(Math.max(0, anim.totalDuration() - 0.25), done);
-	} else {
-		done();
-	}
-};
-
-const onActionEnter = (el: Element, done: () => void) => {
-	const label = el.querySelector('span');
-
-	if (label) {
-		const anim = animations['reveal-letters-speed'](label, {
-			onComplete: () => {
-				isAnimating.value = false;
-				done();
-			}
-		});
-		gsap.delayedCall(Math.max(0, anim.totalDuration() - 0.25), () => {
-			isAnimating.value = false;
-			done();
-		});
-	} else {
-		isAnimating.value = false;
-		done();
-	}
-};
+const { onLabelLeave, onLabelEnter } = useLabelSwap(isAnimating);
 
 // Animation (Menu CTA idle spin) :
 // While the menu is closed, the "+" icon does a half turn every 10s to invite the user to click on it.
@@ -568,7 +539,7 @@ onUnmounted(() => {
 					</div>
 
 					<div ref="contactActionRef" class="label-action-wrapper">
-						<transition mode="out-in" :css="false" @leave="onActionLeave" @enter="onActionEnter">
+						<transition mode="out-in" :css="false" @leave="onLabelLeave" @enter="onLabelEnter">
 							<div :key="isContactFormActive ? 'back' : 'close'" class="label-action">
 								<span>{{ isContactFormActive ? $t('backToChoices') : $t('close') }}</span>
 							</div>

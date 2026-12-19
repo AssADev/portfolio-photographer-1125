@@ -10,11 +10,11 @@ import { layCard } from '#utils/layCard.ts';
 import { CARD_LEAN, useLean } from '#utils/lean.ts';
 import { resized } from '#utils/storyblokImage.ts';
 
+import Button from '#components/utils/Button.vue';
+
 import { $garden } from '#stores/garden.ts';
 import { $global } from '#stores/global.ts';
 import { $seamless } from '#stores/transit.ts';
-
-import Button from '#components/utils/Button.vue';
 
 import type { GardenItem } from '../../../garden/Garden';
 
@@ -116,12 +116,7 @@ const start = () => {
 	if (chip && paper && left && right && bar && zero && glyph && flat)
 		entrance
 			.set(chip, { autoAlpha: 1 }, 0)
-			.fromTo(
-				chip,
-				{ y: 34, scale: 0.86 },
-				{ y: 0, scale: 1, duration: 1.3, ease: 'back.out(1.6)' },
-				0
-			)
+			.fromTo(chip, { y: 34, scale: 0.86 }, { y: 0, scale: 1, duration: 1.3, ease: 'back.out(1.6)' }, 0)
 			.fromTo(
 				paper,
 				{ autoAlpha: 0, scaleX: narrow * 0.6 },
@@ -140,7 +135,12 @@ const start = () => {
 			.set(glyph, { transformOrigin: flat.origin }, 0)
 			.to(glyph, { scaleY: flat.scale * 0.7, y: flat.shift, duration: 0.5, ease: 'power3.in' }, 0.8)
 			.to(glyph, { opacity: 0.16, duration: 0.5, ease: 'power2.in' }, 0.8)
-			.fromTo(bar, { autoAlpha: 0, scaleX: zeroWidth / barWidth }, { autoAlpha: 1, duration: 0.12, ease: 'none' }, 1.18)
+			.fromTo(
+				bar,
+				{ autoAlpha: 0, scaleX: zeroWidth / barWidth },
+				{ autoAlpha: 1, duration: 0.12, ease: 'none' },
+				1.18
+			)
 			.to(zero, { autoAlpha: 0, duration: 0.12, ease: 'none' }, 1.26)
 			// Then all in one : the bar opens, the 4 part, the gaps widen, the paper with them
 			.to(bar, { scaleX: 1, duration: 1.3, ease: 'power3.inOut' }, 1.18)
@@ -223,13 +223,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-	<section
-		ref="section"
-		class="error-page"
-		:class="{ 'is-live': live }"
-		:aria-label="$t('pageNotFound')"
-	>
-		<div class="error-round">
+	<section ref="section" class="error-page" :class="{ 'is-live': live }" :aria-label="$t('pageNotFound')">
+		<div class="error-round" data-sheet>
 			<img v-if="hydrated && !live && cover" class="error-round-photo" :src="cover" alt="" draggable="false" />
 			<div class="error-chip-place">
 				<div ref="chip" class="error-chip" aria-hidden="true">
@@ -244,7 +239,13 @@ onBeforeUnmount(() => {
 			</div>
 		</div>
 
-		<div ref="labelPlace" class="error-label-place" @pointermove="onLabelMove" @pointerleave="onLabelLeave">
+		<div
+			ref="labelPlace"
+			class="error-label-place"
+			data-sheet
+			@pointermove="onLabelMove"
+			@pointerleave="onLabelLeave"
+		>
 			<div ref="label" class="error-label">
 				<div class="error-words">
 					<h1 class="error-title" data-word>{{ $t('errorTitle') }}</h1>
@@ -273,7 +274,8 @@ onBeforeUnmount(() => {
 	color: $ink;
 	pointer-events: none;
 
-	&:not(.is-live) {
+	// (until its garden runs : where it cannot, the site's paper, as on the other pages)
+	.expects-garden &:not(.is-live) {
 		background: $whiteChoco;
 	}
 }
