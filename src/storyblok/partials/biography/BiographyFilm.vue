@@ -3,6 +3,7 @@ import { nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue';
 
 import { reducedMotion } from '#utils/device.ts';
 import { useLean } from '#utils/lean.ts';
+import { whenScrollCalm } from '#utils/scrollCalm.ts';
 import { storyblokSources } from '#utils/storyblokImage.ts';
 import { trackNavigationClick } from '#utils/tracking.ts';
 
@@ -47,30 +48,47 @@ const observe = (margin: string, onChange: (inside: boolean) => void) => {
 	observers.push(observer);
 };
 
+/** Near the screen, then seen on it */
+let inReach = false;
+let inSight = false;
+let callOff: (() => void) | undefined;
+
+/** Held, played or let go of, as where it is asks : never while the page is scrolled fast, its poster there meanwhile */
+const follow = () => {
+	callOff?.();
+	callOff = whenScrollCalm(async () => {
+		if (near.value !== inReach) {
+			near.value = inReach;
+			if (!inReach) playing.value = false;
+			await nextTick();
+			// (its address gone, it keeps what it had until told to load again)
+			if (!near.value) videoRef.value?.load();
+		}
+		if (near.value && inSight) void videoRef.value?.play().catch(() => undefined);
+	});
+};
+
 onMounted(() => {
 	if (!rootRef.value) return;
 	// (less motion asked for : its first picture, still)
 	if (!reducedMotion()) {
 		observe('60% 0px 60% 0px', (inside) => {
-			near.value = inside;
-			if (inside) return;
-			playing.value = false;
-			// (its address gone, it keeps what it had until told to load again)
-			void nextTick(() => videoRef.value?.load());
+			inReach = inside;
+			follow();
 		});
 		observe('-5% 0px -5% 0px', (inside) => {
-			const video = videoRef.value;
-			if (!video) return;
-			if (!inside) return video.pause();
-			near.value = true;
-			// (its address given this very moment, perhaps : at the next frame)
-			requestAnimationFrame(() => video.play().catch(() => undefined));
+			inSight = inside;
+			if (inside) follow();
+			else videoRef.value?.pause();
 		});
 	}
 	if (matchMedia('(hover: none)').matches) observe('-38% 0px -38% 0px', (inside) => (out.value = inside));
 });
 
-onBeforeUnmount(() => observers.forEach((observer) => observer.disconnect()));
+onBeforeUnmount(() => {
+	callOff?.();
+	observers.forEach((observer) => observer.disconnect());
+});
 </script>
 
 <template>
