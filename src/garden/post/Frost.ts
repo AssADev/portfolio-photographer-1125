@@ -17,7 +17,7 @@ import {
 import { CanvasTexture, type Color, DataTexture, LinearFilter, NoColorSpace, type UniformNode } from 'three/webgpu';
 
 import type { Float, Vec2, Vec3 } from '../shared';
-import { loadTiled } from '../textures';
+import { gardenImage, loadTiled } from '../textures';
 
 /** The winter frost on the lens (the garden's and the pond's) : lengths in 1080p px. Ice creeps in from the edges, breaking and veiling the image along its cracks */
 export const FROST = {
@@ -180,7 +180,7 @@ export class Frost {
 		}
 		if (!this.iceAsked) {
 			this.iceAsked = true;
-			void loadTiled('/assets/garden/frost.webp').then((map) => (this.ice.value = map));
+			void loadTiled(gardenImage('frost')).then((map) => (this.ice.value = map));
 		}
 		let changed = false;
 		if (this.asleep) {

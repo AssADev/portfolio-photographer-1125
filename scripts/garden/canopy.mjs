@@ -1,5 +1,5 @@
 /**
- * Bakes the canopy's shadow (`public/assets/garden/canopy.webp`) : the sun through the leaves of a tree we never see,
+ * Bakes the canopy's shadow (`src/assets/garden/canopy.webp`) : the sun through the leaves of a tree we never see,
  * tileable. Leaves in clusters along boughs, stamped dark on light, then the penumbra : R a crisp shadow (a low
  * canopy), G a soft one (a high one), B the boughs alone (winter's bare tree).
  *

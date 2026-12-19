@@ -14,6 +14,19 @@
 				"DEV_HTTP": "1"
 			},
 			"port": 4321
+		},
+		{
+			"name": "site-reseau",
+			"runtimeExecutable": "/Users/teo/.nvm/versions/node/v22.17.1/bin/node",
+			"runtimeArgs": [
+				"node_modules/astro/bin/astro.mjs",
+				"dev",
+				"--port",
+				"4321",
+				"--host"
+			],
+			"port": 4321,
+			"url": "https://localhost:4321"
 		}
 	]
 }

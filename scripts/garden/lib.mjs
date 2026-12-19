@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.resolve('astro'));
 export const sharp = require('sharp');
 
-export const OUT = resolve(dirname(fileURLToPath(import.meta.url)), '../../public/assets/garden');
+export const OUT = resolve(dirname(fileURLToPath(import.meta.url)), '../../src/assets/garden');
 
 // ---- Noise ----
 

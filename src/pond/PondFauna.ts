@@ -58,7 +58,7 @@ import { isHandheld } from '../utils/device';
 import { fireflyGlow, restingGlow } from '../garden/dusk';
 import type { Season } from '../garden/seasons';
 import { multiplied, type Float, type Vec2, type Vec3 } from '../garden/shared';
-import { loadAtlas } from '../garden/textures';
+import { gardenImage, loadAtlas } from '../garden/textures';
 import { cellUV, insideCell } from '../garden/world/atlases';
 
 import { iceAt } from './field';
@@ -83,7 +83,7 @@ const insects = texture(EMPTY);
 /** For each pond made (after a GPU lost, the one before has nothing left to send to the next) */
 const loadInsects = async () => {
 	try {
-		insects.value = await loadAtlas('/assets/garden/insects.webp', true, isHandheld());
+		insects.value = await loadAtlas(gardenImage('insects'), true, isHandheld());
 	} catch (error) {
 		console.warn('[Pond] insects could not be loaded', error);
 	}

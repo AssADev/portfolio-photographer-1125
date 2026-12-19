@@ -32,7 +32,7 @@ import { isSmallGPU } from '../garden/gpu';
 import { Pace, remembered } from '../garden/pace';
 import type { Season } from '../garden/seasons';
 import type { Vec2 } from '../garden/shared';
-import { loadTiled } from '../garden/textures';
+import { gardenImage, loadTiled } from '../garden/textures';
 import { type DebugInfo, debugScenes } from '../utils/debug';
 import { isHandheld } from '../utils/device';
 import { sleep } from '../utils/sleep';
@@ -286,8 +286,8 @@ export class Pond {
 		await renderer.init();
 		// (the garden's own : loaded once for both)
 		const [noise, canopy] = await Promise.all([
-			loadTiled('/assets/garden/noise.webp', 4),
-			loadTiled('/assets/garden/canopy.webp', 8)
+			loadTiled(gardenImage('noise'), 4),
+			loadTiled(gardenImage('canopy'), 8)
 		]);
 		const pond = new Pond(renderer, { noise, canopy }, isSmallGPU(device.adapterInfo?.vendor));
 		pond.reducedMotion = options.reducedMotion ?? false;

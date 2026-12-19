@@ -1,10 +1,29 @@
-import { ImageBitmapLoader, LinearMipmapLinearFilter, NoColorSpace, RepeatWrapping, SRGBColorSpace, Texture, TextureLoader } from 'three/webgpu';
+import {
+	ImageBitmapLoader,
+	LinearMipmapLinearFilter,
+	NoColorSpace,
+	RepeatWrapping,
+	SRGBColorSpace,
+	Texture,
+	TextureLoader
+} from 'three/webgpu';
 
 /**
  * The images the garden and the pond both draw with (the noise, the canopy, the frost) : each
  * loaded and decoded once, the same texture for both (each renderer keeps its own copy of it on the GPU)
  */
 const cache = new Map<string, Promise<Texture>>();
+
+/**
+ * The images baked by `scripts/garden`, by name (`noise`, `litter-2k`…) : bundled, their names hashed, so a browser keeps
+ * them for a year (left in `public`, each was asked for again at every visit)
+ */
+const baked = import.meta.glob<string>('../assets/garden/*.webp', { query: '?url', import: 'default', eager: true });
+export const gardenImage = (name: string) => {
+	const url = baked[`../assets/garden/${name}.webp`];
+	if (!url) throw new Error(`[Garden] no baked image ${name}`);
+	return url;
+};
 
 /** A tiling map of values (noise, canopy, frost), mipmapped, `anisotropy` its sharpness seen aslant */
 export const loadTiled = (url: string, anisotropy = 1) => {

@@ -1,12 +1,9 @@
-import { floor, float, texture, vec2 } from 'three/tsl';
-import {
-	DataTexture,
-	Texture
-} from 'three/webgpu';
+import { float, floor, texture, vec2 } from 'three/tsl';
+import { DataTexture, Texture } from 'three/webgpu';
 
 import { isHandheld } from '../../utils/device';
 import type { Float, Vec2 } from '../shared';
-import { loadAtlas } from '../textures';
+import { gardenImage, loadAtlas } from '../textures';
 
 /**
  * A transparent placeholder until an atlas is there, its own for each : three tells the textures of a shader apart by
@@ -54,13 +51,13 @@ export function loadAtlases(sharp: boolean) {
 			.then((map) => void (node.value = map))
 			.catch((error) => console.warn(`[Garden] ${url} could not be loaded`, error));
 	return Promise.all([
-		into(atlases.foliage, `/assets/garden/foliage${size}.webp`),
-		into(atlases.foliageDetail, '/assets/garden/foliage-detail.webp', false),
-		into(atlases.litter, `/assets/garden/litter${size}.webp`),
-		into(atlases.litterDetail, '/assets/garden/litter-detail.webp', false),
-		into(atlases.meadow, `/assets/garden/meadow${size}.webp`),
-		into(atlases.meadowRelief, '/assets/garden/meadow-relief.webp', false),
-		into(atlases.insects, '/assets/garden/insects.webp')
+		into(atlases.foliage, gardenImage(`foliage${size}`)),
+		into(atlases.foliageDetail, gardenImage('foliage-detail'), false),
+		into(atlases.litter, gardenImage(`litter${size}`)),
+		into(atlases.litterDetail, gardenImage('litter-detail'), false),
+		into(atlases.meadow, gardenImage(`meadow${size}`)),
+		into(atlases.meadowRelief, gardenImage('meadow-relief'), false),
+		into(atlases.insects, gardenImage('insects'))
 	]);
 }
 

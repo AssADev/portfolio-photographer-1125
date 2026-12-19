@@ -1,5 +1,5 @@
 /**
- * Bakes the leaves that lie on the lawn, season by season (`public/assets/garden/litter.webp`, 4K, `litter-2k.webp`
+ * Bakes the leaves that lie on the lawn, season by season (`src/assets/garden/litter.webp`, 4K, `litter-2k.webp`
  * and `litter-detail.webp`) : a grid of 5 × 5 cells, each one leaf seen from above, its stalk at the bottom of the cell :
  * - spring : ginkgo (green), Japanese maple (green), hosta, fern, heuchera (caramel), alocasia ;
  * - summer : monstera, caladium, colocasia, palm, canna, aralia ;

@@ -1,5 +1,5 @@
 /**
- * Bakes the garden's insects (`public/assets/garden/insects.webp`, 2K) : a grid of 4 × 4 cells, seen from above.
+ * Bakes the garden's insects (`src/assets/garden/insects.webp`, 2K) : a grid of 4 × 4 cells, seen from above.
  * - row 0, wings (the right pair, the body's side at the left of the cell, the head up) : brimstone, blue morpho,
  *   peacock, comma ;
  * - row 1, wings : a pale moth ; a dragonfly's, of glass (painted as the tint it lays over what is under it) ; a

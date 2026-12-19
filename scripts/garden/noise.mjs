@@ -1,5 +1,5 @@
 /**
- * Bakes the tileable noise read by every shader of the garden (`public/assets/garden/noise.webp`) :
+ * Bakes the tileable noise read by every shader of the garden (`src/assets/garden/noise.webp`) :
  * R and G two independent fbm, B a finer one, each stretched to the whole range.
  *
  * Usage : node scripts/garden/noise.mjs
@@ -76,7 +76,7 @@ for (let i = 0; i < SIZE * SIZE; i++) {
 	channels.forEach((channel, c) => (pixels[i * 3 + c] = Math.round(channel[i] * 255)));
 }
 
-const output = 'public/assets/garden/noise.webp';
+const output = 'src/assets/garden/noise.webp';
 const { size } = await sharp(pixels, { raw: { width: SIZE, height: SIZE, channels: 3 } })
 	.webp({ quality: 88, smartSubsample: true })
 	.toFile(output);

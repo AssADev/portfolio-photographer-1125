@@ -7,7 +7,7 @@
  * - row 3 : two eucalyptus leaves (blue-green, waxy), forget-me-nots, a samara.
  * The order of the cells is ATLAS in src/garden/world/Air.ts.
  *
- * Writes, in public/assets/garden :
+ * Writes, in src/assets/garden :
  * - foliage.webp (4096) and foliage-2k.webp : the colour (sRGB) and the outline (alpha) ;
  * - foliage-detail.webp (2048) : R the veins' relief, G how thin the sheet is (the light through it), B a gloss.
  *

@@ -36,7 +36,7 @@ import {
 	setSeasonUniforms,
 	u
 } from './shared';
-import { loadTiled } from './textures';
+import { gardenImage, loadTiled } from './textures';
 import { lawnVeil } from './veil';
 import { Air } from './world/Air';
 import { Fauna } from './world/Fauna';
@@ -393,8 +393,8 @@ export class Garden {
 		await renderer.init();
 
 		[noise.texture, canopy.texture] = await Promise.all([
-			loadTiled('/assets/garden/noise.webp', 4),
-			loadTiled('/assets/garden/canopy.webp', 8)
+			loadTiled(gardenImage('noise'), 4),
+			loadTiled(gardenImage('canopy'), 8)
 		]);
 
 		const garden = new Garden(renderer, options);
