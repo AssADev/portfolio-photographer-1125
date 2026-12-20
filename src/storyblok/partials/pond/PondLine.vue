@@ -1,18 +1,20 @@
 <script setup lang="ts" generic="Item">
 import gsap from 'gsap';
+import type { SplitText } from 'gsap/SplitText';
 import { onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue';
 
 import { reducedMotion } from '#utils/device.ts';
+import { writeOn } from '#utils/pondWords.ts';
 
 import { useArrival } from '#composables/useArrival.ts';
+import PondPeg from '#storyblok/partials/pond/PondPeg.vue';
 
 /**
  * A clothesline over the pond, from one edge of the screen to the other whatever its width, things pegged on it. It is
  * strung as it comes in sight, then they slide along it to their place, and sway there. Those that do not fit side by
- * side hang on a line of their own, one over the other. `lifts` : looked at, one is raised, the line with it, and
- * straightens
+ * side hang on a line of their own, one over the other
  */
-const { items, ready = true, lifts = false } = defineProps<{ items: Item[]; ready?: boolean; lifts?: boolean }>();
+const { items, ready = true } = defineProps<{ items: Item[]; ready?: boolean }>();
 defineSlots<{ default: (props: { item: Item; index: number }) => unknown }>();
 
 const rootRef = useTemplateRef<HTMLElement>('root');
@@ -25,8 +27,10 @@ let rows: Row[] = [];
 const paths = ref<string[]>([]);
 const strung = ref<boolean[]>([]);
 
-/** Where the line passes on a peg (a share of its height, from its top) */
-const GRIP = 0.4;
+/** Where the line passes on a peg, between its jaws (a share of its height, from its top) */
+const GRIP = 0.68;
+/** How much of it is over what it holds (a share of its height) */
+const OVER = 0.8;
 /** Past the screen's edges (px) */
 const PAST = 24;
 /** How much it sinks at its middle, and how much higher one of its ends is (shares of its width, at most : px) */
@@ -34,36 +38,27 @@ const SAG = 0.06;
 const SAG_MOST = 190;
 const SLANT = 0.022;
 const SLANT_MOST = 60;
-/** How finely it is drawn (px), and how far on either side one raised lifts it (px) */
+/** How finely it is drawn (px) */
 const STEP = 16;
-const LIFTED = 260;
 
 /** How long it takes to be strung, a thing to slide to its place, and how far apart they leave (s) */
-const SLIDE = 1.8;
-const SLIDE_AFTER = 0.35;
-const SLIDE_APART = 0.14;
-/** How high one is raised (px) */
-const LIFT = 18;
+const SLIDE = 1.6;
+const SLIDE_AFTER = 0;
+const SLIDE_APART = 0.08;
+/** When what is written on it begins to come, as it slides (s) */
+const WRITTEN = 0.05;
 
-const landed = new Set<HTMLElement>();
 const tweens: gsap.core.Animation[] = [];
+const written: SplitText[] = [];
 
-/** One smooth curve from an edge to the other ; one raised lifts it around its peg, as smoothly */
+/** One smooth curve from an edge to the other */
 const draw = () => {
 	const width = rootRef.value?.clientWidth ?? 0;
 	const steps = Math.ceil((width + 2 * PAST) / STEP);
-	paths.value = rows.map(({ hung, pegs, at }) => {
-		const raised = hung.flatMap((element, index) => {
-			const up = landed.has(element) ? Number(gsap.getProperty(element, 'y')) : 0;
-			return up ? [{ x: pegs[index].x, up }] : [];
-		});
+	paths.value = rows.map(({ at }) => {
 		const points = Array.from({ length: steps + 1 }, (_, step) => {
 			const x = -PAST + step * STEP;
-			const lift = raised.reduce((sum, { x: peg, up }) => {
-				const far = Math.min(Math.abs(x - peg) / LIFTED, 1);
-				return sum + (up * (1 + Math.cos(far * Math.PI))) / 2;
-			}, 0);
-			return `${x} ${(at(x) + lift).toFixed(2)}`;
+			return `${x} ${at(x).toFixed(2)}`;
 		});
 		return `M ${points.join(' L ')}`;
 	});
@@ -74,12 +69,12 @@ const measure = () => {
 	const root = rootRef.value;
 	if (!root || !hungRefs.value?.length) return;
 	const width = root.clientWidth;
+	const peg = root.querySelector('.pond-peg-wood')!.clientHeight;
 	const found: { hung: HTMLElement[]; pegs: Point[]; bottom: number }[] = [];
 	hungRefs.value.forEach((hung) => {
-		const peg = hung.querySelector<HTMLElement>('.pond-line-peg')!;
 		const point = {
 			x: hung.offsetLeft + hung.offsetWidth / 2,
-			y: hung.offsetTop + peg.offsetTop + peg.offsetHeight * GRIP
+			y: hung.offsetTop + (GRIP - OVER) * peg
 		};
 		const row = found[found.length - 1];
 		if (!row || hung.offsetTop >= row.bottom) {
@@ -98,7 +93,7 @@ const measure = () => {
 			const along = x / width;
 			return 4 * sag * along * (1 - along) + slant * (along - 0.5);
 		};
-		// (as high as the page lays the one it lifts the most ; the others hang lower, each on the line)
+		// (as high as the page lays the highest ; the others hang lower, each on the line)
 		const highest = Math.max(...pegs.map(({ x, y }) => y - curve(x)));
 		const at = (x: number) => curve(x) + highest;
 		const onLine = pegs.map(({ x, y }, rank) => {
@@ -117,7 +112,6 @@ const land = (hung: HTMLElement) => {
 	strung.value[index] = true;
 	if (reducedMotion()) {
 		gsap.set(hung, { autoAlpha: 1 });
-		landed.add(hung);
 		return;
 	}
 	const rank = row.hung.indexOf(hung);
@@ -128,28 +122,21 @@ const land = (hung: HTMLElement) => {
 	const follow = () => gsap.set(hung, { x: place.x, y: row.at(peg.x + place.x) - peg.y });
 	follow();
 	gsap.set(hung, { autoAlpha: 1 });
+	const timeline = gsap.timeline({
+		delay: SLIDE_AFTER + rank * SLIDE_APART,
+		onComplete: () => void gsap.set(hung, { x: 0, y: 0, rotation: 0 })
+	});
+	// (held level meanwhile : its lines are told apart by where their words lie on screen)
+	hung.classList.add('is-level');
+	written.push(writeOn(timeline, hung, WRITTEN));
+	hung.classList.remove('is-level');
 	// (behind its peg as it slides, straight down once there)
 	tweens.push(
-		gsap
-			.timeline({
-				delay: SLIDE_AFTER + rank * SLIDE_APART,
-				onComplete: () => {
-					landed.add(hung);
-					gsap.set(hung, { x: 0, y: 0, rotation: 0 });
-				}
-			})
+		timeline
 			.to(place, { x: 0, duration: SLIDE, ease: 'power3.out', onUpdate: follow }, 0)
 			.fromTo(hung, { rotation: Math.sign(from) * -9 }, { rotation: 0, duration: SLIDE, ease: 'sine.inOut' }, 0)
 	);
 };
-
-const raise = (hung: HTMLElement, up: boolean) => {
-	if (!lifts || reducedMotion() || !landed.has(hung)) return;
-	hung.classList.toggle('is-raised', up);
-	gsap.to(hung, { y: up ? -LIFT : 0, duration: 0.7, ease: 'power3.out', overwrite: true, onUpdate: draw });
-};
-const onOver = (event: PointerEvent, up: boolean) =>
-	event.pointerType !== 'touch' && raise(event.currentTarget as HTMLElement, up);
 
 let observer: ResizeObserver | undefined;
 onMounted(() => {
@@ -165,6 +152,7 @@ useArrival(
 onBeforeUnmount(() => {
 	observer?.disconnect();
 	tweens.forEach((tween) => tween.kill());
+	written.forEach((split) => split.kill());
 	gsap.killTweensOf(hungRefs.value ?? []);
 });
 </script>
@@ -172,30 +160,20 @@ onBeforeUnmount(() => {
 <template>
 	<div ref="root" class="pond-line" data-sheet="flat">
 		<svg class="pond-line-rope" aria-hidden="true">
-			<path
+			<g
 				v-for="(path, index) in paths"
 				:key="index"
-				:d="path"
 				:class="{ 'is-strung': strung[index], 'is-back': index % 2 }"
-				pathLength="1"
-			/>
+			>
+				<path :d="path" pathLength="1" />
+				<path :d="path" class="is-lit" pathLength="1" />
+			</g>
 		</svg>
 		<ul class="pond-line-items">
-			<li
-				v-for="(item, index) in items"
-				ref="hung"
-				:key="index"
-				class="pond-line-item"
-				data-afloat
-				@pointerenter="onOver($event, true)"
-				@pointerleave="onOver($event, false)"
-				@focusin="raise($event.currentTarget as HTMLElement, true)"
-				@focusout="raise($event.currentTarget as HTMLElement, false)"
-			>
+			<li v-for="(item, index) in items" ref="hung" :key="index" class="pond-line-item" data-afloat>
 				<div class="pond-line-hang">
 					<div class="pond-line-sway">
-						<span class="pond-line-peg" aria-hidden="true" />
-						<slot :item="item" :index="index" />
+						<PondPeg><slot :item="item" :index="index" /></PondPeg>
 					</div>
 				</div>
 			</li>
@@ -205,7 +183,10 @@ onBeforeUnmount(() => {
 
 <style lang="scss" scoped>
 .pond-line {
-	--peg: max(30px, 34 * var(--u));
+	--peg: max(46px, 54 * var(--u));
+
+	// (where the line passes, over what it holds)
+	--held: calc(var(--peg) * -0.12);
 
 	position: relative;
 	width: 100%;
@@ -221,21 +202,27 @@ onBeforeUnmount(() => {
 
 	path {
 		fill: none;
-		stroke: #d9d2c2;
-		stroke-opacity: 0.7;
-		stroke-width: 1.4;
+		stroke: #8d7c5c;
+		stroke-width: 2.4;
 		stroke-dasharray: 1;
 		stroke-dashoffset: 1;
-		transition: stroke-dashoffset 1.3s $power2InOut;
+		transition: stroke-dashoffset 1s $power2InOut;
 
-		// (strung from the other edge)
-		&.is-back {
-			stroke-dashoffset: -1;
+		// (the light on its upper side)
+		&.is-lit {
+			stroke: #cfc09c;
+			stroke-width: 1.1;
+			translate: 0 -0.5px;
 		}
+	}
 
-		&.is-strung {
-			stroke-dashoffset: 0;
-		}
+	// (strung from the other edge)
+	.is-back path {
+		stroke-dashoffset: -1;
+	}
+
+	.is-strung path {
+		stroke-dashoffset: 0;
 	}
 }
 
@@ -249,7 +236,7 @@ onBeforeUnmount(() => {
 	visibility: hidden;
 
 	// (it turns about its peg)
-	transform-origin: 50% calc(var(--peg) * -0.36 + var(--drop, 0px));
+	transform-origin: 50% calc(var(--held) + var(--drop, 0px));
 
 	@media (scripting: none) {
 		visibility: visible;
@@ -257,41 +244,31 @@ onBeforeUnmount(() => {
 }
 
 .pond-line-hang {
-	transform-origin: 50% calc(var(--peg) * -0.36);
+	transform-origin: 50% var(--held);
 	rotate: var(--turn, 0deg);
 	translate: 0 var(--drop, 0);
-	transition: rotate 0.7s $power4Out;
 
-	.is-raised & {
-		rotate: 0deg;
+	.is-level & {
+		rotate: none;
 	}
 }
 
 .pond-line-sway {
 	position: relative;
-	transform-origin: 50% calc(var(--peg) * -0.36);
+	transform-origin: 50% var(--held);
 	animation: sway var(--pace, 7s) ease-in-out infinite alternate paused;
 
 	.is-seen & {
 		animation-play-state: running;
 	}
 
+	.is-level & {
+		transform: none !important;
+	}
+
 	@media (prefers-reduced-motion: reduce) {
 		animation: none;
 	}
-}
-
-.pond-line-peg {
-	position: absolute;
-	top: calc(var(--peg) * -0.76);
-	left: 50%;
-	z-index: 1;
-	width: calc(var(--peg) * 0.35);
-	height: var(--peg);
-	background: #b89b74;
-	border-radius: 2px;
-	box-shadow: 0 2px 3px rgb(0 0 0 / 35%);
-	translate: -50% 0;
 }
 
 @keyframes sway {

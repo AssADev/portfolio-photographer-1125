@@ -13,17 +13,16 @@ defineProps<{ others: ServicePageData['others']; ready: boolean }>();
 <template>
 	<section class="service-others">
 		<PondHeading :title="others.title" :ready centered />
-		<PondLine v-slot="{ item }" :items="others.items" :ready lifts>
+		<PondLine v-slot="{ item }" :items="others.items" :ready>
 			<PondPrint
 				:picture="item"
-				:ratio="0.8"
 				:href="item.href"
 				:action="$t('discoverService')"
-				sizes="(max-width: 767px) 62vw, 24vw"
+				sizes="(max-width: 767px) 57vw, 22vw"
 			>
 				<span class="service-others-words">
-					<span class="service-others-name"><TextRuns :runs="item.name" /></span>
-					<span class="service-others-line">{{ item.line }}</span>
+					<span class="service-others-name" data-written><TextRuns :runs="item.name" /></span>
+					<span class="service-others-line" data-written>{{ item.line }}</span>
 				</span>
 			</PondPrint>
 		</PondLine>
@@ -43,7 +42,7 @@ defineProps<{ others: ServicePageData['others']; ready: boolean }>();
 	:deep(.pond-line-item) {
 		--turn: -3deg;
 
-		flex: 0 1 calc(306 * var(--u));
+		flex: 0 1 calc(282 * var(--u));
 
 		&:nth-child(2) {
 			--turn: 2deg;
@@ -71,7 +70,7 @@ defineProps<{ others: ServicePageData['others']; ready: boolean }>();
 	@include romie(400);
 
 	display: block;
-	font-size: max(28px, 34 * var(--u));
+	font-size: max(22px, 31 * var(--u));
 	font-style: italic;
 	line-height: 1;
 
@@ -99,7 +98,7 @@ defineProps<{ others: ServicePageData['others']; ready: boolean }>();
 
 		:deep(.pond-line-item) {
 			flex: none;
-			width: 62vw;
+			width: 57vw;
 
 			&:nth-child(even) {
 				align-self: flex-end;

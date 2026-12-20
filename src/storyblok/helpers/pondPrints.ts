@@ -11,6 +11,13 @@ export type PondPicture = { file: string; width: number; height: number; alt: st
 /** A print of a project, and its page ; `isApart` : another of its pictures than its cover, which it opens on all the same */
 export type PondProject = PondPicture & { title: string; href: string; isApart?: true };
 
+/**
+ * A photo shown whole, in its own shape : how much wider than its place it lies (`--fit`), to take as much room as one of
+ * the shape the place was drawn for (`ratio`, width / height)
+ */
+export const fitIn = ({ width, height }: Pick<PondPicture, 'width' | 'height'>, ratio = 0.8) =>
+	Math.round(Math.sqrt(width / height / ratio) * 1000) / 1000;
+
 export const titleOf = (project: ISbStoryData<StoryblokProject>) =>
 	richTextToPlainText(project.content.informations?.[0]?.name) || project.name;
 

@@ -22,7 +22,7 @@ import {
 	Vector4
 } from 'three/webgpu';
 
-import type { TitleInk, WaterTitle as Title } from '#stores/pond.ts';
+import type { WaterTitle as Title, TitleInk } from '#stores/pond.ts';
 
 import type { Float, Vec2, Vec3 } from '../garden/shared';
 import { pu } from './looks';
@@ -67,15 +67,35 @@ const AROUND = [
  */
 const wandering = (p: Vec2, t: Float = pu.time as unknown as Float) =>
 	vec2(
-		sin(p.y.mul(4.3).add(sin(p.x.mul(2.1).add(t.mul(0.11))).mul(1.1)).add(t.mul(0.17))),
-		sin(p.x.mul(3.7).add(sin(p.y.mul(2.9).sub(t.mul(0.09))).mul(1.2)).sub(t.mul(0.13)))
+		sin(
+			p.y
+				.mul(4.3)
+				.add(sin(p.x.mul(2.1).add(t.mul(0.11))).mul(1.1))
+				.add(t.mul(0.17))
+		),
+		sin(
+			p.x
+				.mul(3.7)
+				.add(sin(p.y.mul(2.9).sub(t.mul(0.09))).mul(1.2))
+				.sub(t.mul(0.13))
+		)
 	) as Vec2;
 /** The same, tighter and quicker : the water stirred, as a title comes or goes */
 const stirring = (p: Vec2) => {
 	const t = pu.time;
 	return vec2(
-		sin(p.y.mul(10.5).add(sin(p.x.mul(6.1).add(t.mul(0.5))).mul(1.1)).add(t.mul(0.9))).add(sin(p.y.mul(19).sub(p.x.mul(7)).sub(t.mul(1.3))).mul(0.3)),
-		sin(p.x.mul(9.2).add(sin(p.y.mul(6.7).sub(t.mul(0.6))).mul(1.1)).sub(t.mul(0.8))).add(sin(p.x.mul(17).add(p.y.mul(8)).add(t.mul(1.2))).mul(0.3))
+		sin(
+			p.y
+				.mul(10.5)
+				.add(sin(p.x.mul(6.1).add(t.mul(0.5))).mul(1.1))
+				.add(t.mul(0.9))
+		).add(sin(p.y.mul(19).sub(p.x.mul(7)).sub(t.mul(1.3))).mul(0.3)),
+		sin(
+			p.x
+				.mul(9.2)
+				.add(sin(p.y.mul(6.7).sub(t.mul(0.6))).mul(1.1))
+				.sub(t.mul(0.8))
+		).add(sin(p.x.mul(17).add(p.y.mul(8)).add(t.mul(1.2))).mul(0.3))
 	) as Vec2;
 };
 
@@ -119,6 +139,13 @@ export class WaterTitle {
 			delta
 		);
 		const same = this.wanted?.ink === this.shown?.ink;
+		// (one that goes by with the page goes on with it as it fades, and is gone once off the screen : the page scrolled
+		// fast, it stayed there, over what came next)
+		if (!same && this.shown?.now) {
+			const top = this.shown.now() ?? this.shown.top;
+			this.shown = { ...this.shown, top };
+			if (top > height || top + this.shown.height < 0) this.amount.value = 0;
+		}
 		const goal = same ? this.goal : 0;
 		this.amount.value = MathUtils.damp(this.amount.value, goal, FOLLOW, delta);
 		if (Math.abs(this.amount.value - goal) < 0.002) this.amount.value = goal;
@@ -210,8 +237,12 @@ export class WaterTitle {
 		const letter = crisp.toVar();
 		If(this.amount.lessThan(0.998), () => {
 			const spread = vec2(SPREAD).div(vec2(aspect, 1)).div(this.box.zw).mul(stirred);
-			const around = AROUND.map(([x, y]) => texture(this.map, uv.add(spread.mul(vec2(x, y)))).bias(stirred.mul(2.5)).r as Float);
-			letter.assign(around.reduce((sum, each) => sum.add(each) as Float, crisp as unknown as Float).div(AROUND.length + 1));
+			const around = AROUND.map(
+				([x, y]) => texture(this.map, uv.add(spread.mul(vec2(x, y)))).bias(stirred.mul(2.5)).r as Float
+			);
+			letter.assign(
+				around.reduce((sum, each) => sum.add(each) as Float, crisp as unknown as Float).div(AROUND.length + 1)
+			);
 		});
 		const come = this.coming(maps, p);
 		const soft = texture(this.map, uv.sub(vec2(0.006, 0.02))).bias(stirred.mul(2).add(3.2)).r;

@@ -8,7 +8,7 @@ import TextRuns from '#components/utils/TextRuns.vue';
 
 import { $global } from '#stores/global.ts';
 import type { ServiceOffer, ServicePageData } from '#storyblok/helpers/servicePage.ts';
-import RingsOnPaper from '#storyblok/partials/pond/RingsOnPaper.vue';
+import ServicePrice from '#storyblok/partials/service/ServicePrice.vue';
 
 /**
  * Everything the offers hold, side by side, on a panel that slides in from the right, the pond darkened beside it : a
@@ -67,7 +67,6 @@ onBeforeUnmount(() => {
 		@cancel.prevent="close"
 	>
 		<div ref="panel" class="service-summary-panel" data-lenis-prevent>
-			<RingsOnPaper class="service-summary-rings" />
 			<button
 				ref="cross"
 				type="button"
@@ -100,14 +99,10 @@ onBeforeUnmount(() => {
 							:key="offer.id"
 							scope="col"
 							:style="{ '--column': index + 1 }"
-							:class="{ 'is-popular': offer.isPopular }"
 						>
-							<span v-if="offer.isPopular" class="service-summary-popular">{{
-								$t('servicePopular')
-							}}</span>
 							<span class="service-summary-rise">
 								<em class="service-summary-offer">{{ offer.title }}</em>
-								<span class="service-summary-price">{{ offer.price }}<small>€</small></span>
+								<span class="service-summary-price"><ServicePrice :price="offer.price" /></span>
 							</span>
 						</th>
 					</tr>
@@ -131,12 +126,7 @@ onBeforeUnmount(() => {
 							<span class="service-summary-rise">{{ row.label }}</span>
 						</th>
 						<template v-if="row.values">
-							<td
-								v-for="(value, index) in row.values"
-								:key="index"
-								:class="{ 'is-popular': offers[index].isPopular }"
-								:style="{ '--column': index + 1 }"
-							>
+							<td v-for="(value, index) in row.values" :key="index" :style="{ '--column': index + 1 }">
 								<span class="service-summary-rise">{{ value }}</span>
 							</td>
 						</template>
@@ -219,29 +209,6 @@ onBeforeUnmount(() => {
 		transform: none;
 		transition: transform 1.2s $power4Out;
 		transition-delay: calc(0.36s + var(--row, 0) * 0.075s + var(--column, 0) * 0.07s);
-	}
-}
-
-// (its rings spread from their middle, one after the other)
-.service-summary-rings {
-	width: 300px;
-	height: 300px;
-
-	:deep(circle) {
-		transform: scale(0);
-		transform-origin: 160px 40px;
-		transition: transform var(--put-back);
-
-		@for $ring from 1 through 5 {
-			&:nth-child(#{$ring}) {
-				--ring: #{$ring};
-			}
-		}
-	}
-
-	.is-shown & :deep(circle) {
-		transform: none;
-		transition: transform 1.6s $power4Out calc(0.25s + var(--ring) * 0.09s);
 	}
 }
 
@@ -344,20 +311,17 @@ onBeforeUnmount(() => {
 	table-layout: fixed;
 	border-collapse: collapse;
 
-	// (the line over it, and the tint of its column : drawn from one edge to the other)
+	// (the line over it : drawn from one edge to the other)
 	td,
 	th {
 		--line: transparent;
-		--tint: transparent;
 
 		padding: 11px 8px;
 		overflow: hidden;
 		font-weight: 400;
 		vertical-align: middle;
 		text-align: center;
-		background:
-			linear-gradient(var(--line), var(--line)) no-repeat 0 0 / 0 1px,
-			linear-gradient(var(--tint), var(--tint)) no-repeat 0 0 / 100% 0;
+		background: linear-gradient(var(--line), var(--line)) no-repeat 0 0 / 0 1px;
 		transition: background-size var(--put-back);
 	}
 
@@ -365,10 +329,6 @@ onBeforeUnmount(() => {
 		width: 37%;
 		padding-left: 0;
 		text-align: left;
-	}
-
-	.is-popular {
-		--tint: #{rgba($ink, 0.05)};
 	}
 
 	thead th {
@@ -390,25 +350,6 @@ onBeforeUnmount(() => {
 	}
 }
 
-.service-summary-popular {
-	@include caps(9px, 0.08em);
-
-	display: block;
-	width: fit-content;
-	padding: 4px 7px;
-	margin: 0 auto 10px;
-	color: $card;
-	background: $eerieBlack;
-	border-radius: 3px;
-	scale: 0;
-	transition: scale var(--put-back);
-
-	.is-shown & {
-		scale: 1;
-		transition: scale 0.8s $power4Out 0.75s;
-	}
-}
-
 .service-summary-offer {
 	@include romie(400);
 
@@ -419,16 +360,12 @@ onBeforeUnmount(() => {
 }
 
 .service-summary-price {
-	@include roobert(400, none, -0.03em);
+	@include romie(400, none, -0.02em);
 
 	display: block;
 	margin-top: 10px;
-	font-size: 30px;
+	font-size: 28px;
 	line-height: 1;
-
-	small {
-		font-size: 0.5em;
-	}
 }
 
 .service-summary-part {
@@ -447,16 +384,13 @@ onBeforeUnmount(() => {
 }
 
 .is-shown .service-summary-table :is(td, th) {
-	background-size:
-		100% 1px,
-		100% 100%;
+	background-size: 100% 1px;
 	transition: background-size 0.9s $power3InOut;
 	transition-delay: calc(0.25s + var(--row, 0) * 0.075s + var(--column, 0) * 0.07s);
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.service-summary *,
-	.service-summary-rings :deep(circle) {
+	.service-summary * {
 		transition-delay: 0s !important;
 		transition-duration: 0.01s !important;
 	}
@@ -538,10 +472,6 @@ onBeforeUnmount(() => {
 
 	.service-summary-offer {
 		font-size: 22px;
-	}
-
-	.service-summary-popular {
-		font-size: 8px;
 	}
 }
 </style>

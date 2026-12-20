@@ -1,5 +1,7 @@
 import { map } from 'nanostores';
 
+import type { Booking } from '#utils/booking.ts';
+
 type GlobalStore = {
 	lockScroll: boolean;
 	headerTheme: 'light' | 'dark';
@@ -8,6 +10,8 @@ type GlobalStore = {
 	isHeaderAnimating: boolean;
 	isContactFormActive: boolean;
 	contactFormId?: string;
+	/** What the form opened is about, if a service's page opened it */
+	booking?: Booking;
 	isSiteLoaded: boolean;
 };
 
@@ -19,5 +23,6 @@ export const $global = map<GlobalStore>({
 	isHeaderAnimating: false,
 	isContactFormActive: false,
 	contactFormId: undefined,
+	booking: undefined,
 	isSiteLoaded: false
 });

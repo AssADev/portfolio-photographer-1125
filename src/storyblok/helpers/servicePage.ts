@@ -41,7 +41,6 @@ export type ServiceOffer = {
 	text: string;
 	price: string;
 	duration: string;
-	isPopular: boolean;
 	items: string[];
 };
 /** A part of the summary : its rows, each with a value by offer, the same for all (`same`), or none */
@@ -54,6 +53,8 @@ type ServiceOther = PondPicture & { id: string; name: TextRun[]; line: string; h
 
 export type ServicePageData = {
 	title: TextRun[];
+	/** Its name, as plain words */
+	name: string;
 	/** What the service is and where, read by the search engines and the screen readers after its name */
 	kind: string;
 	summary: string;
@@ -61,7 +62,7 @@ export type ServicePageData = {
 	/** The two prints on either side of the cover */
 	sides: ServicePrint[];
 	/** Its lowest price, how long a session lasts, where : on the label of the first screen */
-	from: { price: string; text: string };
+	from: { price: string; facts: { label: string; value: string }[] };
 	steps: ServiceStep[];
 	voices: ServiceVoice[];
 	offers: { title: TextRun[]; text: string; items: ServiceOffer[] };
@@ -75,23 +76,12 @@ export type ServicePageData = {
 
 /** How many prints lie on either side of the cover, and around the last label */
 const SIDES = 2;
-const SOUVENIRS = 5;
+const SOUVENIRS = 6;
 /** What an event costs past its time, what the other options do (€) */
 const HOUR_MORE = '60€';
 const PHOTO_MORE = '8€';
 const PHOTOS_MORE = '35€';
 const ALL_BLACK_AND_WHITE = '+25%';
-
-/** What someone said, between the language's quotation marks */
-const quoted = (paragraphs: TextRun[][], language: string) => {
-	const [open, close] = language === 'en' ? ['“', '”'] : ['«\u00a0', '\u00a0»'];
-	const last = paragraphs.length - 1;
-	return paragraphs.map((runs, index) => [
-		...(index === 0 ? [{ text: open }] : []),
-		...runs,
-		...(index === last ? [{ text: close }] : [])
-	]);
-};
 
 /** « est-elle » never cut at its hyphen */
 const keepHyphens = (text: string) => text.replace(/(?<=\p{L})-(?=\p{L})/gu, '-\u2060');
@@ -128,13 +118,16 @@ const pictureOf = (asset: StoryblokAsset | undefined | null, alt: string, story:
 	};
 };
 
+/** « 1 heure », « 3 heures » */
+const lastingOf = (hours: number, language: string) =>
+	t(hours < 2 ? 'serviceHour' : 'serviceHoursSame', { least: hours }, language);
+
 const toOffer = (offer: StoryblokServiceOffer, language: string): ServiceOffer => ({
 	id: offer._uid,
 	title: offer.title,
 	text: offer.description,
-	price: offer.price,
-	duration: offer.duration,
-	isPopular: !!offer.isPopular,
+	price: t('servicePrice', { price: offer.price }, language),
+	duration: lastingOf(Number(offer.duration), language),
 	items: [
 		Number(offer.numberOfEditedPhotos) > 0 && t('offersEditedPhotos', { n: offer.numberOfEditedPhotos }, language),
 		t('offersPrivateGallery', {}, language),
@@ -192,17 +185,27 @@ const toParts = (offers: StoryblokServiceOffer[], isEvents: boolean, language: s
 	];
 };
 
-/** The projects shot for a service : those its page puts forward first, then the newest */
+/** In an order drawn at random */
+const shuffled = <Item>(items: Item[]): Item[] => {
+	const drawn = [...items];
+	for (let last = drawn.length - 1; last > 0; last--) {
+		const pick = Math.floor(Math.random() * (last + 1));
+		[drawn[last], drawn[pick]] = [drawn[pick], drawn[last]];
+	}
+	return drawn;
+};
+
+/** The projects shot for a service, and those its page puts forward : in another order at each visit */
 const projectsOf = (service: Service, projects: Project[]) => {
 	const { moduleProjectsHighlight, moduleProjectsExample } = service.content;
 	const forward = [moduleProjectsHighlight, moduleProjectsExample]
 		.flatMap((module) => module?.[0]?.projects ?? [])
 		.map((project) => (typeof project === 'string' ? project : project.uuid));
-	const dateOf = (project: Project) => project.content.informations?.[0]?.date ?? '';
-	const rank = ({ uuid }: Project) => (forward.includes(uuid) ? forward.indexOf(uuid) : forward.length);
-	return projects
-		.filter((project) => forward.includes(project.uuid) || getProjectServiceUuids(project).includes(service.uuid))
-		.sort((a, b) => rank(a) - rank(b) || dateOf(b).localeCompare(dateOf(a)));
+	return shuffled(
+		projects.filter(
+			(project) => forward.includes(project.uuid) || getProjectServiceUuids(project).includes(service.uuid)
+		)
+	);
 };
 
 /** What the page of a service shows on the pond */
@@ -231,8 +234,7 @@ export function toServicePage(
 		return print ? [{ ...print, alt: projectPictureAlt(seo, index, picturesOf(project).length) }] : [];
 	};
 	const turns = own.map((project) => {
-		const photos = picturesOf(project)
-			.map((picture, index) => ({ ...picture, index }))
+		const photos = shuffled(picturesOf(project).map((picture, index) => ({ ...picture, index })))
 			.filter(({ video, index }) => index > 0 && !video)
 			.sort((one, other) => Number(other.height > other.width) - Number(one.height > one.width));
 		return [0, ...photos.map(({ index }) => index)].flatMap((index) => printOf(project, index));
@@ -241,14 +243,19 @@ export function toServicePage(
 	const picture = pictureOf(informations?.cover, `${session} ${inCities(language)}, ${by} ${identity}`, story);
 	const coverOf = turns.findIndex((prints) => prints.some(({ file }) => file === picture?.file));
 	const cover = picture && { ...turns[coverOf]?.find(({ file }) => file === picture.file), ...picture };
-	// (beside it, other projects than its own)
-	const covers = turns.filter((_, index) => index !== coverOf).flatMap((prints) => prints.slice(0, 1));
+	// (covers before all : beside it, those of other projects than its own, upright ones first ; other photos only once all
+	// the covers are out)
+	const isOut = ({ file }: PondPicture) => file === cover?.file;
+	const others = turns.filter((_, index) => index !== coverOf).flatMap((prints) => prints.slice(0, 1));
+	const upright = others.filter(({ width, height }) => height > width).slice(0, SIDES);
+	const covers = [
+		...upright,
+		...shuffled([...others.filter((print) => !upright.includes(print)), ...(turns[coverOf]?.slice(0, 1) ?? [])])
+	];
 	const rest = Array.from({ length: SIDES + SOUVENIRS }, (_, turn) =>
 		turns.flatMap((prints) => prints[turn + 1] ?? [])
-	)
-		.flat()
-		.filter(({ file }) => file !== cover?.file);
-	const prints = [...covers, ...rest];
+	).flat();
+	const prints = [...covers, ...rest].filter((print) => !isOut(print));
 	const sides = prints.slice(0, SIDES);
 	const souvenirs = prints.slice(SIDES, SIDES + SOUVENIRS);
 
@@ -261,7 +268,7 @@ export function toServicePage(
 		return {
 			id: item._uid,
 			author,
-			paragraphs: quoted(paragraphs, language),
+			paragraphs,
 			length: paragraphs.flat().reduce((sum, { text }) => sum + text.length, 0),
 			pictures: pictures.flatMap(({ picture: asset }, index) => {
 				const rank = `(image ${index + 1} ${language === 'fr' ? 'sur' : 'of'} ${pictures.length})`;
@@ -273,7 +280,8 @@ export function toServicePage(
 	const prices = offers.map(({ price }) => Number(price)).filter(Boolean);
 	const hours = offers.map(({ duration }) => Number(duration)).filter(Boolean);
 	const [least, most] = [Math.min(...hours), Math.max(...hours)];
-	const lasting = hours.length && t(least === most ? 'serviceHoursSame' : 'serviceHours', { least, most }, language);
+	const lasting =
+		hours.length && (least === most ? lastingOf(least, language) : t('serviceHours', { least, most }, language));
 
 	const otherServices = content.moduleOtherServices?.[0];
 	const excluded = [
@@ -281,15 +289,24 @@ export function toServicePage(
 		...(otherServices?.services ?? []).map((service) => (typeof service === 'string' ? service : service.uuid))
 	];
 
+	const title = nameRuns(story);
+
 	return {
-		title: nameRuns(story),
+		title,
+		name: title
+			.map(({ text }) => text)
+			.join('')
+			.replace(/\s+/g, ' '),
 		kind: `${said} ${inCities(language)}`,
 		summary: keepHyphens(informations?.summary ?? ''),
 		cover,
 		sides,
 		from: {
-			price: prices.length ? t('serviceFrom', { price: Math.min(...prices) }, language) : '',
-			text: [lasting, t('serviceWhere', {}, language)].filter(Boolean).join('\n')
+			price: prices.length ? t('servicePrice', { price: Math.min(...prices) }, language) : '',
+			facts: [
+				...(lasting ? [{ label: t('serviceDuration', {}, language), value: lasting }] : []),
+				{ label: t('servicePlace', {}, language), value: t('serviceWhere', {}, language) }
+			]
 		},
 		steps: (content.moduleSteps?.[0]?.steps ?? []).map((step) => ({
 			id: step._uid,

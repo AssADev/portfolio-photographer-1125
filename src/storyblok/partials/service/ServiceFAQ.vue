@@ -7,7 +7,6 @@ import type { ServicePageData } from '#storyblok/helpers/servicePage.ts';
 import PondAfloat from '#storyblok/partials/pond/PondAfloat.vue';
 import PondHeading from '#storyblok/partials/pond/PondHeading.vue';
 import PondNote from '#storyblok/partials/pond/PondNote.vue';
-import RingsOnPaper from '#storyblok/partials/pond/RingsOnPaper.vue';
 import ServiceFAQSectionItem from '#storyblok/partials/service/ServiceFAQSectionItem.vue';
 import ServiceFormTag from '#storyblok/partials/service/ServiceFormTag.vue';
 
@@ -51,11 +50,11 @@ const place = (column: number, row: number) => ({
 					v-for="(section, row) in sections"
 					:key="section._uid"
 					:style="place(column, row)"
-					:delay="column * 0.1"
+					:delay="column * 0.06"
 					:ready
 				>
 					<section class="service-faq-card">
-						<h3 class="service-faq-subject">{{ section.title }}</h3>
+						<h3 class="service-faq-subject" data-unrolled>{{ section.title }}</h3>
 						<ServiceFAQSectionItem v-for="item in section.questions" :key="item._uid" :blok="item" />
 					</section>
 				</PondAfloat>
@@ -65,8 +64,12 @@ const place = (column: number, row: number) => ({
 					:style="place(column, sections.length)"
 					:ready
 				>
-					<PondNote :title="starredRuns($t('serviceAskTitle'))" heading="h3" :text="$t('serviceAskText')">
-						<template #paper><RingsOnPaper /></template>
+					<PondNote
+						:title="starredRuns($t('serviceAskTitle'))"
+						heading="h3"
+						:text="$t('serviceAskText')"
+						ruled
+					>
 						<template #tag><ServiceFormTag :link="faq.link" :text="$t('serviceAsk')" /></template>
 					</PondNote>
 				</PondAfloat>
@@ -103,19 +106,23 @@ const place = (column: number, row: number) => ({
 .service-faq-card {
 	@include museum-card(5px, $water-shadow);
 
+	--side: max(22px, 34 * var(--u));
+
 	position: relative;
-	padding: max(26px, 34 * var(--u)) max(22px, 34 * var(--u)) max(12px, 16 * var(--u));
+	padding: max(17px, 20 * var(--u)) var(--side) max(12px, 16 * var(--u));
 	color: $ink;
 }
 
 .service-faq-subject {
-	@include paper-tag;
+	@include paper-tag(var(--side));
 
 	margin: 0;
 }
 
-.service-faq-ask :deep(.pond-note) {
-	padding-bottom: max(52px, 60 * var(--u));
+// (no larger than what it says)
+.service-faq-ask {
+	width: max(300px, 400 * var(--u));
+	max-width: 100%;
 }
 
 @include mq($until: tablet) {

@@ -11,6 +11,8 @@ export type WaterTitle = {
 	width: number;
 	height: number;
 	size: number;
+	/** One that goes by with the page : where its top is now, gone from the page or not (none : off the page) */
+	now?: () => number | null;
 };
 
 /** The title the page asks for, and how much of it has come up (0 : none, 1 : all there) */

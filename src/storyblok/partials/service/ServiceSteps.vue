@@ -11,7 +11,7 @@ defineProps<{ steps: ServiceStep[]; ready: boolean }>();
 <template>
 	<section class="service-steps">
 		<PondLine v-slot="{ item }" :items="steps" :ready>
-			<PondNote :title="item.title" heading="h2" :text="item.text">
+			<PondNote :title="item.title" heading="h2" :text="item.text" ruled>
 				<template v-if="item.link" #tag>
 					<ServiceFormTag :link="item.link" :text="item.link.label || $t('serviceBookSession')" />
 				</template>
@@ -39,18 +39,16 @@ defineProps<{ steps: ServiceStep[]; ready: boolean }>();
 		flex: 1 1 0;
 
 		&:nth-child(2) {
+			--askew: -2deg;
 			--turn: 1.4deg;
 			--pace: 8.5s;
 		}
 
 		&:nth-child(3) {
+			--askew: 2.5deg;
 			--turn: -1deg;
 			--pace: 6.4s;
 		}
-	}
-
-	:deep(.pond-note) {
-		padding-bottom: max(36px, 40 * var(--u));
 	}
 }
 

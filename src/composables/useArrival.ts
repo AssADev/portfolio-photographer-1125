@@ -1,5 +1,8 @@
 import { onBeforeUnmount, onMounted, watch } from 'vue';
 
+/** A little before it is in sight : scrolled quickly, it is there when it is looked at */
+const AHEAD = '0px 0px 6% 0px';
+
 /**
  * What comes in once it is in sight : each of `elements` the first time it enters the screen, as soon as `ready` (the
  * loader gone). It has `is-seen` as long as it is on screen
@@ -29,7 +32,7 @@ export function useArrival(elements: () => HTMLElement[], ready: () => boolean, 
 				});
 				arrive();
 			},
-			{ rootMargin: '0px 0px -16% 0px' }
+			{ rootMargin: AHEAD }
 		);
 		elements().forEach((element) => observer!.observe(element));
 	});

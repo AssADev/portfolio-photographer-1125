@@ -8,7 +8,7 @@ import PondNote from '#storyblok/partials/pond/PondNote.vue';
 
 /**
  * The title of a part of a page on the pond, written in its water (`usePondPage`) and going by with the page ; perhaps
- * a few words, on a label beside it
+ * a few words, on a label beside it, a dark tag at its foot (the `tag` slot)
  */
 const { ready = true } = defineProps<{ title: TextRun[]; text?: string; ready?: boolean; centered?: boolean }>();
 </script>
@@ -16,7 +16,11 @@ const { ready = true } = defineProps<{ title: TextRun[]; text?: string; ready?: 
 <template>
 	<div class="pond-heading" :class="{ 'is-centered': centered }" data-scene="scrolls">
 		<h2 class="pond-heading-title" data-title><TextRuns :runs="title" /></h2>
-		<PondAfloat v-if="text" class="pond-heading-note" :delay="0.15" :ready><PondNote :text /></PondAfloat>
+		<PondAfloat v-if="text || $slots.tag" class="pond-heading-note" :delay="0.05" :ready>
+			<PondNote :text>
+				<template v-if="$slots.tag" #tag><slot name="tag" /></template>
+			</PondNote>
+		</PondAfloat>
 	</div>
 </template>
 

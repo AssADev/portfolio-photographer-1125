@@ -1,11 +1,7 @@
 <script setup lang="ts">
-import type { SplitText } from 'gsap/SplitText';
-import { computed, inject, onBeforeUnmount, useTemplateRef } from 'vue';
+import { computed, useTemplateRef } from 'vue';
 
-import { animations } from '#utils/Animations.ts';
-import { type Arrival, ON_ARRIVAL } from '#utils/afloat.ts';
 import { CARD_LEAN, useLean } from '#utils/lean.ts';
-import { LINE_APART, writeWords } from '#utils/pondWords.ts';
 import { type TextRun, starredRuns } from '#utils/richTextRuns.ts';
 
 import Button from '#components/utils/Button.vue';
@@ -18,39 +14,40 @@ import TextRuns from '#components/utils/TextRuns.vue';
  */
 const {
 	title = '',
+	text = '',
 	heading = 'p',
-	tag
+	tag,
+	ruled = false
 } = defineProps<{
 	title?: string | TextRun[];
 	/** The level of its title, if it is one of the page's headings */
 	heading?: 'h2' | 'h3' | 'p';
-	text: string;
+	text?: string;
 	tag?: string;
+	/** Its title larger, over a thin line ; under it, its words smaller */
+	ruled?: boolean;
 }>();
 
 const titleRuns = computed(() => (typeof title === 'string' ? starredRuns(title) : title));
 
 const rootRef = useTemplateRef<HTMLElement>('root');
 const { onMove, onLeave } = useLean(rootRef, { ...CARD_LEAN, x: 7, y: 9 });
-
-let split: SplitText | undefined;
-const write: Arrival = (timeline, at) => {
-	const root = rootRef.value;
-	if (!root) return;
-	// (hidden until then : the label comes blank)
-	split = writeWords(timeline, root.querySelectorAll('.pond-note-title, .pond-note-text'), at);
-	const button = root.querySelector<HTMLElement>('.partials-button');
-	if (button) timeline.add(animations['reveal-button-dot'](button, {}), at + 0.1 + split.lines.length * LINE_APART);
-};
-inject(ON_ARRIVAL, undefined)?.(write);
-onBeforeUnmount(() => split?.kill());
 </script>
 
 <template>
-	<div ref="root" class="pond-note" @pointermove="onMove" @pointerleave="onLeave">
-		<slot name="paper" />
-		<component :is="heading" v-if="titleRuns.length" class="pond-note-title"><TextRuns :runs="titleRuns" /></component>
-		<p v-for="line in text.split('\n')" :key="line" class="pond-note-text">{{ line }}</p>
+	<div ref="root" class="pond-note" :class="{ 'is-ruled': ruled }" @pointermove="onMove" @pointerleave="onLeave">
+		<component
+			:is="heading"
+			v-if="titleRuns.length"
+			class="pond-note-title"
+			data-written
+			:data-rule="ruled || undefined"
+			><TextRuns :runs="titleRuns"
+		/></component>
+		<p v-for="line in text.split('\n').filter(Boolean)" :key="line" class="pond-note-text" data-written>
+			{{ line }}
+		</p>
+		<slot name="words" />
 		<div v-if="$slots.default" class="pond-note-action"><slot /></div>
 		<div v-if="tag || $slots.tag" class="pond-note-tag" :class="{ 'is-still': !$slots.tag }">
 			<slot name="tag"><Button is="span" theme="dot-dark" :text="tag" /></slot>
@@ -61,7 +58,6 @@ onBeforeUnmount(() => split?.kill());
 <style lang="scss" scoped>
 .pond-note {
 	@include museum-card(5px, $water-shadow);
-	@include pond-words;
 
 	position: relative;
 	padding: clamp(22px, 1.9vw, 32px) clamp(22px, 2vw, 34px);
@@ -72,7 +68,6 @@ onBeforeUnmount(() => split?.kill());
 	@include roobert-18;
 
 	margin: 0;
-	text-wrap: pretty;
 }
 
 .pond-note-title {
@@ -100,6 +95,29 @@ onBeforeUnmount(() => split?.kill());
 	// (it leads nowhere : it does not answer the mouse)
 	&.is-still {
 		pointer-events: none;
+	}
+}
+
+.pond-note.is-ruled {
+	--unit: var(--u, 1px);
+
+	padding: max(22px, 25 * var(--unit)) max(22px, 26 * var(--unit)) max(28px, 31 * var(--unit));
+
+	.pond-note-title {
+		@include romie(400, none, -0.015em);
+		@include drawn-rule(100%, 0.16);
+
+		padding-bottom: max(13px, 15 * var(--unit));
+		margin-bottom: max(13px, 15 * var(--unit));
+		font-size: max(32px, 38 * var(--unit));
+		line-height: 1;
+	}
+
+	.pond-note-text {
+		@include roobert-16;
+
+		line-height: 1.42;
+		color: rgba($ink, 0.82);
 	}
 }
 </style>

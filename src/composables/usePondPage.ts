@@ -22,7 +22,7 @@ import type { PondProject } from '#storyblok/helpers/pondPrints.ts';
 const COMES = [0.42, 0.04];
 const GOES = [0.12, 0.5];
 /** One that scrolls with its page : where its middle is on screen as it comes up, then as it goes (screen heights) */
-const SCROLLED_IN = [1.04, 0.74];
+const SCROLLED_IN = [1.1, 0.86];
 const SCROLLED_OFF = [0.1, -0.12];
 
 /**
@@ -115,19 +115,25 @@ export function usePondPage(
 
 	/** The title of the scene on screen, as far as it has come */
 	const write = () => {
+		// (a scene put there anew : its old heading, off the page, would read as lying at the top of the screen)
+		if (root.value?.isConnected && stage.some(({ within }) => within && !within.isConnected)) return measure();
 		const high = innerHeight;
 		let title: WaterTitle | null = null;
 		let amount = 0;
 		stage.forEach((scene, index) => {
 			if (scene.within && scene.title) {
+				const { within, from } = scene;
+				const drawnAt = scene.title.top;
 				// (where it is now, whatever opened or closed over it)
-				const top = scene.title.top + scene.within.getBoundingClientRect().top - scene.from;
+				const now = () => (within.isConnected ? drawnAt + within.getBoundingClientRect().top - from : null);
+				const top = now();
+				if (top === null) return;
 				const middle = (top + scene.title.height / 2) / high;
 				const come = index === 0 ? opening.amount : smoothstep(-SCROLLED_IN[0], -SCROLLED_IN[1], -middle);
 				const gone = smoothstep(-SCROLLED_OFF[0], -SCROLLED_OFF[1], -middle);
 				const here = come * (1 - gone) * staying.amount;
 				if (here > amount || (!title && middle > SCROLLED_OFF[1] && middle < 2)) {
-					title = { ...scene.title, top };
+					title = { ...scene.title, top, now };
 					amount = here;
 				}
 				return;

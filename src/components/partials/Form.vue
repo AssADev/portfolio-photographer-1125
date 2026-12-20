@@ -5,6 +5,7 @@ import { PUBLIC_WEB3FORMS_ACCESS_KEY } from 'astro:env/client';
 import { useForm } from 'vee-validate';
 import { type Component, type Ref, computed, ref, useTemplateRef, watch } from 'vue';
 
+import { answerFor, offerLine } from '#utils/booking.ts';
 import { escapeHtml } from '#utils/escapeHtml.ts';
 import { getFieldConfig, mapToProps } from '#utils/form.ts';
 import { formatDateForSubmission } from '#utils/formatDate.ts';
@@ -17,6 +18,7 @@ import type { StoryblokForms, StoryblokInputRadiosItem } from '#types/component-
 
 import { useDeferredLoading } from '#composables/useDeferredLoading.ts';
 import { useLabelSwap } from '#composables/useLabelSwap.ts';
+import { $global } from '#stores/global.ts';
 
 // Dynamic imports (Inputs) :
 const formInputs = Object.fromEntries(
@@ -51,6 +53,13 @@ const formContentContainerRef = useTemplateRef('formContentContainerRef');
 // Variables :
 const MIN_SUBMIT_DURATION = 2000;
 
+// What it is about, opened from the page of a service : its answer is given, the offer picked goes with the message
+const SERVICES = 'services';
+const { booking } = $global.get();
+const answers = inputs.find(({ name }) => name === SERVICES)?.items?.map(({ label }) => label ?? '') ?? [];
+const bookedService = booking && answerFor(booking.service, answers);
+const offer = ref(answers.length ? booking?.offer : undefined);
+
 // Form :
 const { meta, errors, defineField, isSubmitting, handleSubmit } = useForm({
 	validationSchema: computed(() => {
@@ -63,7 +72,7 @@ const { meta, errors, defineField, isSubmitting, handleSubmit } = useForm({
 	}),
 	initialValues: inputs.reduce(
 		(acc: Record<string, string>, field) => {
-			acc[field.name] = field.defaultValue || '';
+			acc[field.name] = (field.name === SERVICES && bookedService) || field.defaultValue || '';
 			return acc;
 		},
 		{} as Record<string, string>
@@ -109,6 +118,12 @@ const validFieldsCount = computed(() => {
 	}).length;
 });
 
+// (another service picked : the offer is none of its own)
+if (bookedService)
+	watch(fields[SERVICES].model, (service) => {
+		if (service !== bookedService) offer.value = undefined;
+	});
+
 //// Submit :
 const onSubmit = async () => {
 	await handleSubmit(async (values) => {
@@ -141,6 +156,8 @@ const onSubmit = async () => {
 
 				web3FormData.append(key, formattedValue);
 			});
+
+			if (offer.value) web3FormData.append('offer', offerLine(offer.value));
 
 			// Submit to Web3Forms :
 			const [response] = await Promise.all([
@@ -207,6 +224,16 @@ const { onLabelLeave, onLabelEnter } = useLabelSwap(isAnimating);
 				</div>
 				<form v-else ref="formEl" key="form" @submit.prevent="onSubmit">
 					<div ref="formContentContainerRef" class="form-content-container">
+						<div v-if="offer" class="form-offer">
+							<p>
+								<span class="form-offer-label">{{ $t('formOffer') }}</span>
+								<em>{{ offer.title }}</em>
+								<span>{{ offer.duration }}, {{ offer.price }}</span>
+							</p>
+							<button type="button" class="form-offer-remove" @click="offer = undefined">
+								{{ $t('formOfferRemove') }}
+							</button>
+						</div>
 						<component
 							v-bind="fields[field.name].props.value"
 							:is="formInputs[field.component]"
@@ -293,6 +320,38 @@ const { onLabelLeave, onLabelEnter } = useLabelSwap(isAnimating);
 	:deep(.field-container:last-child .field-wrapper) {
 		border-bottom: none;
 	}
+}
+
+.form-offer {
+	@include roobert-14;
+
+	display: flex;
+	gap: 16px;
+	align-items: flex-end;
+	justify-content: space-between;
+	padding: var(--menu-padding-inline);
+	border-bottom: 1px solid rgba($eerieBlack, 0.08);
+
+	.form-offer-label {
+		@include roobert-16;
+
+		display: block;
+		margin-bottom: 6px;
+	}
+
+	em {
+		@include romie-20-italic;
+
+		margin-inline-end: 8px;
+	}
+}
+
+.form-offer-remove {
+	@include a11y-focus(3px);
+
+	flex: none;
+	text-decoration: underline;
+	text-underline-offset: 3px;
 }
 
 .submit-cta {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useMediaQuery } from '@vueuse/core';
 import { useTemplateRef } from 'vue';
 
 import { formIdOf } from '#utils/link.ts';
@@ -7,61 +8,72 @@ import { trackFormOpenClick } from '#utils/tracking.ts';
 import Button from '#components/utils/Button.vue';
 import Icon from '#components/utils/Icon.vue';
 
-import type { ServicePageData } from '#storyblok/helpers/servicePage.ts';
+import { $global } from '#stores/global.ts';
+import type { ServiceOffer, ServicePageData } from '#storyblok/helpers/servicePage.ts';
 import PondAfloat from '#storyblok/partials/pond/PondAfloat.vue';
 import PondHeading from '#storyblok/partials/pond/PondHeading.vue';
-import RingsOnPaper from '#storyblok/partials/pond/RingsOnPaper.vue';
 import ServiceOffersSummary from '#storyblok/partials/service/ServiceOffersSummary.vue';
+import ServicePrice from '#storyblok/partials/service/ServicePrice.vue';
 
 /** The offers of a service, each on its label ; everything they hold, side by side, in a panel */
-defineProps<{ page: ServicePageData; ready: boolean }>();
+const { page } = defineProps<{ page: ServicePageData; ready: boolean }>();
 
 const summaryRef = useTemplateRef('summary');
+
+/** The form opens on the offer picked */
+const book = (event: MouseEvent, { title, price, duration }: ServiceOffer) => {
+	$global.setKey('booking', { service: page.name, offer: { title, price, duration } });
+	trackFormOpenClick(event, { formId: formIdOf(page.booking?.link) });
+};
+
+/** Side by side (one over the other under it) : the middle one comes from below, the others each from its side */
+const sideBySide = useMediaQuery('(width >= 1024px)');
 </script>
 
 <template>
 	<section class="service-offers">
 		<div class="service-offers-head">
-			<PondHeading :title="page.offers.title" :text="page.offers.text" :ready />
-			<div class="service-offers-tabs" data-sheet="flat">
-				<span class="service-offers-tab is-there">{{ $t('serviceOffersTab') }}</span>
-				<button type="button" class="service-offers-tab" aria-haspopup="dialog" @click="summaryRef?.open()">
-					{{ $t('serviceSummaryTab') }}
-				</button>
-			</div>
+			<PondHeading :title="page.offers.title" :text="page.offers.text" :ready>
+				<template #tag>
+					<Button
+						theme="dot-dark"
+						aria-haspopup="dialog"
+						:text="$t('serviceCompareOffers')"
+						@click="summaryRef?.open()"
+					/>
+				</template>
+			</PondHeading>
 		</div>
 		<ul class="service-offers-cards">
 			<li v-for="(offer, index) in page.offers.items" :key="offer.id">
 				<PondAfloat
 					class="service-offers-card"
-					:class="{ 'is-popular': offer.isPopular }"
 					:style="{ '--x': index - 1, '--pace': `${9 + index}s` }"
-					:delay="index * 0.12"
-					from="side"
+					:delay="index * 0.08"
+					:from="sideBySide && index === 1 ? 'bottom' : 'side'"
 					:ready
 				>
 					<article class="service-offer">
-						<p v-if="offer.isPopular" class="service-offer-tag">{{ $t('servicePopular') }}</p>
-						<RingsOnPaper />
 						<div class="service-offer-head">
-							<h3 class="service-offer-title">{{ offer.title }}</h3>
-							<p class="service-offer-text">{{ offer.text }}</p>
+							<h3 class="service-offer-title" data-written>{{ offer.title }}</h3>
+							<p class="service-offer-text" data-written>{{ offer.text }}</p>
 							<p class="service-offer-price">
-								<span>{{ offer.price }}<small>€</small></span>
-								<span class="service-offer-duration">/{{ offer.duration }}h</span>
+								<span data-written><ServicePrice :price="offer.price" /></span>
+								<span class="service-offer-duration" data-written>{{ offer.duration }}</span>
 							</p>
 						</div>
 						<ul class="service-offer-items">
-							<li v-for="item in offer.items" :key="item">
-								<Icon name="checkmark" aria-hidden="true" />
-								<span>{{ item }}</span>
+							<li v-for="item in offer.items" :key="item" data-rule>
+								<Icon name="checkmark" aria-hidden="true" data-unrolled />
+								<span data-written>{{ item }}</span>
 							</li>
 						</ul>
 						<Button
 							v-if="page.booking"
 							class="service-offer-book"
+							data-unrolled
 							:link="page.booking.link"
-							@click="trackFormOpenClick($event, { formId: formIdOf(page.booking.link) })"
+							@click="book($event, offer)"
 						>
 							{{ page.booking.label || $t('bookYourPhotoSession') }}
 						</Button>
@@ -85,35 +97,6 @@ const summaryRef = useTemplateRef('summary');
 
 	:deep(.pond-heading-title) {
 		max-width: 9.5em;
-	}
-}
-
-.service-offers-tabs {
-	display: flex;
-	gap: 8px;
-	margin-top: calc(44 * var(--u));
-}
-
-.service-offers-tab {
-	@include caps(12px, 0.08em);
-	@include a11y-focus(3px);
-
-	position: relative;
-	padding: 12px 16px;
-	color: $white;
-	background: rgb(16 44 50 / 62%);
-	border-radius: 3px;
-	transition: background 0.4s $power2Out;
-
-	@include hover {
-		&:not(.is-there) {
-			background: rgb(16 44 50 / 92%);
-		}
-	}
-
-	&.is-there {
-		color: $ink;
-		background: $whiteChoco;
 	}
 }
 
@@ -153,12 +136,6 @@ const summaryRef = useTemplateRef('summary');
 	color: $ink;
 }
 
-.service-offer-tag {
-	@include paper-tag;
-
-	margin: 0;
-}
-
 .service-offer-head {
 	position: relative;
 }
@@ -179,29 +156,20 @@ const summaryRef = useTemplateRef('summary');
 	position: relative;
 	min-height: 3em;
 	margin: 12px 0 0;
-	text-wrap: pretty;
 }
 
 .service-offer-price {
-	@include roobert(400, none, -0.03em);
+	@include label-price;
 
 	position: relative;
-	display: flex;
-	gap: 10px;
-	align-items: baseline;
-	margin: max(22px, 28 * var(--u)) 0 max(14px, 18 * var(--u));
-	font-size: max(52px, 64 * var(--u));
-	line-height: 1;
-
-	small {
-		font-size: 0.42em;
-	}
+	justify-content: space-between;
+	margin: max(20px, 24 * var(--u)) 0 max(12px, 14 * var(--u));
 }
 
 .service-offer-duration {
-	font-size: 0.38em;
+	@include roobert-16;
+
 	color: $mute;
-	letter-spacing: 0;
 }
 
 .service-offer-items {
@@ -212,11 +180,12 @@ const summaryRef = useTemplateRef('summary');
 	list-style: none;
 
 	li {
+		@include drawn-rule($opacity: 0.12);
+
 		display: flex;
 		gap: 14px;
 		align-items: center;
 		padding: max(12px, 14 * var(--u)) 0;
-		border-top: 1px solid rgba($ink, 0.12);
 	}
 
 	svg {
@@ -245,7 +214,7 @@ const summaryRef = useTemplateRef('summary');
 	transition: background 0.4s $power2Out;
 
 	@include hover {
-		background: #000;
+		background: #45433f;
 	}
 }
 

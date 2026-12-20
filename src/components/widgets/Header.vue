@@ -278,7 +278,9 @@ watch(
 );
 
 watch(isContactToggled, (val) => {
-	if (!val) contactFormId.value = undefined;
+	if (val) return;
+	contactFormId.value = undefined;
+	$global.setKey('booking', undefined);
 });
 
 /** The panels' state last drawn : asked to change while it was moving, the header catches up once it has stopped */

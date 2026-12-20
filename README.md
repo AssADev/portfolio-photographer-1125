@@ -42,6 +42,16 @@ My own photography portfolio, which I both **designed** and **developed** from s
     npx pnpm preview
     ```
 
+### Checks
+
+```bash
+npm run check      # types
+npm test           # small functions, nothing to start before
+npm run test:site  # every page and the booking form, the site running (no mail is sent)
+```
+
+`SITE=https://…` tests another address, `CHROME=…` says where Chrome is.
+
 ## Storyblok
 
 ### Login

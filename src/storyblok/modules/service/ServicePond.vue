@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, useTemplateRef } from 'vue';
+import { computed, provide, useTemplateRef } from 'vue';
 
 import { usePondPage } from '#composables/usePondPage.ts';
 import type { PondProject } from '#storyblok/helpers/pondPrints.ts';
@@ -14,6 +14,9 @@ import ServiceVoices from '#storyblok/partials/service/ServiceVoices.vue';
 
 /** A service, on the pond : its name in the water, then all that is said of it laid on it, or pegged over it */
 const { page } = defineProps<{ page: ServicePageData }>();
+
+// (the forms opened from here know what they are about)
+provide('serviceName', page.name);
 
 const rootRef = useTemplateRef<HTMLElement>('root');
 const isProject = (print: ServicePrint | null): print is PondProject => !!print?.href;
@@ -56,20 +59,29 @@ const { dry, plainWater, ready } = usePondPage(rootRef, { prints: () => prints.v
 	position: relative;
 	display: flex;
 	flex-direction: column;
-	gap: calc(190 * var(--u));
+	gap: calc(350 * var(--u));
 	overflow-x: clip;
 
 	@include mq($until: tablet) {
 		--u: clamp(0.82px, 100vw / 390, 1.5px);
 
-		gap: 130px;
+		gap: 216px;
 	}
 
 	// (on a very large screen, what is read grows too, less than the rest)
 	@media (width >= 1920px) and (height >= 1000px) {
 		--read: calc(0.4px + 0.6 * var(--u));
 
-		:deep(:is(.pond-note-text, .service-question-text, .service-offer-text, .service-offer-items)) {
+		:deep(
+			:is(
+				.pond-note-text,
+				.service-hero-facts,
+				.service-question-text,
+				.service-offer-text,
+				.service-offer-items,
+				.service-offer-duration
+			)
+		) {
 			font-size: calc(17 * var(--read));
 		}
 
@@ -78,8 +90,6 @@ const { dry, plainWater, ready } = usePondPage(rootRef, { prints: () => prints.v
 				.service-hero-kicker,
 				.service-voices-kicker,
 				.service-voices-name,
-				.service-offers-tab,
-				.service-offer-tag,
 				.service-offer-book,
 				.service-faq-subject,
 				.service-others-line

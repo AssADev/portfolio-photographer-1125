@@ -1,5 +1,5 @@
 import gsap from 'gsap';
-import { type Ref, onBeforeUnmount } from 'vue';
+import { type InjectionKey, type Ref, inject, onBeforeUnmount } from 'vue';
 
 import { reducedMotion } from '#utils/device.ts';
 import { clamp } from '#utils/math.ts';
@@ -29,8 +29,12 @@ export const leanToward = (lean: Lean, pointer: { x: number; y: number } | null,
 export const leanTransform = ({ x, y, lift }: Lean, strength: Strength) =>
 	`perspective(${strength.depth}px) rotateX(${(x.value * strength.x).toFixed(3)}deg) rotateY(${(y.value * strength.y).toFixed(3)}deg) scale(${(1 + lift.value * strength.lift).toFixed(4)})`;
 
+/** What is held by something that leans with it all (a peg) does not lean on its own */
+export const LEANS_AS_ONE: InjectionKey<boolean> = Symbol('leansAsOne');
+
 /** `element` leans toward the mouse over it (its `transform` : its turn and place stay in `rotate` and `translate`) */
 export function useLean(element: Readonly<Ref<HTMLElement | null>>, strength: Strength) {
+	const isHeld = inject(LEANS_AS_ONE, false);
 	const lean = createLean();
 	let pointer: { x: number; y: number } | null = null;
 	let last = 0;
@@ -47,7 +51,7 @@ export function useLean(element: Readonly<Ref<HTMLElement | null>>, strength: St
 		last = 0;
 	};
 	const onMove = (event: PointerEvent) => {
-		if (event.pointerType !== 'mouse' || !element.value) return;
+		if (isHeld || event.pointerType !== 'mouse' || !element.value) return;
 		if (reducedMotion()) return;
 		const rect = element.value.getBoundingClientRect();
 		const across = (value: number) => clamp(value * 2 - 1, -1, 1);

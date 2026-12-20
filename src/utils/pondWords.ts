@@ -1,44 +1,98 @@
 import gsap from 'gsap';
 import { SplitText } from 'gsap/SplitText';
 
-/** Between two lines (s) */
-export const LINE_APART = 0.09;
-/** The same, as they go */
-const LINE_APART_GOING = 0.045;
+import { animations } from '#utils/Animations.ts';
 
-const splitLines = (words: ArrayLike<Element>) =>
-	new SplitText(words, { type: 'lines', mask: 'lines', linesClass: 'pond-words' });
+/** Between two lines (s) */
+const LINE_APART = 0.09;
+
+/** How lines move : on arriving, then from one text to another (those going and those coming alike) */
+const ARRIVING = { duration: 1.1, ease: 'power4.out', stagger: LINE_APART };
+export const TURNING = { duration: 0.95, ease: 'power3.inOut', stagger: 0.06 };
+
+/** Out of sight, under its foot or over its head : how far (% of its height), and how much it is turned (deg) */
+const AWAY = 145;
+const TURNED = 6;
+/** They turn about their start : about their middle, one of their ends would stay in sight */
+const transformOrigin = '0 50%';
+
+/** « est-elle » never cut at its hyphen : it is whole in a split text, and would be cut again once put back together */
+const holdHyphens = (element: Element) => {
+	const texts = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+	while (texts.nextNode()) {
+		const text = texts.currentNode as Text;
+		const held = text.data.replace(/(?<=\S)-(?=[^\s\u2060])/g, '-\u2060');
+		if (held !== text.data) text.data = held;
+	}
+};
+
+const splitLines = (words: ArrayLike<Element>) => {
+	Array.from(words).forEach(holdHyphens);
+	return new SplitText(words, { type: 'lines', mask: 'lines', linesClass: 'pond-words' });
+};
 
 /**
- * Words coming on the pond : their lines rise one after the other, each from under its own foot (`pond-words` gives
- * them the room for their letters' tails), added to `timeline` at `at` (s) ; hidden until then
+ * Words coming on the pond : their lines rise one after the other, each from under its own foot, added to `timeline` at `at` (s) ; hidden until then
  */
-export const writeWords = (timeline: gsap.core.Timeline, words: ArrayLike<Element>, at: number) => {
+export const writeWords = (
+	timeline: gsap.core.Timeline,
+	words: ArrayLike<Element>,
+	at: number,
+	motion: typeof ARRIVING = ARRIVING
+) => {
 	const split = splitLines(words);
 	const { lines } = split;
-	gsap.set(lines, { yPercent: 130, rotation: 6, transformOrigin: '0 50%' });
-	timeline.to(
-		lines,
-		{
-			yPercent: 0,
-			rotation: 0,
-			duration: 1.1,
-			ease: 'power4.out',
-			stagger: LINE_APART,
-			onComplete: () => split.revert()
-		},
-		at
-	);
+	gsap.set(lines, { yPercent: AWAY, rotation: TURNED, transformOrigin });
+	timeline.to(lines, { yPercent: 0, rotation: 0, ...motion, onComplete: () => split.revert() }, at);
 	return split;
 };
 
-/** The same words going : their lines go up one after the other, each behind its own head (`from` : still on their way in) */
-export const clearWords = (timeline: gsap.core.Timeline, words: ArrayLike<Element>, at: number, from?: SplitText) => {
-	const split = from?.isSplit ? from : splitLines(words);
-	timeline.to(
-		split.lines,
-		{ yPercent: -130, rotation: -5, duration: 0.55, ease: 'power2.in', stagger: LINE_APART_GOING },
-		at
-	);
+/** What a label holds, in the order it comes : its words, its thin lines (`drawn-rule`), its tags and its buttons */
+const WRITTEN = '[data-written]';
+const RULE = '[data-rule]';
+const UNROLLED = '[data-unrolled]';
+const TAG = '.partials-button';
+/** However much is written, its last line leaves this long after the first at most (s) */
+const WITHIN = 0.5;
+
+/**
+ * All that is written on `root` comes, from its top to its foot : the lines of its words rise, its thin lines are drawn,
+ * its tags and its buttons unroll ; added to `timeline` at `at` (s), hidden until then
+ */
+export const writeOn = (timeline: gsap.core.Timeline, root: HTMLElement, at: number) => {
+	const split = splitLines(root.querySelectorAll(WRITTEN));
+	const { lines } = split;
+	const apart = Math.min(LINE_APART, WITHIN / Math.max(lines.length, 1));
+	/** Once the lines over it have left */
+	const after = (element: Element) => {
+		const over = lines.filter((line) => line.compareDocumentPosition(element) === Node.DOCUMENT_POSITION_FOLLOWING);
+		return at + over.length * apart;
+	};
+	if (lines.length) {
+		gsap.set(lines, { yPercent: AWAY, rotation: TURNED, transformOrigin });
+		const motion = { ...ARRIVING, stagger: apart, onComplete: () => split.revert() };
+		timeline.to(lines, { yPercent: 0, rotation: 0, ...motion }, at);
+	}
+	root.querySelectorAll(RULE).forEach((rule) => {
+		gsap.set(rule, { '--drawn': 0 });
+		timeline.to(rule, { '--drawn': 1, duration: 1.3, ease: 'power3.out' }, after(rule));
+	});
+	// (past its edges : its shadow whole)
+	root.querySelectorAll(UNROLLED).forEach((element) => {
+		gsap.set(element, { clipPath: 'inset(-30% 100% -30% 0%)' });
+		const whole = { clipPath: 'inset(-30% -10% -30% -10%)', clearProps: 'clipPath' };
+		timeline.to(element, { ...whole, duration: 1, ease: 'power3.out' }, after(element));
+	});
+	root.querySelectorAll<HTMLElement>(TAG).forEach((tag) => {
+		timeline.add(animations['reveal-button-dot'](tag, {}), after(tag) + 0.1);
+	});
+	return split;
+};
+
+/** The same words going : their lines go on rising, each behind its own head */
+export const clearWords = (timeline: gsap.core.Timeline, words: ArrayLike<Element>, at: number) => {
+	const split = splitLines(words);
+	gsap.set(split.lines, { transformOrigin });
+	timeline.to(split.lines, { yPercent: -AWAY, rotation: -TURNED, ...TURNING }, at);
 	return split;
 };

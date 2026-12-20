@@ -20,11 +20,15 @@ const NECK = 0.34;
  * flanks and its tail in the water, its belly, its paws and its face out of it) ; how long before the first, between two (s)
  */
 const LIFE = { pace: 0.36, deep: 0.15, high: 0.072, afloat: -0.037, first: [22, 40], next: [80, 150] } as const;
-/** Its roll : how long it lasts (s), how far behind its head its tail turns (shares of it) */
-const ROLL = { lasts: 2.6, lag: 0.7 };
+/** Its roll onto its belly : how long it lasts (s), how far behind its head its tail turns (shares of it) */
+const ROLL = { lasts: 1.7, lag: 0.7 };
 /** On its back : how its head's lean is shared down its neck and its chest ; the bone the rest moves about (its chest) */
 const CURL = [0.38, 0.27, 0.19, 0.11, 0.05];
 const HELD = 4;
+/** On its back, how far past its way's end it goes on if it is still in sight (shares of its way), before it dives */
+const DRIFTS_ON = 1.8;
+/** And how deep it goes by under a pad or the ice, on its back still (m) */
+const BELOW = 0.18;
 /** And how its loins give, its haunches and its tail sinking behind it (rad, a bone) : held level, it lay on the water */
 const SAG = 0.06;
 /** Swimming on its belly, how its tail trails lower than its back : level, each beat flicked it out of the water (rad, a bone) */
@@ -58,14 +62,14 @@ export class Otter {
 	private wake = 0;
 	/** Its strokes so far : a ring on the water at each */
 	private strokes = 0;
-	/** This crossing, on its back where the water is open */
+	/** This crossing, on its back from one edge to the other */
 	private back = false;
-	/** How it lies, or is turning to (`over`, onto its back ; `home`, on round to its belly), and how far in that turn (0..1) */
-	private lying: 'belly' | 'over' | 'back' | 'home' = 'belly';
+	/** How it lies, or is turning to (`home`, round to its belly : only to dive), and how far in that turn (0..1) */
+	private lying: 'belly' | 'back' | 'home' = 'belly';
 	private turning = 0;
 	/** Which side it rolls over on */
 	private hand = 1;
-	/** Pressed, or still in sight at its way's end (the page scrolled since) : down it goes, out of sight, never gone at once */
+	/** Pressed, or still in sight past its way's end (the page scrolled since) : down it goes, out of sight, never gone at once */
 	private fleeing = false;
 	/** How fast it goes down (m/s) */
 	private sink = 0;
@@ -224,7 +228,7 @@ export class Otter {
 	/** Across, from one edge to the one facing it : the way with the most open water of a few */
 	public cross({ view, threshold, flora }: Surroundings, onBack = !this.back && Math.random() < 0.75) {
 		this.back = onBack;
-		this.lying = 'belly';
+		this.lying = onBack ? 'back' : 'belly';
 		this.turning = 0;
 		this.fleeing = false;
 		this.sink = 0;
@@ -285,9 +289,9 @@ export class Otter {
 		const { view, ripples, shades, threshold, flora } = around;
 		const { body } = this;
 		const { lying } = this;
-		const over = lying === 'belly' ? 0 : lying === 'back' ? 1 : lying === 'over' ? ease(this.turning) : 1 - ease(this.turning);
+		const over = lying === 'belly' ? 0 : lying === 'back' ? 1 : 1 - ease(this.turning);
 		/** Midway through its roll (0 before and after) */
-		const rolling = lying === 'over' || lying === 'home' ? Math.sin(this.turning * Math.PI) : 0;
+		const rolling = lying === 'home' ? Math.sin(this.turning * Math.PI) : 0;
 		const diving = this.fleeing && lying === 'belly';
 		this.sink += ((diving ? DIVE.pace : 0) - this.sink) * (1 - Math.exp(-dt * 1.1));
 		// (on its back it lets itself drift, its feet paddling ; diving, it kicks off)
@@ -301,7 +305,8 @@ export class Otter {
 		const z = this.from[1] + Math.cos(this.heading) * this.gone - Math.sin(this.heading) * aside;
 		this.heads = heading;
 		if (this.at.y < -DIVE.gone || (t >= 1 && view.outside(x, z, SIZE * 0.5))) return this.hide();
-		if (t >= 1) this.fleeing = true;
+		// (on its back, it drifts on out of sight rather than turn over)
+		if (t >= (this.back ? DRIFTS_ON : 1)) this.fleeing = true;
 		const iced = iceAt(x, z, threshold);
 		// (only in the open does its back break the water : under the pads it stays well down, never through one)
 		const [sx, sz] = [Math.sin(heading), Math.cos(heading)];
@@ -309,19 +314,18 @@ export class Otter {
 			const along = (px - x) * sx + (pz - z) * sz;
 			return along > -SIZE * 0.5 - wide && along < SIZE * 0.5 + ahead + wide && Math.abs((px - x) * sz - (pz - z) * sx) < wide + SIZE * 0.2;
 		});
-		const floats = this.back && !this.fleeing && iced < 0.15 && t > 0.1 && t < 0.86 && !covered(this.lying === 'belly' ? 1.1 : 0.7);
-		// (a roll once begun goes to its end, then on round the same way to its belly again)
-		if (lying === 'belly' && floats) this.lying = 'over';
-		else if (lying === 'back' && !floats) this.lying = 'home';
-		else if (lying === 'over' || lying === 'home') {
-			// (startled, quicker)
-			this.turning += (dt / ROLL.lasts) * (this.fleeing ? 1.5 : 1);
-			if (this.turning >= 1) this.lying = lying === 'over' ? 'back' : 'belly';
+		// (on its back all the way : only startled does it turn over, to dive)
+		if (lying === 'back' && this.fleeing) this.lying = 'home';
+		else if (lying === 'home') {
+			this.turning += dt / ROLL.lasts;
+			if (this.turning >= 1) this.lying = 'belly';
 		}
 		if (this.lying !== lying) this.turning = 0;
 		const crest = covered(0.22) ? 0 : ease((0.36 - Math.abs(t - 0.5)) / 0.2) * (1 - iced);
 		const bed = Math.max(0.07, depthAt(x, z) - 0.06);
-		const want = this.lying === 'over' || this.lying === 'back' ? LIFE.afloat + Math.sin(around.time * 1.5) * 0.003 - rolling * 0.02 : -Math.min(LIFE.deep + (LIFE.high - LIFE.deep) * crest, bed);
+		const afloat = LIFE.afloat + Math.sin(around.time * 1.5) * 0.003;
+		const floats = iced < 0.15 && !covered(0.35);
+		const want = this.lying === 'back' ? (floats ? afloat : -Math.min(BELOW, bed)) : -Math.min(LIFE.deep + (LIFE.high - LIFE.deep) * crest, bed);
 		if (diving) this.at.y -= this.sink * dt;
 		else this.at.y = this.gone < 0.02 ? want : this.at.y + (want - this.at.y) * (1 - Math.exp(-dt * 2.5));
 		this.at.x = x;
@@ -384,12 +388,15 @@ export class Otter {
 		this.wake -= dt;
 		if (this.wake < 0 && iced < 0.5 && this.at.y > -0.3) {
 			this.wake = 0.07;
-			const near = over > 0.5 ? 0.5 : 1 - Math.min(1, (-this.at.y - LIFE.high) / (LIFE.deep - LIFE.high));
+			const near =
+				over > 0.5 && this.at.y > -0.09
+					? 0.5
+					: 1 - Math.min(1, (-this.at.y - LIFE.high) / (LIFE.deep - LIFE.high));
 			const lift = -0.0009 - near * 0.0013;
 			for (const side of [1, -1])
 				ripples.push(x + Math.sin(heading) * SIZE * 0.38 + Math.cos(heading) * side * 0.05, z + Math.cos(heading) * SIZE * 0.38 - Math.sin(heading) * side * 0.05, 0.035, lift);
 			// (afloat, the water laps at its flanks, its haunches : a line where it lies in it)
-			if (over > 0.5)
+			if (over > 0.5 && this.at.y > -0.09)
 				for (const side of [1, -1]) {
 					const along = between(-0.12, 0.28) * SIZE;
 					ripples.push(x + sx * along + sz * side * 0.062, z + sz * along - sx * side * 0.062, 0.022, between(-0.0016, 0.0012));
@@ -421,7 +428,7 @@ export class Otter {
 		const half = Math.PI * this.hand;
 		if (this.lying === 'back') return half;
 		const t = Math.max(0, Math.min(1, this.turning * (1 + ROLL.lag) - (bone / (SPINE - 1)) * ROLL.lag));
-		return half * (ease(t) + (this.lying === 'home' ? 1 : 0));
+		return half * (1 + ease(t));
 	}
 
 	public dispose() {

@@ -4,11 +4,11 @@ import type { SplitText } from 'gsap/SplitText';
 import { onBeforeUnmount, useTemplateRef } from 'vue';
 
 import { reducedMotion } from '#utils/device.ts';
-import { writeWords } from '#utils/pondWords.ts';
+import { writeOn } from '#utils/pondWords.ts';
 
 import { useArrival } from '#composables/useArrival.ts';
 
-/** A few words over the water : their lines rise one after the other as they come in sight */
+/** A few words, or tags, over the water : they come one after the other (`writeOn`) as they are in sight */
 const { delay = 0, ready = true } = defineProps<{
 	/** After how long they come, once in sight (s) */
 	delay?: number;
@@ -25,7 +25,7 @@ useArrival(
 	(root) => {
 		if (!reducedMotion()) {
 			timeline = gsap.timeline();
-			split = writeWords(timeline, root.children, delay);
+			split = writeOn(timeline, root, delay);
 		}
 		root.classList.add('is-here');
 	}
@@ -42,8 +42,6 @@ onBeforeUnmount(() => {
 
 <style lang="scss" scoped>
 .pond-words {
-	@include pond-words;
-
 	visibility: hidden;
 
 	&.is-here {

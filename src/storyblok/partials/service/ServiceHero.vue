@@ -3,12 +3,14 @@ import { computed } from 'vue';
 
 import TextRuns from '#components/utils/TextRuns.vue';
 
+import { fitIn } from '#storyblok/helpers/pondPrints.ts';
 import type { ServicePageData } from '#storyblok/helpers/servicePage.ts';
 import PondAfloat from '#storyblok/partials/pond/PondAfloat.vue';
 import PondNote from '#storyblok/partials/pond/PondNote.vue';
 import PondPrint from '#storyblok/partials/pond/PondPrint.vue';
 import PondWords from '#storyblok/partials/pond/PondWords.vue';
 import ServiceFormTag from '#storyblok/partials/service/ServiceFormTag.vue';
+import ServicePrice from '#storyblok/partials/service/ServicePrice.vue';
 
 /**
  * The first screen of a service, as a poster : its name written in the water (it goes by with the page), three prints
@@ -27,7 +29,7 @@ const LETTERS_A_LINE = 13;
 <template>
 	<section class="service-hero" data-scene="scrolls">
 		<PondWords :delay="0.9" :ready>
-			<p class="service-hero-kicker">{{ $t('service') }}</p>
+			<p class="service-hero-kicker" data-written>{{ $t('service') }}</p>
 		</PondWords>
 		<h1
 			class="service-hero-title"
@@ -46,28 +48,36 @@ const LETTERS_A_LINE = 13;
 				:key="print.file"
 				class="service-hero-print"
 				:class="index ? 'is-right' : 'is-left'"
+				:style="{ '--fit': fitIn(print) }"
 				:delay="0.75 + index * 0.12"
 				:ready
 			>
-				<PondPrint
-					:picture="print"
-					:href="print.href"
-					:ratio="0.8"
-					sizes="(max-width: 767px) 42vw, 18vw"
-					eager
-				/>
+				<PondPrint :picture="print" :href="print.href" sizes="(max-width: 767px) 42vw, 18vw" eager />
 			</PondAfloat>
-			<PondAfloat v-if="page.cover" class="service-hero-print is-cover" :delay="0.5" from="bottom" :ready>
-				<PondPrint
-					:picture="page.cover"
-					:href="page.cover.href"
-					:ratio="0.8"
-					sizes="(max-width: 767px) 56vw, 21vw"
-					eager
-				/>
+			<PondAfloat
+				v-if="page.cover"
+				class="service-hero-print is-cover"
+				:style="{ '--fit': fitIn(page.cover) }"
+				:delay="0.5"
+				from="bottom"
+				:ready
+			>
+				<PondPrint :picture="page.cover" :href="page.cover.href" sizes="(max-width: 767px) 56vw, 21vw" eager />
 			</PondAfloat>
 			<PondAfloat class="service-hero-label" :delay="1.2" :ready>
-				<PondNote :title="page.from.price" :text="page.from.text">
+				<PondNote>
+					<template #words>
+						<p v-if="page.from.price" class="service-hero-price">
+							<span class="service-hero-from" data-written>{{ $t('serviceFrom') }}</span>
+							<span data-written><ServicePrice :price="page.from.price" /></span>
+						</p>
+						<dl class="service-hero-facts">
+							<div v-for="{ label, value } in page.from.facts" :key="label" data-rule>
+								<dt data-written>{{ label }}</dt>
+								<dd data-written>{{ value }}</dd>
+							</div>
+						</dl>
+					</template>
 					<template v-if="page.booking" #tag>
 						<ServiceFormTag :link="page.booking" :text="$t('serviceBook')" />
 					</template>
@@ -121,7 +131,7 @@ const LETTERS_A_LINE = 13;
 
 .service-hero-print {
 	flex: none;
-	width: calc(232 * var(--u));
+	width: calc(232 * var(--u) * var(--fit));
 
 	&.is-left {
 		--turn: -7deg;
@@ -137,7 +147,7 @@ const LETTERS_A_LINE = 13;
 
 		z-index: 1;
 		order: 1;
-		width: calc(276 * var(--u));
+		width: calc(276 * var(--u) * var(--fit));
 	}
 
 	&.is-right {
@@ -154,28 +164,59 @@ const LETTERS_A_LINE = 13;
 	--turn: 3deg;
 	--x: 1;
 	--pace: 11s;
+	--wide: max(262px, 296 * var(--u));
 
+	// (over the foot of the print it lies on)
 	position: absolute;
-	top: calc(70 * var(--u));
-	left: min(50% + 272 * var(--u), 100% - max(226px, 252 * var(--u)) - 20px);
+	top: calc(184 * var(--u));
+	left: min(50% + 262 * var(--u), 100% - var(--wide) - 20px);
 	z-index: 2;
-	width: max(226px, 252 * var(--u));
+	width: var(--wide);
 
 	:deep(.pond-note) {
-		padding-bottom: 40px;
-	}
-
-	:deep(.pond-note-title) {
-		margin-bottom: 8px;
-		font-size: max(28px, 30 * var(--u));
-	}
-
-	:deep(.pond-note-text) {
-		@include roobert-16;
+		padding: max(20px, 22 * var(--u)) max(22px, 26 * var(--u)) max(26px, 28 * var(--u));
 	}
 }
 
-// (on the other side of the prints, lower)
+.service-hero-price {
+	@include label-price;
+
+	gap: 0.24em;
+	margin: 0 0 max(12px, 14 * var(--u));
+}
+
+.service-hero-from {
+	font-size: 0.58em;
+	font-style: italic;
+	letter-spacing: 0;
+}
+
+.service-hero-facts {
+	@include roobert-16;
+
+	margin: 0;
+
+	div {
+		@include drawn-rule;
+
+		display: flex;
+		gap: 16px;
+		align-items: baseline;
+		justify-content: space-between;
+		padding: 9px 0;
+	}
+
+	dt {
+		color: $mute;
+	}
+
+	dd {
+		margin: 0;
+		text-align: right;
+	}
+}
+
+// (on the other side of the prints)
 .service-hero-about {
 	--turn: -3deg;
 	--x: -1;
@@ -215,14 +256,14 @@ const LETTERS_A_LINE = 13;
 	}
 
 	.service-hero-print {
-		width: 44vw;
+		width: calc(44vw * var(--fit));
 
 		&.is-left {
 			margin: 46px -9vw 0 0;
 		}
 
 		&.is-cover {
-			width: 52vw;
+			width: calc(52vw * var(--fit));
 		}
 
 		&.is-right {
@@ -239,10 +280,11 @@ const LETTERS_A_LINE = 13;
 	}
 
 	.service-hero-label {
+		--wide: 276px;
+
 		top: calc(100% - 46px);
 		left: 50%;
-		width: 250px;
-		margin-left: -125px;
+		margin-left: -138px;
 	}
 }
 </style>

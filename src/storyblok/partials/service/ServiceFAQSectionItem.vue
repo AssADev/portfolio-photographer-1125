@@ -14,11 +14,11 @@ const isToggled = ref(false);
 </script>
 
 <template>
-	<div class="service-question" :class="{ 'is-open': isToggled }">
+	<div class="service-question" data-rule :class="{ 'is-open': isToggled }">
 		<h4 class="service-question-title">
 			<button type="button" :aria-expanded="isToggled" :aria-controls="id" @click="isToggled = !isToggled">
-				<span>{{ blok.question }}</span>
-				<IconPlusMinus :active="isToggled" aria-hidden="true" />
+				<span data-written>{{ blok.question }}</span>
+				<IconPlusMinus :active="isToggled" aria-hidden="true" data-unrolled />
 			</button>
 		</h4>
 		<div :id class="service-question-answer" :inert="!isToggled">
@@ -31,10 +31,10 @@ const isToggled = ref(false);
 
 <style lang="scss" scoped>
 .service-question {
-	border-bottom: 1px solid rgba($ink, 0.14);
+	@include drawn-rule(100%);
 
 	&:last-child {
-		border-bottom: 0;
+		background: none;
 	}
 }
 
@@ -57,10 +57,6 @@ const isToggled = ref(false);
 		line-height: 1.15;
 		color: $ink;
 		text-align: left;
-	}
-
-	span {
-		text-wrap: pretty;
 	}
 
 	:deep(.partials-icon-plus-minus) {

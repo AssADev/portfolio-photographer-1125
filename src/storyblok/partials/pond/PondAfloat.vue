@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import gsap from 'gsap';
-import { onBeforeUnmount, provide, useTemplateRef, watch } from 'vue';
+import type { SplitText } from 'gsap/SplitText';
+import { onBeforeUnmount, useTemplateRef, watch } from 'vue';
 
-import { type Arrival, ON_ARRIVAL } from '#utils/afloat.ts';
+import { THROWN } from '#utils/afloat.ts';
 import { reducedMotion } from '#utils/device.ts';
+import { writeOn } from '#utils/pondWords.ts';
 
 import { useArrival } from '#composables/useArrival.ts';
 import { $waterLanding } from '#stores/pond.ts';
@@ -28,29 +30,25 @@ const {
 	from?: 'side' | 'top' | 'bottom' | 'under';
 	/** No longer, it goes off again, past the side it is nearest to */
 	shown?: boolean;
-	/** Thrown there rather than gliding : quicker, turning a lot, from higher or lower */
+	/** Thrown there rather than gliding : quicker, from lower (never higher : seen from what is over its scene) */
 	thrown?: boolean;
 }>();
 
 const rootRef = useTemplateRef<HTMLElement>('root');
 const sheetRef = useTemplateRef<HTMLElement>('sheet');
 let tween: gsap.core.Timeline | undefined;
+let written: SplitText | undefined;
 
 /** How long it glides (s), and when the water has it (a share of it) */
-const GLIDE = 1.9;
+const GLIDE = 1.6;
 const HELD = 0.5;
-/** Thrown : how long it glides (s), how much it turns (deg), from how much higher or lower (px) */
-const THROWN = 1.4;
-const SPIN = 105;
+/** Thrown : how much it turns (deg), from how much lower at most (px) */
+const SPIN = 16;
 const SKEW = 260;
 /** How long it takes to go off again (s) */
 const GOING = 0.62;
 /** When what is written on it begins to come (a share of it) */
-const WRITTEN = 0.34;
-
-/** What comes on it once it is there (a label's words) */
-const arrivals: Arrival[] = [];
-provide(ON_ARRIVAL, (arrival) => void arrivals.push(arrival));
+const WRITTEN = 0.14;
 
 /** Past the edge it comes from : how far from its place (px), and how much it is turned (deg) */
 const beyond = (sheet: HTMLElement) => {
@@ -62,7 +60,7 @@ const beyond = (sheet: HTMLElement) => {
 	const leaning = Number(getComputedStyle(sheet).getPropertyValue('--x'));
 	const side = Math.sign(Math.abs(off) > 0.04 ? off : leaning) || 1;
 	const x = side < 0 ? -(right + 60) : innerWidth - left + 60;
-	if (thrown) return { x: x + side * 120, y: gsap.utils.random(-SKEW, SKEW), rotation: side * SPIN };
+	if (thrown) return { x: x + side * 120, y: gsap.utils.random(0, SKEW), rotation: side * SPIN };
 	return { x, y: 46, rotation: side * 11 };
 };
 
@@ -103,6 +101,8 @@ const land = () => {
 	gsap.killTweensOf(sheet);
 	if (gone && !isBack) gsap.set(sheet, { clearProps: 'transform' });
 	gone = false;
+	// (its photo ready to be painted : it never comes blank)
+	sheet.querySelectorAll('img').forEach((image) => void image.decode().catch(() => {}));
 	tween = gsap.timeline({ delay });
 	if (from === 'under') {
 		tween.set(sheet, { autoAlpha: 1 });
@@ -110,7 +110,8 @@ const land = () => {
 	}
 	// (across, along and round each at its own pace : a thing adrift, not one on a rail)
 	const glide = thrown ? THROWN : GLIDE;
-	if (!isBack) tween.set(sheet, { autoAlpha: 1, ...beyond(sheet) });
+	// (from past the edge as the page lies then : it may have gone by a good deal since)
+	if (!isBack) tween.call(() => void gsap.set(sheet, { autoAlpha: 1, ...beyond(sheet) }), undefined, 0);
 	tween
 		.to(sheet, { x: 0, duration: glide, ease: 'power3.out' }, 0)
 		.to(sheet, { y: 0, duration: glide, ease: from === 'side' && !thrown ? 'sine.inOut' : 'power3.out' }, 0)
@@ -126,7 +127,7 @@ const land = () => {
 		);
 	// (held level meanwhile : its lines are told apart by where their words lie on screen)
 	rootRef.value?.classList.add('is-level');
-	arrivals.forEach((arrival) => arrival(tween!, glide * WRITTEN));
+	if (!written) written = writeOn(tween, sheet, glide * WRITTEN);
 	rootRef.value?.classList.remove('is-level');
 };
 
@@ -144,6 +145,7 @@ watch(
 );
 onBeforeUnmount(() => {
 	tween?.kill();
+	written?.kill();
 	gsap.killTweensOf(sheetRef.value);
 });
 </script>

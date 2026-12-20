@@ -3,3 +3,18 @@
 	pointer-events: none;
 	opacity: 0;
 }
+
+// (its italics no higher than the line they are on : as high taken apart as put back together)
+[data-written] em,
+.service-voices-quote em {
+	line-height: 0;
+}
+
+// (never `text-wrap: pretty` on them : taken apart, they would not break at the same words)
+
+// The words coming on the pond (`pondWords`), each line behind its own edge : room round it for its letters' tails. Cut
+// this way it takes no room : the words do not move once their lines are put back together
+.pond-words-mask {
+	overflow: visible !important;
+	clip-path: inset(-0.14em -0.1em -0.2em);
+}
