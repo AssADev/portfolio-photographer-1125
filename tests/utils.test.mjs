@@ -4,7 +4,7 @@ import { test } from 'node:test';
 
 import { answerFor, offerLine } from '#utils/booking.ts';
 import { escapeHtml } from '#utils/escapeHtml.ts';
-import { formatDateForSubmission } from '#utils/formatDate.ts';
+import { fieldDate, formatDateForSubmission, parseFieldDate } from '#utils/formatDate.ts';
 import { heldRuns, starredRuns } from '#utils/richTextRuns.ts';
 import { assetSize } from '#utils/storyblokImage.ts';
 
@@ -55,6 +55,13 @@ test('what a visitor types cannot become HTML', () => {
 
 test('the date sent by mail is the one picked', () => {
 	assert.match(formatDateForSubmission('2027-03-09T14:30', true), /0?9.*2027.*14.*30/);
+});
+
+test('the date of a session is written in full in the mail, a mistyped year is not read', () => {
+	assert.equal(formatDateForSubmission('2027-04-23T04:34', true), 'Vendredi 23 avril 2027 à 04h34');
+	assert.equal(formatDateForSubmission('2027-04-23'), 'Vendredi 23 avril 2027');
+	assert.equal(parseFieldDate('34444-04-23T04:34'), null);
+	assert.equal(fieldDate(parseFieldDate('2027-04-03T04:05'), true), '2027-04-03T04:05');
 });
 
 test("the size of a picture is read in its address, none when it isn't there", () => {

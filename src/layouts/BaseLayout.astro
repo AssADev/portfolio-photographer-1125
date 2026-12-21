@@ -115,8 +115,9 @@ setState('url', Astro.url);
 				if (!window.isSiteLoaded) {
 					document.documentElement.classList.add('is-site-loading');
 				}
-				// (a garden likely : the home's plain list of prints never shown, its pictures never loaded, unless it cannot run)
-				if ('gpu' in navigator) document.documentElement.classList.add('expects-garden');
+				// (the home's plain list of prints never shown, its pictures never loaded, unless the garden cannot run)
+				if ('gpu' in navigator || 'WebGL2RenderingContext' in window)
+					document.documentElement.classList.add('expects-garden');
 				if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 				window.scrollTo(0, 0);
 			})();

@@ -68,5 +68,6 @@
 	"serviceFor-couples-and-families": "Pour ceux que vous aimez",
 	"serviceFor-events": "Pour vos grands jours",
 	"serviceContactTitle": "Une *séance* ?",
-	"serviceContactText": "Dites-moi qui vous êtes et ce dont vous rêvez ; on construit la séance ensemble."
+	"serviceContactText": "Dites-moi qui vous êtes et ce dont vous rêvez ; on construit la séance ensemble.",
+	"formRuleMaxDate": "Cette date est trop lointaine : vérifiez l'année."
 }

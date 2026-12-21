@@ -1,10 +1,11 @@
 import { defineRule } from 'vee-validate';
 
+import { fieldDate, parseFieldDate } from '#utils/formatDate.ts';
 import { t } from '#utils/i18n.ts';
 
 type ValidatorFn = Parameters<typeof defineRule>[1];
 
-type FieldOptions = { error?: boolean; required?: boolean; min?: string };
+type FieldOptions = { error?: boolean; required?: boolean; min?: string; max?: string };
 
 // Validators :
 export const is =
@@ -26,16 +27,22 @@ export const email: ValidatorFn = (val: unknown, p, ctx) => {
 	);
 };
 
-const minDate: ValidatorFn = (val: unknown) => {
+/** A day kept free ahead : none is booked further (years) ; a mistyped year (« 34444 ») is past it too */
+const YEARS_AHEAD = 3;
+const lastDay = () => {
+	const day = new Date();
+	day.setFullYear(day.getFullYear() + YEARS_AHEAD);
+	return day;
+};
+
+const sessionDate: ValidatorFn = (val: unknown) => {
 	if (!val) return true;
-	const date = new Date(val as string);
+	const date = parseFieldDate(val as string);
 	const today = new Date();
 	today.setHours(0, 0, 0, 0);
 
-	// Check if it's a valid date :
-	if (isNaN(date.getTime())) return true;
-
-	if (date < today) return t('formRuleMinDate');
+	if (date && date < today) return t('formRuleMinDate');
+	if (!date || date > lastDay()) return t('formRuleMaxDate');
 	return true;
 };
 
@@ -54,13 +61,13 @@ export const url: ValidatorFn = (val: unknown) => {
 // Rules :
 defineRule('required', required);
 defineRule('email', email);
-defineRule('minDate', minDate);
+defineRule('sessionDate', sessionDate);
 defineRule('url', url);
 
 // Map to props :
 export const mapToProps = (
 	label: string | undefined = undefined,
-	{ error = true, required = false, min = undefined }: FieldOptions = {}
+	{ error = true, required = false, min = undefined, max = undefined }: FieldOptions = {}
 ) => ({
 	props: (state: { errors: string[] }) => {
 		const o: Record<string, unknown> = { label };
@@ -70,6 +77,8 @@ export const mapToProps = (
 			o.required = true;
 		}
 		if (min) o.min = min;
+		// (a year of four digits, no more : the browser's own field stops there)
+		if (max) o.max = max;
 		return o;
 	},
 	label
@@ -86,24 +95,20 @@ const defaultFieldConfig: Record<string, { validation?: string; options?: FieldO
 	message: { validation: 'required', options: { required: true }, autocomplete: 'off' },
 	services: { validation: 'required', options: { required: true }, autocomplete: 'off' },
 	date: {
-		validation: 'required|minDate',
+		validation: 'required|sessionDate',
 		options: {
 			required: true,
-			min: (() => {
-				const d = new Date();
-				return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-			})()
+			min: fieldDate(new Date()),
+			max: fieldDate(lastDay())
 		},
 		autocomplete: 'off'
 	},
 	datetime: {
-		validation: 'required|minDate',
+		validation: 'required|sessionDate',
 		options: {
 			required: true,
-			min: (() => {
-				const d = new Date();
-				return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-			})()
+			min: fieldDate(new Date(), true),
+			max: fieldDate(lastDay(), true)
 		},
 		autocomplete: 'off'
 	}

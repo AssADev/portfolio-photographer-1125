@@ -17,7 +17,17 @@ import {
 import { type DebugInfo, debugScenes } from '../utils/debug';
 import { isHandheld } from '../utils/device';
 import { Renderer } from './Renderer';
-import { CAMERA, FIELD, PATH, QUALITY_SETTINGS, type Quality, WIND, leastRatio, meadowRadius } from './config';
+import {
+	CAMERA,
+	FIELD,
+	PATH,
+	QUALITY_SETTINGS,
+	type Quality,
+	WIND,
+	finestRatio,
+	leastRatio,
+	meadowRadius
+} from './config';
 import { DUSK_TIME } from './dusk';
 import { isSmallGPU } from './gpu';
 import { type GardenItem, dwell } from './layout';
@@ -303,7 +313,7 @@ export class Garden {
 		this.reducedMotion = options.reducedMotion ?? false;
 		this.modest = this.quality === 'low' && isSmallGPU(options.gpu?.vendor);
 		const settings = QUALITY_SETTINGS[this.quality];
-		this.maxPixelRatio = Math.min(devicePixelRatio, settings.pixelRatio);
+		this.maxPixelRatio = finestRatio(settings.pixelRatio);
 		this.pixelRatio = this.maxPixelRatio;
 		// (its pixel ratio only)
 		this.pace = new Pace(

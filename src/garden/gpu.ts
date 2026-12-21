@@ -12,9 +12,14 @@ type GPUProbe =
 /** (long : a machine just woken takes seconds to give its GPU, and the loader waits) */
 const TIMEOUT = 12_000;
 
+const SOFTWARE = 'software';
+let bySoftware = false;
+/** No GPU draws here, the processor does (the browser's graphics acceleration switched off, or its driver missing) */
+export const drawnBySoftware = () => bySoftware;
+
 /** Those that draw far less in a frame than the others, by their maker */
 export const isSmallGPU = (vendor = '') =>
-	/intel|qualcomm|arm|img|imagination|samsung|mediatek|broadcom/.test(vendor.toLowerCase());
+	/software|intel|qualcomm|arm|img|imagination|samsung|mediatek|broadcom/.test(vendor.toLowerCase());
 
 /** Resolves once the page has been visible for `ms` : a tab opened in the background may get no adapter until shown */
 function visibleDelay(ms: number) {
@@ -77,24 +82,26 @@ async function probeWebGPU(): Promise<GPUProbe> {
 		: { ok: false, reason: 'device' };
 }
 
-/** WebGL 2 drawn by the GPU itself : by the processor alone (no GPU, or its use switched off), a frame takes a second */
+/** WebGL 2, even drawn by the processor alone (no GPU, or its use switched off) : slowly, coarser, but there */
 function probeWebGL(): GPUProbe {
-	const context = document.createElement('canvas').getContext('webgl2', { failIfMajorPerformanceCaveat: true });
+	const context = document.createElement('canvas').getContext('webgl2');
 	if (!context) return { ok: false, reason: 'no-webgl' };
 	const names = context.getExtension('WEBGL_debug_renderer_info');
 	const name = String(context.getParameter(names?.UNMASKED_RENDERER_WEBGL ?? context.RENDERER));
 	const drawsFields = !!context.getExtension('EXT_color_buffer_float');
 	context.getExtension('WEBGL_lose_context')?.loseContext();
-	if (/swiftshader|llvmpipe|softpipe|basic render/i.test(name)) return { ok: false, reason: 'software' };
 	if (!drawsFields) return { ok: false, reason: 'no-webgl' };
 	// (« Mali-G78 », « Adreno (TM) 660 » : phones that do not tell their maker)
-	const vendor = /mali/i.test(name)
-		? 'arm'
-		: /adreno/i.test(name)
-			? 'qualcomm'
-			: /powervr/i.test(name)
-				? 'img'
-				: name;
+	const vendor = /swiftshader|llvmpipe|softpipe|basic render/i.test(name)
+		? SOFTWARE
+		: /mali/i.test(name)
+			? 'arm'
+			: /adreno/i.test(name)
+				? 'qualcomm'
+				: /powervr/i.test(name)
+					? 'img'
+					: name;
+	bySoftware = vendor === SOFTWARE;
 	return { ok: true, device: null, vendor, architecture: '' };
 }
 

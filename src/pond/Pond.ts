@@ -26,7 +26,7 @@ import type { WaterTitle as Title } from '#stores/pond.ts';
 
 import { Renderer } from '../garden/Renderer';
 import { drawnInBackground } from '../garden/background';
-import { leastRatio } from '../garden/config';
+import { finestRatio, leastRatio } from '../garden/config';
 import { DUSK_TIME } from '../garden/dusk';
 import { isSmallGPU } from '../garden/gpu';
 import { Pace, remembered } from '../garden/pace';
@@ -193,8 +193,7 @@ export class Pond {
 			renderer,
 			{
 				level: () => this.sharpness,
-				least: () =>
-					Math.max(LEAST_SHARPNESS, leastRatio(Math.min(window.devicePixelRatio || 1, 2)) / this.finestRatio),
+				least: () => Math.max(LEAST_SHARPNESS, leastRatio(finestRatio(2)) / this.finestRatio),
 				finest: () => 1,
 				set: (sharpness) => this.sharpen(sharpness)
 			},
@@ -377,7 +376,7 @@ export class Pond {
 		this.width = Math.max(1, width);
 		this.height = Math.max(1, height);
 		// (never under the screen's own pixels : under them, all of it is blurred)
-		const finest = Math.min(window.devicePixelRatio || 1, 2);
+		const finest = finestRatio(2);
 		const least = leastRatio(finest);
 		this.finestRatio = Math.max(least, Math.min(finest, Math.sqrt(4.2e6 / (this.width * this.height))));
 		const ratio = Math.max(least, this.finestRatio * this.sharpness);

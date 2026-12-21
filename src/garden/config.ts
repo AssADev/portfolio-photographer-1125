@@ -1,4 +1,5 @@
 /** The garden's calibration. One world unit is 10 cm : a print is about one unit wide. */
+import { drawnBySoftware } from './gpu';
 
 export type Quality = 'high' | 'low';
 
@@ -30,6 +31,13 @@ export const QUALITY_SETTINGS = {
 	high: { ...TIERS.high, ...TUNING },
 	low: { ...TIERS.low, ...TUNING }
 } as const;
+
+/** Pixels drawn per CSS px where no GPU draws : blurred, but it moves */
+const SOFTWARE_RATIO = 0.5;
+
+/** The most pixels drawn per CSS px, on this screen, up to `most` */
+export const finestRatio = (most: number) =>
+	drawnBySoftware() ? SOFTWARE_RATIO : Math.min(window.devicePixelRatio || 1, most);
 
 /** The fewest pixels drawn per CSS px, out of `finest` : the screen's own, or on a dense screen 0.6 of its finest */
 export const leastRatio = (finest: number) => Math.min(finest, Math.max(1, finest * 0.6));

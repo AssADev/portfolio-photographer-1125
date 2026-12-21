@@ -1,3 +1,17 @@
+/** The date of a form's field (YYYY-MM-DD or YYYY-MM-DDTHH:mm), in the visitor's own time ; none if it can't be read */
+export const parseFieldDate = (value: string): Date | null => {
+	// (a day alone would be read in universal time : the day before, west of Greenwich)
+	const date = new Date(value.includes('T') ? value : `${value}T00:00`);
+	return isNaN(date.getTime()) ? null : date;
+};
+
+/** A date as a form's field writes it */
+export const fieldDate = (date: Date, withTime = false): string => {
+	const two = (value: number) => String(value).padStart(2, '0');
+	const day = `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
+	return withTime ? `${day}T${two(date.getHours())}:${two(date.getMinutes())}` : day;
+};
+
 /**
  * Format a date string to French format
  * @param dateString - ISO date string (YYYY-MM-DD or YYYY-MM-DDTHH:mm)
@@ -8,8 +22,8 @@ export const formatDateForSubmission = (dateString: string, includeTime: boolean
 	if (!dateString) return dateString;
 
 	const locale = 'fr-FR';
-	const date = new Date(dateString);
-	if (isNaN(date.getTime())) return dateString;
+	const date = parseFieldDate(dateString);
+	if (!date) return dateString;
 
 	// Format date part :
 	const dayName = date.toLocaleDateString(locale, { weekday: 'long' });

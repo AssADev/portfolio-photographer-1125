@@ -68,5 +68,6 @@
 	"serviceFor-couples-and-families": "For the ones you love",
 	"serviceFor-events": "For your big days",
 	"serviceContactTitle": "A *session*?",
-	"serviceContactText": "Tell me who you are and what you dream of; we shape the session together."
+	"serviceContactText": "Tell me who you are and what you dream of; we shape the session together.",
+	"formRuleMaxDate": "This date is too far ahead: check the year."
 }

@@ -211,6 +211,30 @@ test('the package can be taken off, its service kept', browser, async () => {
 	assert.ok(await evaluate(CHECKED), 'its service stays picked');
 });
 
+test('a year mistyped is refused, no message leaves with it', browser, async () => {
+	await open('/services/events');
+	await evaluate(`document.querySelectorAll('.service-offer-book')[1].click()`);
+	await until(`!!document.querySelector('form [name=datetime]')`, 'the form');
+	for (const [year, refused] of [
+		['34444', true],
+		[String(new Date().getFullYear() + 9), true],
+		[String(new Date().getFullYear() + 1), false]
+	]) {
+		await evaluate(`(() => {
+			const field = document.querySelector('form [name=datetime]');
+			field.value = '${year}-04-23T04:34';
+			field.dispatchEvent(new Event('input', { bubbles: true }));
+			field.dispatchEvent(new Event('change', { bubbles: true }));
+			document.querySelector('form .submit-cta').click();
+		})()`);
+		await until(
+			`/(trop lointaine|too far)/.test(document.querySelector('form').textContent) === ${refused}`,
+			`${year}, ${refused ? 'refused' : 'accepted'}`
+		);
+		assert.equal(await evaluate(`!!window.sent`), false);
+	}
+});
+
 test('a visit begun on the home comes back to it by the name in the corner', browser, async () => {
 	for (const [home, page] of [
 		['/', '/services/pets'],
