@@ -298,7 +298,8 @@ export class Garden {
 		private readonly renderer: Renderer,
 		private readonly options: GardenOptions
 	) {
-		this.quality = options.quality ?? detectQuality(options.gpu);
+		// (by WebGL its blades are sorted by the processor : fewer of them)
+		this.quality = options.quality ?? (renderer.webgl ? 'low' : detectQuality(options.gpu));
 		this.reducedMotion = options.reducedMotion ?? false;
 		this.modest = this.quality === 'low' && isSmallGPU(options.gpu?.vendor);
 		const settings = QUALITY_SETTINGS[this.quality];
@@ -348,7 +349,7 @@ export class Garden {
 			wind: this.wind
 		};
 		this.ground = new Ground(this.field.press);
-		this.grass = new Grass(inputs, settings.density, this.modest);
+		this.grass = new Grass(inputs, settings.density, this.modest, renderer.webgl);
 		this.leaves = new Litter('leaves', inputs);
 		this.flowers = new Litter('flowers', inputs, 1, this.quality === 'high');
 		this.snow = new Snow(inputs);
@@ -388,7 +389,7 @@ export class Garden {
 		debugScenes.add(this);
 	}
 
-	public static async create(canvas: HTMLCanvasElement, device: GPUDevice, options: GardenOptions) {
+	public static async create(canvas: HTMLCanvasElement, device: GPUDevice | null, options: GardenOptions) {
 		const renderer = new Renderer({ canvas, device });
 		await renderer.init();
 

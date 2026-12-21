@@ -5,7 +5,7 @@ import type { GardenPicture } from '../garden/layout';
 import { type Season, seasonOf } from '../garden/seasons';
 
 type GardenStore = {
-	/** The garden runs (WebGPU), or it couldn't : the pages show their plain fallback */
+	/** The garden runs (WebGPU, else WebGL), or it couldn't (no GPU at all) : the pages show their plain fallback */
 	status: 'idle' | 'loading' | 'ready' | 'unsupported';
 	/** The prints of the page showing the garden, or none : the garden sleeps */
 	items: GardenItem[] | null;

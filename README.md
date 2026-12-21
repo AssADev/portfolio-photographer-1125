@@ -66,6 +66,23 @@ npx pnpm storyblok login
 npx pnpm storyblok logout
 ```
 
+### Send the data
+
+```bash
+npm run sb:doctor  # the texts of the code, all translated ?
+npm run sb:save    # keeps a copy of the whole space in scripts/storyblok/space
+npm run sb:plan    # what the space lacks, nothing sent
+npm run sb:sync    # sends it, once confirmed
+```
+
+`STORYBLOK_OAUTH_TOKEN` : a personal access token (Storyblok, account settings). What is already in the space is never
+changed nor deleted. The texts are those of `src/assets/locales/local` ; once sent, Storyblok's go before the code's,
+from the next build on.
+
+To make the space again in an empty one : `sb:save`, then its `STORYBLOK_SPACE_ID` in `.env`, then `sb:sync` (blocks,
+texts, pages ; the pictures stay those of the first space). In the same space, `npm run sb:sync -- --restore` puts back
+what it has lost since the copy.
+
 ### Types
 
 ```bash

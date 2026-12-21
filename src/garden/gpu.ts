@@ -1,13 +1,16 @@
 /**
- * The WebGPU preflight, without three : a visitor whose browser can't run the garden never downloads it (the pages
- * show their plain fallback).
+ * The GPU's preflight, without three : WebGPU, else WebGL. Only a visitor with no GPU at all never downloads the scenes
+ * (the pages show their plain fallback).
  */
-type GPUUnsupportedReason = 'no-api' | 'compat-only' | 'no-adapter' | 'software' | 'device' | 'timeout';
+type GPUUnsupportedReason = 'no-api' | 'no-adapter' | 'software' | 'device' | 'timeout' | 'no-webgl';
 
+/** `device` : none, it draws by WebGL */
 type GPUProbe =
-	{ ok: true; device: GPUDevice; vendor: string; architecture: string } | { ok: false; reason: GPUUnsupportedReason };
+	| { ok: true; device: GPUDevice | null; vendor: string; architecture: string }
+	| { ok: false; reason: GPUUnsupportedReason };
 
-const TIMEOUT = 4000;
+/** (long : a machine just woken takes seconds to give its GPU, and the loader waits) */
+const TIMEOUT = 12_000;
 
 /** Those that draw far less in a frame than the others, by their maker */
 export const isSmallGPU = (vendor = '') =>
@@ -45,35 +48,67 @@ let probing: Promise<GPUProbe> | null = null;
  */
 const inPreloadFrame = () => import.meta.env.DEV && typeof window !== 'undefined' && window.self !== window.top;
 
-/**
- * A WebGPU core device (once per visit). Compatibility-only adapters (Android on GLES) and software ones are refused :
- * no storage buffers in the vertex stage there, and the lawn would crawl.
- */
-export function probeGPU(timeout = TIMEOUT): Promise<GPUProbe> {
-	if (!('gpu' in navigator) || !navigator.gpu || inPreloadFrame())
-		return Promise.resolve({ ok: false, reason: 'no-api' });
+/** WebGPU failed here once made (a shader refused, its device never coming) : WebGL from then on */
+let webglOnly = false;
+export const settleForWebGL = () => {
+	webglOnly = true;
+	probing = null;
+};
 
-	const probe = async (): Promise<GPUProbe> => {
-		const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null);
-		if (!adapter) {
-			const compat = await navigator.gpu
-				.requestAdapter({ featureLevel: 'compatibility' } as GPURequestAdapterOptions)
-				.catch(() => null);
-			return { ok: false, reason: compat ? 'compat-only' : 'no-adapter' };
-		}
-		if ((adapter.info as GPUAdapterInfo & { isFallbackAdapter?: boolean })?.isFallbackAdapter)
-			return { ok: false, reason: 'software' };
+/** A WebGPU core device. Compatibility-only adapters (Android on GLES) and software ones are left to WebGL */
+async function probeWebGPU(): Promise<GPUProbe> {
+	if (webglOnly || !('gpu' in navigator) || !navigator.gpu) return { ok: false, reason: 'no-api' };
+	const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null);
+	if (!adapter) return { ok: false, reason: 'no-adapter' };
+	const info = adapter.info as (GPUAdapterInfo & { isFallbackAdapter?: boolean }) | undefined;
+	if (info?.isFallbackAdapter) return { ok: false, reason: 'software' };
 
-		const device = await adapter
+	// (all it can do, or else only what every device does : some refuse a feature they announce)
+	const device =
+		(await adapter
 			.requestDevice({ requiredFeatures: [...adapter.features] as GPUFeatureName[] })
-			.catch(() => null);
-		return device
-			? { ok: true, device, vendor: adapter.info?.vendor ?? '', architecture: adapter.info?.architecture ?? '' }
-			: { ok: false, reason: 'device' };
-	};
+			.catch(() => null)) ??
+		(await navigator.gpu
+			.requestAdapter({ powerPreference: 'high-performance' })
+			.then((again) => again?.requestDevice() ?? null)
+			.catch(() => null));
+	return device
+		? { ok: true, device, vendor: info?.vendor ?? '', architecture: info?.architecture ?? '' }
+		: { ok: false, reason: 'device' };
+}
 
+/** WebGL 2 drawn by the GPU itself : by the processor alone (no GPU, or its use switched off), a frame takes a second */
+function probeWebGL(): GPUProbe {
+	const context = document.createElement('canvas').getContext('webgl2', { failIfMajorPerformanceCaveat: true });
+	if (!context) return { ok: false, reason: 'no-webgl' };
+	const names = context.getExtension('WEBGL_debug_renderer_info');
+	const name = String(context.getParameter(names?.UNMASKED_RENDERER_WEBGL ?? context.RENDERER));
+	const drawsFields = !!context.getExtension('EXT_color_buffer_float');
+	context.getExtension('WEBGL_lose_context')?.loseContext();
+	if (/swiftshader|llvmpipe|softpipe|basic render/i.test(name)) return { ok: false, reason: 'software' };
+	if (!drawsFields) return { ok: false, reason: 'no-webgl' };
+	// (« Mali-G78 », « Adreno (TM) 660 » : phones that do not tell their maker)
+	const vendor = /mali/i.test(name)
+		? 'arm'
+		: /adreno/i.test(name)
+			? 'qualcomm'
+			: /powervr/i.test(name)
+				? 'img'
+				: name;
+	return { ok: true, device: null, vendor, architecture: '' };
+}
+
+/** What draws the scenes (once per visit) : WebGPU, or WebGL where it isn't to be had */
+export function probeGPU(timeout = TIMEOUT): Promise<GPUProbe> {
+	if (inPreloadFrame()) return Promise.resolve({ ok: false, reason: 'no-api' });
 	const expired = visibleDelay(timeout).then((): GPUProbe => ({ ok: false, reason: 'timeout' }));
-	return (probing ??= Promise.race([probe(), expired]));
+	return (probing ??= Promise.race([probeWebGPU(), expired]).then((probe) => {
+		if (probe.ok) return probe;
+		const webgl = probeWebGL();
+		// (`info` : seen from a visitor's console, why it is not WebGPU)
+		console.info(`[GPU] No WebGPU (${probe.reason}) :`, webgl.ok ? 'WebGL' : webgl.reason);
+		return webgl;
+	}));
 }
 
 /** So many losses `within` (ms) and it is let go of ; how long it is waited for, try after try (ms) */
@@ -84,8 +119,8 @@ let returning: Promise<GPUProbe> | null = null;
 
 /**
  * The device lost (the GPU restarted by the system, the browser's GPU process crashed) : another one, for both scenes,
- * a little later (the browser starts that process again first). None after a few losses in a row : it would only fail
- * again, and the browsers themselves give up WebGPU then
+ * a little later (the browser starts that process again first). WebGL after a few losses in a row, WebGPU would only
+ * fail again ; none if WebGL is lost as often
  */
 export function recoverGPU(): Promise<GPUProbe> {
 	return (recovering ??= (async () => {
@@ -93,7 +128,12 @@ export function recoverGPU(): Promise<GPUProbe> {
 		losses = [...losses.filter((at) => now - at < LOSSES.within), now];
 		let probe: GPUProbe = { ok: false, reason: 'device' };
 		probing = null;
-		if (losses.length > LOSSES.most) return probe;
+		if (losses.length > LOSSES.most) {
+			if (webglOnly) return probe;
+			losses = [];
+			settleForWebGL();
+			return probeGPU();
+		}
 		for (const wait of LOSSES.waits) {
 			await visibleDelay(wait);
 			probing = null;

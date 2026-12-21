@@ -107,6 +107,7 @@ export class Post {
 				const here = source.sample(uv).a;
 				const radius = this.unitPixels.mul(OCCLUSION.reach).div(here.max(0.5));
 				const covered = float(0).toVar();
+				const counted = float(0).toVar();
 				Loop(
 					{ start: int(0), end: int(TUNING.occlusionTaps ?? OCCLUSION.taps), type: 'int', condition: '<' },
 					({ i }) => {
@@ -118,6 +119,7 @@ export class Post {
 						const theta = k.mul(2.39996323);
 						const tap = source.sample(uv.add(vec2(cos(theta), sin(theta)).mul(r).mul(this.texel))).a;
 						const step = here.sub(tap);
+						counted.addAssign(step.greaterThan(OCCLUSION.aside * -0.7).select(1, 0));
 						covered.addAssign(
 							smoothstep(OCCLUSION.touching[0], OCCLUSION.touching[1], step).mul(
 								smoothstep(OCCLUSION.apart[1], OCCLUSION.apart[0], step)
@@ -126,11 +128,7 @@ export class Post {
 					}
 				);
 				const shade = float(1).sub(
-					covered
-						.div(TUNING.occlusionTaps ?? OCCLUSION.taps)
-						.mul(OCCLUSION.strength)
-						.mul(1.6)
-						.min(OCCLUSION.strength)
+					covered.div(counted.max(4)).mul(OCCLUSION.strength).mul(1.6).min(OCCLUSION.strength)
 				);
 				return vec4(shade, shade, shade, 1);
 			})(),

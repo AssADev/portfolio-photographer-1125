@@ -76,6 +76,8 @@ const chromePath = [
 let chrome;
 let evaluate;
 let open;
+/** Its visits from now on in a browser without WebGPU */
+let withoutWebGPU;
 
 const until = async (expression, what) => {
 	for (let i = 0; i < 100; i++) {
@@ -142,6 +144,7 @@ before(async () => {
 			};
 		}`
 	});
+	withoutWebGPU = () => send('Page.addScriptToEvaluateOnNewDocument', { source: 'delete Navigator.prototype.gpu;' });
 	open = async (path) => {
 		await send('Page.navigate', { url: SITE + path });
 		await wait(500);
@@ -206,4 +209,39 @@ test('the package can be taken off, its service kept', browser, async () => {
 	await evaluate(`document.querySelector('#site-contact .form-offer-remove').click()`);
 	await until(`!document.querySelector('.form-offer')`, 'the package taken off');
 	assert.ok(await evaluate(CHECKED), 'its service stays picked');
+});
+
+test('a visit begun on the home comes back to it by the name in the corner', browser, async () => {
+	for (const [home, page] of [
+		['/', '/services/pets'],
+		['/en', '/en/services/pets']
+	]) {
+		await open(home);
+		await evaluate(`(() => {
+			const link = document.createElement('a');
+			link.href = '${page}';
+			document.body.append(link);
+			link.click();
+			link.remove();
+		})()`);
+		await until(`location.pathname === '${page}' && !!document.querySelector('.service-pond')`, page);
+		await until(
+			`document.querySelector('.identity-cta').getAttribute('href') === '${home}'`,
+			'the link to the home'
+		);
+		await evaluate(`document.querySelector('.identity-cta').click()`);
+		await until(`location.pathname === '${home}'`, `${home}, from ${page}`);
+	}
+});
+
+// (the last one : WebGPU stays off after it)
+test('without WebGPU, the garden still grows, by WebGL', browser, async (context) => {
+	await withoutWebGPU();
+	await open('/');
+	assert.equal(await evaluate(`'gpu' in navigator`), false);
+	const drawn = await evaluate(
+		`!!document.createElement('canvas').getContext('webgl2', { failIfMajorPerformanceCaveat: true })`
+	);
+	if (!drawn) return context.skip('no graphics card here');
+	await until(`document.body.classList.contains('has-garden')`, 'the garden');
 });

@@ -128,6 +128,7 @@ const activeDrawer = computed(() => {
 	return null;
 });
 
+// (a link from the first page on, even the home where it leads nowhere : the header stays from page to page)
 const identityTo = homePath(language);
 
 const isHome = computed(() => {
@@ -482,6 +483,7 @@ onUnmounted(() => {
 		<GardenControls />
 		<div ref="container" class="header-container">
 			<Button
+				is="a"
 				v-animate="{ type: 'reveal-header-identity', options: { delay: 0 } }"
 				:to="isHome ? undefined : identityTo"
 				class="identity-cta"

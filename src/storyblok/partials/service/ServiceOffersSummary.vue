@@ -99,6 +99,7 @@ onBeforeUnmount(() => {
 							:key="offer.id"
 							scope="col"
 							:style="{ '--column': index + 1 }"
+							:class="{ 'is-popular': offer.isPopular }"
 						>
 							<span class="service-summary-rise">
 								<em class="service-summary-offer">{{ offer.title }}</em>
@@ -126,7 +127,12 @@ onBeforeUnmount(() => {
 							<span class="service-summary-rise">{{ row.label }}</span>
 						</th>
 						<template v-if="row.values">
-							<td v-for="(value, index) in row.values" :key="index" :style="{ '--column': index + 1 }">
+							<td
+								v-for="(value, index) in row.values"
+								:key="index"
+								:class="{ 'is-popular': offers[index].isPopular }"
+								:style="{ '--column': index + 1 }"
+							>
 								<span class="service-summary-rise">{{ value }}</span>
 							</td>
 						</template>
@@ -311,17 +317,20 @@ onBeforeUnmount(() => {
 	table-layout: fixed;
 	border-collapse: collapse;
 
-	// (the line over it : drawn from one edge to the other)
+	// (the line over it, and the tint of its column : drawn from one edge to the other)
 	td,
 	th {
 		--line: transparent;
+		--tint: transparent;
 
 		padding: 11px 8px;
 		overflow: hidden;
 		font-weight: 400;
 		vertical-align: middle;
 		text-align: center;
-		background: linear-gradient(var(--line), var(--line)) no-repeat 0 0 / 0 1px;
+		background:
+			linear-gradient(var(--line), var(--line)) no-repeat 0 0 / 0 1px,
+			linear-gradient(var(--tint), var(--tint)) no-repeat 0 0 / 100% 0;
 		transition: background-size var(--put-back);
 	}
 
@@ -329,6 +338,10 @@ onBeforeUnmount(() => {
 		width: 37%;
 		padding-left: 0;
 		text-align: left;
+	}
+
+	.is-popular {
+		--tint: #{$whiteChoco};
 	}
 
 	thead th {
@@ -384,7 +397,9 @@ onBeforeUnmount(() => {
 }
 
 .is-shown .service-summary-table :is(td, th) {
-	background-size: 100% 1px;
+	background-size:
+		100% 1px,
+		100% 100%;
 	transition: background-size 0.9s $power3InOut;
 	transition-delay: calc(0.25s + var(--row, 0) * 0.075s + var(--column, 0) * 0.07s);
 }

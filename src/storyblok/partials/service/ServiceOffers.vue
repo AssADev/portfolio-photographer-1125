@@ -53,7 +53,7 @@ const sideBySide = useMediaQuery('(width >= 1024px)');
 					:from="sideBySide && index === 1 ? 'bottom' : 'side'"
 					:ready
 				>
-					<article class="service-offer">
+					<article class="service-offer" :class="{ 'is-popular': offer.isPopular }">
 						<div class="service-offer-head">
 							<h3 class="service-offer-title" data-written>{{ offer.title }}</h3>
 							<p class="service-offer-text" data-written>{{ offer.text }}</p>
@@ -134,6 +134,10 @@ const sideBySide = useMediaQuery('(width >= 1024px)');
 	position: relative;
 	padding: max(26px, 32 * var(--u)) max(24px, 30 * var(--u)) max(24px, 30 * var(--u));
 	color: $ink;
+
+	&.is-popular {
+		@include museum-card(5px, $water-shadow, $whiteChoco);
+	}
 }
 
 .service-offer-head {

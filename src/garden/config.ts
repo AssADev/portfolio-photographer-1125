@@ -135,11 +135,18 @@ export const WIND = {
 } as const;
 
 /**
- * Contact shadows from the view's depth : where something lies over the lawn (a print, a leaf, a flower, a clump),
- * what is just under and around it is a little darker. Reach (units), the depth step that counts (units : nearer
- * than this is the same surface, farther is not touching), strength, taps
+ * Contact shadows from the view's depth : where something lies over the lawn (a print, a leaf, a clump), what is just
+ * under and around it is a little darker. Reach (units), the depth step that counts (units : nearer than this is the
+ * same surface, farther is not touching), how far behind the flowers are put to be left out of it (units), strength, taps
  */
-export const OCCLUSION = { reach: 0.22, touching: [0.008, 0.05], apart: [0.35, 0.9], strength: 0.74, taps: 16 } as const;
+export const OCCLUSION = {
+	reach: 0.22,
+	touching: [0.008, 0.05],
+	apart: [0.35, 0.9],
+	aside: 1.2,
+	strength: 0.74,
+	taps: 16
+} as const;
 
 export const FIELD = {
 	resolution: 448,

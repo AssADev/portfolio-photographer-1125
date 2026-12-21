@@ -35,8 +35,10 @@ const initials = computed(() => {
 	return [letters[0] ?? '', letters.at(-1) ?? ''];
 });
 
-// Never more than this (a slow picture, a third party script, a garden that can't start) :
+// Never more than this (a slow picture, a third party script) ; the garden has longer, however slow its GPU is to come :
+// it is what one comes to see
 const MAX_LOADING_DURATION = 7000;
+const MAX_GARDEN_DURATION = 25_000;
 /** The bar is seen filling for at least this long once it has set off (ms) */
 const MINIMUM = 1700;
 /** How far past the print's edge its initials are cut out (px) : they go under it a frame early, never show over it */
@@ -362,7 +364,7 @@ const whenGardenSettled = () =>
 			const { items, status, primed } = $garden.get();
 			return !items?.length || (status === 'ready' && primed) || status === 'unsupported' ? true : null;
 		},
-		MAX_LOADING_DURATION,
+		MAX_GARDEN_DURATION,
 		true
 	);
 
@@ -398,7 +400,7 @@ onMounted(() => {
 		started = true;
 		requestAnimationFrame(() => requestAnimationFrame(animateOut));
 	};
-	timeout = setTimeout(start, MAX_LOADING_DURATION + 9000);
+	timeout = setTimeout(start, MAX_LOADING_DURATION + MAX_GARDEN_DURATION);
 
 	void Promise.all([whenLoaded(), whenFilled]).then(whenGardenSettled).then(start);
 });

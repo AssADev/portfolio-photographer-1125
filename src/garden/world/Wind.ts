@@ -1,27 +1,22 @@
 import {
 	Fn,
-	If,
-	computeKernel,
-	Return,
 	cos,
 	float,
 	floor,
-	globalId,
 	ivec2,
 	max,
 	mix,
 	mod,
+	screenCoordinate,
 	sin,
 	smoothstep,
 	texture,
 	textureLoad,
-	textureStore,
 	uniform,
-	uvec2,
 	vec2,
 	vec4
 } from 'three/tsl';
-import { HalfFloatType, LinearFilter, RepeatWrapping, StorageTexture, Vector2, type ComputeNode, type Renderer } from 'three/webgpu';
+import { HalfFloatType, LinearFilter, NodeMaterial, QuadMesh, RenderTarget, RepeatWrapping, Vector2, type Renderer } from 'three/webgpu';
 
 import { WIND } from '../config';
 import { type Vec2, type Vec4, noise, u } from '../shared';
@@ -33,12 +28,14 @@ const ACROSS = 140;
 /**
  * The wind over the lawn : gusts, broad patches of stronger wind, travelling down the wind across the grass, a slow
  * swirl turning them a little. Each texel holds how far the grass there is bent and how fast it moves : a spring,
- * pushed down by a gust, rising back when it has passed, a little past upright, never flapping to and fro. Computed on
- * the GPU, read by the blades (and what stands among them).
+ * pushed down by a gust, rising back when it has passed, a little past upright, never flapping to and fro. Drawn,
+ * a pass a frame (no compute pass : WebGL has none), read by the blades (and what stands among them).
  */
 export class Wind {
-	private readonly targets: [StorageTexture, StorageTexture];
-	private readonly kernels: [ComputeNode, ComputeNode];
+	private readonly targets: [RenderTarget, RenderTarget];
+	private readonly quad: QuadMesh;
+	/** The frame before, read by the next */
+	private readonly before;
 	private readonly state;
 	private readonly cell = uniform(0.2);
 	private readonly center = uniform(new Vector2());
@@ -48,17 +45,23 @@ export class Wind {
 	private flip = 0;
 
 	constructor() {
-		const make = () => {
-			const target = new StorageTexture(SIZE, SIZE);
-			target.type = HalfFloatType;
-			target.wrapS = target.wrapT = RepeatWrapping;
-			target.minFilter = target.magFilter = LinearFilter;
-			target.generateMipmaps = false;
-			return target;
-		};
+		const make = () =>
+			new RenderTarget(SIZE, SIZE, {
+				type: HalfFloatType,
+				wrapS: RepeatWrapping,
+				wrapT: RepeatWrapping,
+				minFilter: LinearFilter,
+				magFilter: LinearFilter,
+				generateMipmaps: false,
+				depthBuffer: false
+			});
 		this.targets = [make(), make()];
-		this.kernels = [this.kernel(this.targets[0], this.targets[1]), this.kernel(this.targets[1], this.targets[0])];
-		this.state = texture(this.targets[0]);
+		this.before = texture(this.targets[0].texture);
+		this.state = texture(this.targets[0].texture);
+		const material = new NodeMaterial();
+		material.depthTest = material.depthWrite = false;
+		material.fragmentNode = this.stepped();
+		this.quad = new QuadMesh(material);
 	}
 
 	/** A frame : the window it follows (the fields'), how long since the last */
@@ -71,9 +74,13 @@ export class Wind {
 		const middleZ = u.fieldOrigin.value.y + size.y / 2;
 		this.center.value.set(Math.round(middleX / cell) * cell, Math.round(middleZ / cell) * cell);
 		this.delta.value = Math.min(delta, 1 / 30);
-		renderer.compute(this.kernels[this.flip]);
+		this.before.value = this.targets[this.flip].texture;
+		const target = renderer.getRenderTarget();
+		renderer.setRenderTarget(this.targets[1 - this.flip]);
+		this.quad.render(renderer);
+		renderer.setRenderTarget(target);
 		this.flip = 1 - this.flip;
-		this.state.value = this.targets[this.flip];
+		this.state.value = this.targets[this.flip].texture;
 		this.settle.value = 0;
 	}
 
@@ -101,19 +108,16 @@ export class Wind {
 		return way.mul(gust.add(0.12).mul(u.windStrength)) as Vec2;
 	}
 
-	private kernel(read: StorageTexture, write: StorageTexture) {
+	private stepped() {
 		const omega = Math.PI * 2 * WIND.gustSpring;
-		const body = Fn(() => {
-			const id = uvec2(globalId.xy);
-			If(id.x.greaterThanEqual(SIZE).or(id.y.greaterThanEqual(SIZE)), () => {
-				Return();
-			});
+		return Fn(() => {
+			const id = floor(screenCoordinate.xy).toVar();
 			// (each texel keeps its place on the ground : the grid wraps round as the window moves)
 			const origin = this.center.sub(this.cell.mul(SIZE / 2));
-			const offset = mod(vec2(id).sub(floor(origin.div(this.cell))).add(SIZE * 4), SIZE);
+			const offset = mod(id.sub(floor(origin.div(this.cell))).add(SIZE * 4), SIZE);
 			const world = origin.add(offset.add(0.5).mul(this.cell)) as Vec2;
 			const target = this.push(world);
-			const now = textureLoad(read, ivec2(id)) as unknown as Vec4;
+			const now = textureLoad(this.before, ivec2(id)) as unknown as Vec4;
 			const bend = now.xy;
 			const speed = now.zw;
 			// A spring, damped : bent by the gust, rising back once it has passed
@@ -126,14 +130,12 @@ export class Wind {
 			const fresh = max(smoothstep(0.86, 0.97, max(edge.x, edge.y)), this.settle);
 			const outBend = mix(nextBend, target, fresh);
 			const outSpeed = mix(nextSpeed, vec2(0), fresh);
-			textureStore(write, ivec2(id), vec4(outBend, outSpeed)).toWriteOnly();
-		});
-		const kernel = computeKernel(body(), [8, 8, 1]);
-		(kernel as unknown as { dispatchSize: number[] }).dispatchSize = [Math.ceil(SIZE / 8), Math.ceil(SIZE / 8), 1];
-		return kernel;
+			return vec4(outBend, outSpeed);
+		})();
 	}
 
 	public dispose() {
 		this.targets.forEach((target) => target.dispose());
+		(this.quad.material as NodeMaterial).dispose();
 	}
 }

@@ -41,6 +41,8 @@ export type ServiceOffer = {
 	text: string;
 	price: string;
 	duration: string;
+	/** The most picked : on cream, nothing more */
+	isPopular: boolean;
 	items: string[];
 };
 /** A part of the summary : its rows, each with a value by offer, the same for all (`same`), or none */
@@ -77,11 +79,6 @@ export type ServicePageData = {
 /** How many prints lie on either side of the cover, and around the last label */
 const SIDES = 2;
 const SOUVENIRS = 6;
-/** What an event costs past its time, what the other options do (€) */
-const HOUR_MORE = '60€';
-const PHOTO_MORE = '8€';
-const PHOTOS_MORE = '35€';
-const ALL_BLACK_AND_WHITE = '+25%';
 
 /** « est-elle » never cut at its hyphen */
 const keepHyphens = (text: string) => text.replace(/(?<=\p{L})-(?=\p{L})/gu, '-\u2060');
@@ -128,6 +125,7 @@ const toOffer = (offer: StoryblokServiceOffer, language: string): ServiceOffer =
 	text: offer.description,
 	price: t('servicePrice', { price: offer.price }, language),
 	duration: lastingOf(Number(offer.duration), language),
+	isPopular: !!offer.isPopular,
 	items: [
 		Number(offer.numberOfEditedPhotos) > 0 && t('offersEditedPhotos', { n: offer.numberOfEditedPhotos }, language),
 		t('offersPrivateGallery', {}, language),
@@ -169,11 +167,16 @@ const toParts = (offers: StoryblokServiceOffer[], isEvents: boolean, language: s
 			title: say('offersComparisonTitleAdditionalServices'),
 			text: say('offersComparisonDescriptionAdditionalServices'),
 			rows: [
-				...(isEvents ? [{ label: say('offersComparisonAdditionalHour'), same: HOUR_MORE }] : []),
-				{ label: say('offersComparisonAdditionalPhoto'), same: PHOTO_MORE },
-				{ label: say('offersComparisonAdditionalPhotosPack'), same: PHOTOS_MORE },
+				...(isEvents ? [{ label: say('offersComparisonAdditionalHour'), same: say('offersHourPrice') }] : []),
+				{ label: say('offersComparisonAdditionalPhoto'), same: say('offersPhotoPrice') },
+				{ label: say('offersComparisonAdditionalPhotosPack'), same: say('offersPhotosPackPrice') },
 				...(hasBlackAndWhite
-					? [{ label: say('offersComparisonAllBlackAndWhitePhotos'), same: ALL_BLACK_AND_WHITE }]
+					? [
+							{
+								label: say('offersComparisonAllBlackAndWhitePhotos'),
+								same: say('offersAllBlackAndWhitePrice')
+							}
+						]
 					: [])
 			]
 		},

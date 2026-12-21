@@ -32,7 +32,7 @@ import {
 } from 'three/tsl';
 import { DoubleSide, Mesh, NodeMaterial, Vector2 } from 'three/webgpu';
 
-import { WIND } from '../config';
+import { OCCLUSION, WIND } from '../config';
 import { SEASON_LOOKS, type Season } from '../seasons';
 import {
 	type Float,
@@ -651,11 +651,11 @@ export class Litter {
 		const chance = (seasonValue('flowers', after) as Float).mul(patches.mul(0.7).add(0.07));
 		// (closing slowly as the season turns, the new ones opening as slowly)
 		const turning = smoothstep(0.02, 0.9, bloom.sub(0.5).abs().mul(2));
-		// (there or not, whole : a share of chance made some flowers tiny, a peony the size of a daisy ; from the very
-		// threshold its neighbours keep clear of it at, never one sitting in another)
-		const present = smoothstep(FLOWER_THRESHOLD, FLOWER_THRESHOLD + 0.06, chance.sub(random(3).mul(0.85)))
-			.mul(smoothstep(0.72, 0.46, press.r))
-			.mul(smoothstep(0.2, 0.03, snowAt(seed, share)))
+		// (there or not, whole : any share kept for good, by its chance, a print near it or the snow's edge, left a sprig of
+		// lavender the size of a daisy. The print's and the snow's are only as wide as it takes to close it as they come)
+		const present = step(FLOWER_THRESHOLD, chance.sub(random(3).mul(0.85)))
+			.mul(smoothstep(0.6, 0.57, press.r))
+			.mul(smoothstep(0.12, 0.1, snowAt(seed, share)))
 			.mul(inside)
 			.mul(turning)
 			.mul(smoothstep(0, 0.22, u.lawnLife.mul(1.5).sub(random(19).mul(0.7))));
@@ -827,8 +827,9 @@ export class Litter {
 			stood.position,
 			upright
 		);
+		/** Where the blades end under it */
+		const top = height.min(float(0.34).mul(mix(float(0.6), float(1), seasonValue('length', share) as Float)));
 		if (shadow) {
-			const top = height.min(float(0.34).mul(mix(float(0.6), float(1), seasonValue('length', share) as Float)));
 			// (on the blades nearest under it, not down on the lawn's top : seen from above at a slant, the gap between a
 			// flower and a shadow low beneath it reads as a stain far off it)
 			const canopy = mix(top, height, 0.85);
@@ -876,8 +877,12 @@ export class Litter {
 		const vAcross = varying(mix(vec3(cos(spin), 0, sin(spin).negate()), vec3(1, 0, 0), upright));
 		const vAlong = varying(mix(vec3(sin(spin), 0, cos(spin)), vec3(0, 1, 0), upright));
 
-		material.fragmentNode = Fn(() =>
-			output(
+		// (its distance given as well under the lawn, which the contact shade leaves out : it took the flower for a tall
+		// tuft, and spread a grey, blotched ring three times as wide around it. Its own shadow is enough)
+		const vAbove = varying(world.y.sub(top).max(0).add(OCCLUSION.aside));
+
+		material.fragmentNode = Fn(() => {
+			const painted = output(
 				paintedFlower(
 					floor(vSheet.add(0.5)),
 					vInCell as Vec2,
@@ -888,8 +893,9 @@ export class Litter {
 					vSunlit.mul(dapple(positionOf())),
 					vShade
 				)
-			)
-		)();
+			);
+			return vec4(painted.rgb, painted.a.add(vAbove));
+		})();
 	}
 }
 

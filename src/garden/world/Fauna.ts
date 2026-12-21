@@ -915,7 +915,7 @@ class Beds {
 		const bloom = attribute('bloom', 'vec4');
 		const more = attribute('bloomMore', 'vec4');
 		const foot = bloom.xz as Vec2;
-		const size = bloom.w.mul(smoothstep(0.2, 0.03, snowAt(foot, seasonShare(foot)))).mul(lawnAt(foot)) as Float;
+		const size = bloom.w.mul(smoothstep(0.12, 0.1, snowAt(foot, seasonShare(foot)))).mul(lawnAt(foot)) as Float;
 		const shown = smoothstep(0.015, 0.05, size).mul(
 			float(1).sub((attribute('bloomStand', 'float') as Float).abs())
 		);
@@ -950,7 +950,7 @@ class Beds {
 		// (none on the snow, as the meadow's own : winter's snow buries the ones it reaches ; none where the lawn has
 		// withdrawn either, going to another page : they leave with it, never left alone on the paper)
 		const foot = bloom.xz as Vec2;
-		const size = bloom.w.mul(smoothstep(0.2, 0.03, snowAt(foot, seasonShare(foot)))).mul(lawnAt(foot)) as Float;
+		const size = bloom.w.mul(smoothstep(0.12, 0.1, snowAt(foot, seasonShare(foot)))).mul(lawnAt(foot)) as Float;
 		const local = flat.mul(size);
 		const { tiltX, tiltZ, nod, sway } = this.lean(bloom, more);
 		const shape = attribute('bloomShape', 'vec2');

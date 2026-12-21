@@ -13,7 +13,7 @@ import { drawNoteInk, drawTagInk } from '../../garden/world/noteTexture';
 
 /**
  * The links of what lies in the garden : laid exactly over its prints, its labels and its tags (a projective transform
- * per frame), focusable ; their words, sharp ; and a plain list of prints when the garden can't run (no WebGPU, no
+ * per frame), focusable ; their words, sharp ; and a plain list of prints when the garden can't run (no GPU, no
  * JavaScript)
  */
 const { items, thumbnails, live } = defineProps<{

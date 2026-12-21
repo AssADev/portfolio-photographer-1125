@@ -2,7 +2,7 @@
 import { useStore } from '@nanostores/vue';
 import type { TransitionBeforePreparationEvent } from 'astro:transitions/client';
 import gsap from 'gsap';
-import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
 
 import { reducedMotion } from '#utils/device.ts';
 import { isOnLawn, isOnPond } from '#utils/homePath.ts';
@@ -14,7 +14,7 @@ import { $global } from '#stores/global.ts';
 import { $pondStatus, $pondWithdraws, $waterLanding, $waterTitle } from '#stores/pond.ts';
 import { $seamless } from '#stores/transit.ts';
 
-import { awaitGPU, probeGPU, recoverGPU } from '../../garden/gpu';
+import { awaitGPU, probeGPU, recoverGPU, settleForWebGL } from '../../garden/gpu';
 import { holdPaces, releasePaces } from '../../garden/paceHold';
 import type { Season } from '../../garden/seasons';
 import type { Pond } from '../../pond/Pond';
@@ -27,6 +27,8 @@ import { SHORE } from '../../pond/shore';
  * middle as the lawn spreads there : on the lawn's own round (`$lawnCircle`), frame by frame.
  */
 const canvas = useTemplateRef<HTMLCanvasElement>('canvas');
+/** Another canvas each time : one drawn on by WebGPU, or whose GPU was lost, can't be drawn on by WebGL */
+const canvasKey = ref(0);
 /**
  * Its height, as the garden's : the screen's with Safari's bar at its smallest (`100lvh`), so the bar growing or
  * shrinking never resizes it (the scene jumped by half the difference, as a page came in)
@@ -108,14 +110,27 @@ watch(
 );
 
 /** Made once, the first time a page asks for it : kept afterwards, stopped while it is not there */
-const ensure = () =>
+const ensure = (): Promise<Pond | null> =>
 	(creating ??= (async () => {
 		const gpu = await probeGPU();
 		if (!gpu.ok && $pondStatus.get() !== 'lost') $pondStatus.set('unsupported');
 		if (!gpu.ok || !canvas.value) return null;
 		const { Pond } = await import('../../pond/Pond');
 		if (!canvas.value) return null;
-		const created = await Pond.create(canvas.value, gpu.device, season.value, { reducedMotion: reducedMotion() });
+		const created = await Pond.create(canvas.value, gpu, season.value, {
+			reducedMotion: reducedMotion()
+		}).catch((error) => {
+			if (!gpu.device) throw error;
+			console.error('[Pond] It could not start by WebGPU', error);
+			return null;
+		});
+		if (!created) {
+			settleForWebGL();
+			canvasKey.value++;
+			await nextTick();
+			creating = null;
+			return ensure();
+		}
 		if (!canvas.value) {
 			created.dispose();
 			return null;
@@ -148,6 +163,7 @@ const ensure = () =>
  */
 const comeBack = async (lost: Pond) => {
 	recovering.value = active();
+	canvasKey.value++;
 	pond = null;
 	creating = null;
 	// (one scene giving way to the other : over)
@@ -447,7 +463,7 @@ onBeforeUnmount(() => {
 			'is-night': night
 		}"
 	>
-		<canvas ref="canvas" class="pond-canvas" aria-hidden="true" />
+		<canvas ref="canvas" :key="canvasKey" class="pond-canvas" aria-hidden="true" />
 	</div>
 </template>
 

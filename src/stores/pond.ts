@@ -25,7 +25,7 @@ export const $waterLanding = atom<{ left: number; top: number; width: number; he
 export const $pondWithdraws = atom(false);
 
 /**
- * Whether the pond runs, or couldn't (no WebGPU : its pages are read on their paper) ; `lost` : its GPU restarted, the
+ * Whether the pond runs, or couldn't (no GPU at all : its pages are read on their paper) ; `lost` : its GPU restarted, the
  * browser not giving it back yet, its pages read over a plain water until then
  */
 export const $pondStatus = atom<'idle' | 'ready' | 'lost' | 'unsupported'>('idle');

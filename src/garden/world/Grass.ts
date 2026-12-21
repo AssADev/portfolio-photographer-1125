@@ -38,8 +38,11 @@ import {
 	BufferGeometry,
 	type ComputeNode,
 	DoubleSide,
+	DynamicDrawUsage,
 	Group,
 	IndirectStorageBufferAttribute,
+	InstancedBufferAttribute,
+	InstancedBufferGeometry,
 	Mesh,
 	type Node,
 	NodeMaterial,
@@ -79,7 +82,7 @@ const MODEST_LODS = [4, 3, 2];
 const CAPACITY = 420_000;
 const triangles = (segments: number) => 2 * segments - 1;
 
-function createBlade(segments: number) {
+function createBlade(segments: number, geometry = new BufferGeometry()) {
 	const t: number[] = [];
 	const side: number[] = [];
 	const index: number[] = [];
@@ -94,7 +97,6 @@ function createBlade(segments: number) {
 	t.push(1);
 	side.push(0);
 
-	const geometry = new BufferGeometry();
 	geometry.setAttribute('position', new BufferAttribute(new Float32Array(t.length * 3), 3));
 	geometry.setAttribute('t', new BufferAttribute(new Float32Array(t), 1));
 	geometry.setAttribute('side', new BufferAttribute(new Float32Array(side), 1));
@@ -104,6 +106,19 @@ function createBlade(segments: number) {
 
 const SNOW_BLADES = 0.045;
 
+/** (`cellRandom` of the shaders, to the bit) */
+const randomAt = (x: number, z: number, salt: number) => {
+	const seed = Math.imul(x + 65536, 73856093) ^ Math.imul(z + 65536, 19349663);
+	const state = Math.imul(seed + Math.imul(salt, 83492791), 747796405) + 2891336453;
+	const word = Math.imul((state >>> ((state >>> 28) + 4)) ^ state, 277803737);
+	return (((word >>> 22) ^ word) >>> 0) / 2 ** 32;
+};
+/**
+ * By WebGL, how far the view turns or goes (its matrix's terms) before the blades worth drawing are sorted out again, and
+ * how many more than needed are kept meanwhile
+ */
+const SORTED = { within: 0.12, more: 0.03 };
+
 export type GroundInputs = {
 	press: RenderTarget;
 	trail: () => Texture;
@@ -112,7 +127,7 @@ export type GroundInputs = {
 	wind: Wind;
 };
 
-/** The lawn : a blade per cell of a grid fixed on the ground (the blades stay where they grow). A compute pass keeps those worth drawing, per level of detail, drawn indirectly. */
+/** The lawn : a blade per cell of a grid fixed on the ground (the blades stay where they grow). A compute pass keeps those worth drawing, per level of detail, drawn indirectly ; by WebGL, which has none, the processor does (`sort`). */
 export class Grass {
 	public readonly mesh = new Group();
 	private readonly cellSize = uniform(0.025);
@@ -130,11 +145,15 @@ export class Grass {
 	private readonly geometries: BufferGeometry[] = [];
 	/** Each reads its own list : a per-object uniform on a shared material read the first list */
 	private readonly materials: NodeMaterial[] = [];
+	/** By WebGL : the cells kept, a list per level of detail, and the view they were kept for */
+	private readonly lists: InstancedBufferAttribute[] = [];
+	private readonly sortedFor = { view: new Float32Array(16), cells: '' };
 
 	constructor(
 		private readonly inputs: GroundInputs,
 		density: number,
-		private readonly modest = false
+		private readonly modest = false,
+		private readonly webgl = false
 	) {
 		this.segments = modest ? MODEST_LODS : LODS;
 		this.drawArgs = new IndirectStorageBufferAttribute(
@@ -147,8 +166,14 @@ export class Grass {
 		[this.reset, this.cull] = this.culling();
 		this.mesh.name = 'Grass';
 		this.segments.forEach((segments, lod) => {
-			const geometry = createBlade(segments);
-			geometry.setIndirect(this.drawArgs, lod * 5 * 4);
+			const geometry = createBlade(segments, webgl ? new InstancedBufferGeometry() : undefined);
+			if (geometry instanceof InstancedBufferGeometry) {
+				const list = new InstancedBufferAttribute(new Uint32Array(CAPACITY), 1);
+				list.setUsage(DynamicDrawUsage);
+				this.lists.push(list);
+				geometry.setAttribute('cell', list);
+				geometry.instanceCount = 1;
+			} else geometry.setIndirect(this.drawArgs, lod * 5 * 4);
 			this.geometries.push(geometry);
 			const material = new NodeMaterial();
 			material.side = DoubleSide;
@@ -186,7 +211,71 @@ export class Grass {
 	}
 
 	public compute(renderer: Renderer) {
-		renderer.compute([this.reset, this.cull]);
+		if (this.webgl) this.sort();
+		else renderer.compute([this.reset, this.cull]);
+	}
+
+	/**
+	 * The culling, by the processor : the cells in view, thinned with the distance (the rest, under a sheet, under the snow,
+	 * where the lawn has not grown, is left out as it is drawn : `standing`). Only once the view has moved enough
+	 */
+	private sort() {
+		const view = u.viewProjection.value.elements;
+		const size = this.cellSize.value;
+		const columns = this.columns.value;
+		const { x: firstX, y: firstZ } = this.originCell.value;
+		const cells = `${size} ${columns} ${firstX} ${firstZ} ${this.cull.count}`;
+		const last = this.sortedFor;
+		if (cells === last.cells && view.every((term, i) => Math.abs(term - last.view[i]) < SORTED.within)) return;
+		last.cells = cells;
+		last.view.set(view);
+
+		const eye = u.eye.value;
+		const height = GRASS.length * 0.4;
+		const slack = GRASS.length * 1.6;
+		const lists = this.lists.map(({ array }) => array as Uint32Array);
+		const counts = lists.map(() => 0);
+		const rows = Math.floor((this.cull.count as number) / columns);
+		for (let row = 0; row < rows; row++) {
+			const z = (firstZ + row + 0.5) * size;
+			const clipX = view[4] * height + view[8] * z + view[12];
+			const clipY = view[5] * height + view[9] * z + view[13];
+			const clipW = view[7] * height + view[11] * z + view[15];
+			const away = (height - eye.y) ** 2 + (z - eye.z) ** 2;
+			for (let column = 0; column < columns; column++) {
+				const x = (firstX + column + 0.5) * size;
+				const w = clipW + view[3] * x;
+				const reach = w + slack * 3;
+				if (w < -slack || Math.abs(clipX + view[0] * x) > reach || Math.abs(clipY + view[1] * x) > reach)
+					continue;
+				const distance = Math.sqrt(away + (x - eye.x) ** 2);
+				if (distance > GRASS.near) {
+					const kept = Math.max((GRASS.near / distance) ** GRASS.falloff, GRASS.farShare) + SORTED.more;
+					if (randomAt(firstX + column, firstZ + row, 16) >= kept) continue;
+				}
+				// (the bounds dithered so that no line pops)
+				const far = distance * (randomAt(firstX + column, firstZ + row, 17) * 0.3 + 0.85);
+				const lod = far < GRASS.lodNear ? 0 : far < GRASS.lodFar ? 1 : 2;
+				lists[lod][counts[lod]++] = row * columns + column;
+			}
+		}
+		this.lists.forEach((list, lod) => {
+			(this.geometries[lod] as InstancedBufferGeometry).instanceCount = counts[lod];
+			this.mesh.children[lod].visible = counts[lod] > 0;
+			if (!counts[lod]) return;
+			list.clearUpdateRanges();
+			list.addUpdateRange(0, counts[lod]);
+			list.needsUpdate = true;
+		});
+	}
+
+	/** Deep under a sheet, or under the snow but for a few : no blade (1 : it stands, 0 : not) */
+	private standing(cell: Vec2, root: Vec2, press: Vec4, packed: Float) {
+		const clear = step(press.r, cellRandom(cell, 21).mul(0.06).add(1.92));
+		const deep = smoothstep(0.24, 0.6, snowAt(root, seasonShare(root)));
+		const keep = mix(float(1), float(SNOW_BLADES), deep).mul(float(1).sub(smoothstep(0.1, 0.4, packed).mul(deep)));
+		const poking = step(cellRandom(cell, 19), keep).max(float(1).sub(this.snowing));
+		return clear.mul(poking) as Float;
 	}
 
 	public dispose() {
@@ -277,8 +366,12 @@ export class Grass {
 		const t = attribute('t', 'float') as Float;
 		const side = attribute('side', 'float') as Float;
 
-		const visible = storage(this.visible, 'uint', CAPACITY * LODS.length).toReadOnly();
-		const { cell, root } = this.cellOf(visible.element(instanceIndex.add(uint(offset))));
+		const index = this.webgl
+			? (attribute('cell', 'uint') as unknown as Node<'uint'>)
+			: storage(this.visible, 'uint', CAPACITY * LODS.length)
+					.toReadOnly()
+					.element(instanceIndex.add(uint(offset)));
+		const { cell, root } = this.cellOf(index);
 		const random = (salt: number) => cellRandom(cell, salt);
 
 		const coord = fieldUV(root);
@@ -403,7 +496,12 @@ export class Grass {
 			.add(vec3(0, rise.mul(float(1).sub(flat.mul(0.55))).add(0.004), 0))
 			.add(toward.mul(reach))
 			.add(spread.mul(side.mul(width)));
-		material.positionNode = world;
+		// (by WebGL those that do not stand are folded into a point : nothing of them is drawn)
+		material.positionNode = this.webgl
+			? world.mul(
+					this.standing(cell as Vec2, root, press as unknown as Vec4, track as Float).mul(step(1e-4, grown))
+				)
+			: world;
 
 		const normal = normalize(cross(right, tangent));
 		const facing = select(dot(normal, cameraPosition.sub(world)).greaterThan(0), normal, normal.negate());

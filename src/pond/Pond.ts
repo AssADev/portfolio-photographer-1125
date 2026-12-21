@@ -188,12 +188,7 @@ export class Pond {
 	) {
 		renderer.toneMapping = NoToneMapping;
 		renderer.outputColorSpace = SRGBColorSpace;
-		renderer.onLost = () => {
-			if (this.lost) return;
-			this.lost = true;
-			this.stop();
-			this.onLost?.();
-		};
+		renderer.onLost = () => this.fail();
 		this.pace = new Pace(
 			renderer,
 			{
@@ -278,18 +273,18 @@ export class Pond {
 	 */
 	public static async create(
 		canvas: HTMLCanvasElement,
-		device: GPUDevice,
+		gpu: { device: GPUDevice | null; vendor: string },
 		season: Season = 'spring',
 		options: { reducedMotion?: boolean } = {}
 	) {
-		const renderer = new Renderer({ canvas, device, alpha: true });
+		const renderer = new Renderer({ canvas, device: gpu.device, alpha: true });
 		await renderer.init();
 		// (the garden's own : loaded once for both)
 		const [noise, canopy] = await Promise.all([
 			loadTiled(gardenImage('noise'), 4),
 			loadTiled(gardenImage('canopy'), 8)
 		]);
-		const pond = new Pond(renderer, { noise, canopy }, isSmallGPU(device.adapterInfo?.vendor));
+		const pond = new Pond(renderer, { noise, canopy }, isSmallGPU(gpu.vendor));
 		pond.reducedMotion = options.reducedMotion ?? false;
 		// (its plants grown kind after kind, a task each : on a slow machine, a long task would hold the page)
 		const later = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -657,14 +652,14 @@ export class Pond {
 	public async warm(whenQuiet?: () => Promise<void>) {
 		if (this.warming) return this.warming;
 		this.warming = (async () => {
-			const device = (this.renderer.backend as unknown as { device: GPUDevice }).device;
+			const device = (this.renderer.backend as unknown as { device?: GPUDevice }).device;
 			const making: Promise<unknown>[] = [];
 			const make = (draw: () => void) => void making.push(drawnInBackground(this.renderer, draw));
 			const settle = async () => {
 				// (hurried : all of them being made at once, a task each, waited for together at the end)
 				if (this.hurried) return sleep(0);
 				await Promise.all(making.splice(0));
-				await device.queue.onSubmittedWorkDone();
+				await device?.queue.onSubmittedWorkDone();
 				// (only while the visitor is still : a stutter as they move would be felt)
 				await whenQuiet?.();
 				await new Promise<void>((resolve) => {
@@ -742,7 +737,10 @@ export class Pond {
 				await settle();
 			}
 			await Promise.all(making);
-		})();
+		})().catch((error) => {
+			console.error('[Pond] Its shaders could not be made', error);
+			this.fail();
+		});
 		return this.warming;
 	}
 
@@ -763,7 +761,7 @@ export class Pond {
 		if (this.running || this.lost) return;
 		this.running = true;
 		this.last = performance.now();
-		void this.renderer.setAnimationLoop(this.frame);
+		void this.renderer.setAnimationLoop(this.draw);
 	}
 
 	public stop() {
@@ -786,7 +784,23 @@ export class Pond {
 		return this.halved;
 	}
 
-	private readonly frame = () => {
+	private fail() {
+		if (this.lost) return;
+		this.lost = true;
+		this.stop();
+		this.onLost?.();
+	}
+
+	private readonly draw = () => {
+		try {
+			this.frame();
+		} catch (error) {
+			console.error('[Pond]', error);
+			this.fail();
+		}
+	};
+
+	private frame() {
 		const now = performance.now();
 		const elapsed = (now - this.last) / 1000;
 		if (this.halved && elapsed < 1 / 40 && !this.resized) return;
@@ -896,7 +910,7 @@ export class Pond {
 		);
 		// (always through its pass : one set of shaders, made beforehand, whether the frost or the shore's round is on or not)
 		this.post.render();
-	};
+	}
 
 	private sharpen(sharpness: number) {
 		this.sharpness = sharpness;

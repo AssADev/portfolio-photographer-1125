@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useStore } from '@nanostores/vue';
 import { type TransitionBeforePreparationEvent, navigate } from 'astro:transitions/client';
-import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 
 import { reducedMotion } from '#utils/device.ts';
 import { cancelFlight, flying, landFlightOn, rectPoints, reshape, startFlight, wearLook } from '#utils/flight.ts';
@@ -17,17 +17,19 @@ import { $seamless } from '#stores/transit.ts';
 
 import type { Garden, GardenItem } from '../../garden/Garden';
 import { PRINT } from '../../garden/config';
-import { awaitGPU, probeGPU, recoverGPU } from '../../garden/gpu';
+import { awaitGPU, probeGPU, recoverGPU, settleForWebGL } from '../../garden/gpu';
 import { unitToQuad } from '../../garden/quad';
 
 /**
  * The garden's canvas : one for the whole visit, under the pages (it lives outside `#app`, so it survives the
  * navigations). It wakes up when a page gives it prints (the home : its lawn) or lies on its paper (a project : the
  * lawn is gone, the pointer draws a little of it as it moves), and sleeps, faded out, on the others. three.js is only
- * loaded the first time, and only where WebGPU runs.
+ * loaded the first time, and only where there is a GPU to draw by.
  */
 const garden = useStore($garden);
 const canvas = ref<HTMLCanvasElement | null>(null);
+/** Another canvas each time : one drawn on by WebGPU, or whose GPU was lost, can't be drawn on by WebGL */
+const canvasKey = ref(0);
 const instance = shallowRef<Garden | null>(null);
 const visible = ref(false);
 let creating: Promise<Garden | null> | null = null;
@@ -58,17 +60,17 @@ const covered = (items: GardenItem[]) => {
 	return items.map((item) => (covers[item.href] ? { ...item, ...covers[item.href] } : item));
 };
 
-const create = () =>
+const create = (): Promise<Garden | null> =>
 	(creating ??= (async () => {
 		if (!canvas.value) {
 			creating = null;
 			return null;
 		}
 		$garden.setKey('status', 'loading');
-		// WebGPU first, without three : without it, three is never downloaded
+		// The GPU first, without three : without it, three is never downloaded
 		const gpu = await probeGPU();
 		if (!gpu.ok) {
-			console.info('[Garden] No WebGPU here :', gpu.reason);
+			console.info('[Garden] No GPU here :', gpu.reason);
 			$garden.setKey('status', 'unsupported');
 			return null;
 		}
@@ -102,6 +104,13 @@ const create = () =>
 			return created;
 		} catch (error) {
 			console.error('[Garden] It could not start', error);
+			if (gpu.device) {
+				settleForWebGL();
+				canvasKey.value++;
+				await nextTick();
+				creating = null;
+				return create();
+			}
 			$garden.setKey('status', 'unsupported');
 			return null;
 		}
@@ -122,6 +131,7 @@ const warmUp = () => {
 /** The GPU lost (the system restarted it) : the garden is made again on another device, its scene set as a first time */
 const comeBack = async () => {
 	const lost = instance.value;
+	canvasKey.value++;
 	instance.value = null;
 	creating = null;
 	visible.value = false;
@@ -686,7 +696,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-	<canvas ref="canvas" class="garden" :class="{ 'is-visible': visible }" aria-hidden="true" />
+	<canvas ref="canvas" :key="canvasKey" class="garden" :class="{ 'is-visible': visible }" aria-hidden="true" />
 </template>
 
 <style lang="scss" scoped>

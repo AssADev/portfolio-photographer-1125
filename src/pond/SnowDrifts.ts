@@ -3,14 +3,11 @@ import {
 	Fn,
 	If,
 	Loop,
-	Return,
 	cameraPosition,
 	clamp,
-	computeKernel,
 	dot,
 	float,
 	floor,
-	globalId,
 	ivec2,
 	max,
 	mix,
@@ -20,14 +17,13 @@ import {
 	positionWorld,
 	pow,
 	saturate,
+	screenCoordinate,
 	select,
 	smoothstep,
 	texture,
 	textureLoad,
-	textureStore,
 	uniform,
 	uniformArray,
-	uvec2,
 	varying,
 	vec2,
 	vec3,
@@ -40,14 +36,15 @@ import {
 	Mesh,
 	NodeMaterial,
 	PlaneGeometry,
+	QuadMesh,
+	RenderTarget,
 	RepeatWrapping,
-	StorageTexture,
 	Vector2,
-	Vector4,
-	type ComputeNode,
-	type Renderer
+	Vector4
 } from 'three/webgpu';
 
+import { drawnInBackground } from '../garden/background';
+import type { Renderer } from '../garden/Renderer';
 import type { Float, Vec2, Vec3, Vec4 } from '../garden/shared';
 import type { WaterTitle } from './WaterTitle';
 
@@ -78,12 +75,14 @@ export class SnowDrifts {
 	private readonly extent = uniform(4);
 	private readonly cell = uniform(0.012);
 	private readonly center = uniform(new Vector2());
-	private readonly targets: [StorageTexture, StorageTexture];
-	private readonly kernels: [ComputeNode, ComputeNode];
+	private readonly targets: [RenderTarget, RenderTarget];
+	private readonly quad: QuadMesh;
+	/** The frame before, read by the next */
+	private readonly before;
 
-	/** Its kernels compiled beforehand, off the GPU's own thread */
+	/** The tracks' shader compiled beforehand, off the GPU's own thread */
 	public compile(renderer: Renderer) {
-		return renderer.compileComputeAsync(this.kernels);
+		return drawnInBackground(renderer, () => this.step(renderer));
 	}
 	private readonly strokes = uniformArray(
 		Array.from({ length: MAX_STROKES }, () => new Vector4()),
@@ -101,17 +100,23 @@ export class SnowDrifts {
 		/** The page's title, dug into the snow */
 		private readonly title: WaterTitle
 	) {
-		const make = () => {
-			const target = new StorageTexture(TRACK_SIZE, TRACK_SIZE);
-			target.type = HalfFloatType;
-			target.wrapS = target.wrapT = RepeatWrapping;
-			target.minFilter = target.magFilter = LinearFilter;
-			target.generateMipmaps = false;
-			return target;
-		};
+		const make = () =>
+			new RenderTarget(TRACK_SIZE, TRACK_SIZE, {
+				type: HalfFloatType,
+				wrapS: RepeatWrapping,
+				wrapT: RepeatWrapping,
+				minFilter: LinearFilter,
+				magFilter: LinearFilter,
+				generateMipmaps: false,
+				depthBuffer: false
+			});
 		this.targets = [make(), make()];
-		this.kernels = [this.kernel(this.targets[0], this.targets[1]), this.kernel(this.targets[1], this.targets[0])];
-		this.track = texture(this.targets[0]);
+		this.before = texture(this.targets[0].texture);
+		this.track = texture(this.targets[0].texture);
+		const tracks = new NodeMaterial();
+		tracks.depthTest = tracks.depthWrite = false;
+		tracks.fragmentNode = this.stepped();
+		this.quad = new QuadMesh(tracks);
 		this.mesh = new Mesh(new PlaneGeometry(1, 1, SEGMENTS, SEGMENTS), this.material());
 		this.mesh.frustumCulled = false;
 		this.mesh.name = 'Drifts';
@@ -154,9 +159,17 @@ export class SnowDrifts {
 		this.strokeCount.value = this.queued.length;
 		this.queued.length = 0;
 		this.reform.value = delta / TRACK_REFORM;
-		renderer.compute(this.kernels[this.flip]);
+		this.step(renderer);
+	}
+
+	private step(renderer: Renderer) {
+		this.before.value = this.targets[this.flip].texture;
+		const target = renderer.getRenderTarget();
+		renderer.setRenderTarget(this.targets[1 - this.flip]);
+		this.quad.render(renderer);
+		renderer.setRenderTarget(target);
 		this.flip = 1 - this.flip;
-		this.track.value = this.targets[this.flip];
+		this.track.value = this.targets[this.flip].texture;
 	}
 
 	/** The track (0 untouched, 1 packed down) at a world point (the thin snow on the ice reads it too) */
@@ -178,18 +191,15 @@ export class SnowDrifts {
 		return vec2(across(1.5, 1, 0).add(across(3.5, 1, 0)).mul(0.5), across(1.5, 0, 1).add(across(3.5, 0, 1)).mul(0.5)) as Vec2;
 	}
 
-	private kernel(read: StorageTexture, write: StorageTexture) {
+	private stepped() {
 		const size = TRACK_SIZE;
-		const body = Fn(() => {
-			const id = uvec2(globalId.xy);
-			If(id.x.greaterThanEqual(size).or(id.y.greaterThanEqual(size)), () => {
-				Return();
-			});
-			const now = textureLoad(read, ivec2(id)).r;
+		return Fn(() => {
+			const id = floor(screenCoordinate.xy).toVar();
+			const now = textureLoad(this.before, ivec2(id)).r;
 			const value = max(now.sub(this.reform), 0).toVar();
 			const cell = this.cell;
 			const origin = this.center.sub(cell.mul(size / 2));
-			const offset = mod(vec2(id).sub(floor(origin.div(cell))).add(size * 4), size).toVar();
+			const offset = mod(id.sub(floor(origin.div(cell))).add(size * 4), size).toVar();
 			const world = origin.add(offset.add(0.5).mul(cell)).toVar();
 			If(this.strokeCount.greaterThan(0), () => {
 				Loop(MAX_STROKES, ({ i }) => {
@@ -205,11 +215,8 @@ export class SnowDrifts {
 			// (the texels about to come in at the far side start clean)
 			const edge = offset.sub(size / 2).abs().div(size / 2);
 			value.mulAssign(float(1).sub(smoothstep(0.9, 0.98, max(edge.x, edge.y))));
-			textureStore(write, ivec2(id), vec4(value, 0, 0, 1)).toWriteOnly();
-		});
-		const kernel = computeKernel(body(), [8, 8, 1]);
-		(kernel as unknown as { dispatchSize: number[] }).dispatchSize = [Math.ceil(size / 8), Math.ceil(size / 8), 1];
-		return kernel;
+			return vec4(value, 0, 0, 1);
+		})();
 	}
 
 	private material() {
@@ -289,6 +296,7 @@ export class SnowDrifts {
 
 	public dispose() {
 		this.targets.forEach((target) => target.dispose());
+		(this.quad.material as NodeMaterial).dispose();
 		this.mesh.geometry.dispose();
 		(this.mesh.material as NodeMaterial).dispose();
 	}
