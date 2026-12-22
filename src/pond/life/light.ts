@@ -1,4 +1,4 @@
-import { cameraPosition, cross, dFdx, dFdy, dot, exp, float, floor, length, max, mix, normalize, positionWorld, pow, reflect, saturate, smoothstep, step, vec2, vec3 } from 'three/tsl';
+import { cameraPosition, cross, dFdx, dFdy, dot, exp, float, floor, length, max, min, mix, normalize, positionWorld, pow, reflect, saturate, select, smoothstep, step, vec2, vec3 } from 'three/tsl';
 import { AddEquation, CustomBlending, type NodeMaterial, OneFactor, OneMinusSrcAlphaFactor, SrcAlphaFactor } from 'three/webgpu';
 
 import type { Float, Vec2, Vec3 } from '../../garden/shared';
@@ -37,6 +37,27 @@ export const dabs = (p: Vec2, share: number, salt: number) => {
 	return cover;
 };
 
+/**
+ * A hide of small plates, no two alike, meeting in creases : how far `p` is from the middle of its own (`near`), from the
+ * crease round it (`gap`, 0 in it), and which it is (`own`)
+ */
+export const plated = (p: Vec2) => {
+	const base = floor(p);
+	const near = float(9).toVar();
+	const next = float(9).toVar();
+	const own = vec2(0).toVar();
+	for (let j = -1; j <= 1; j++)
+		for (let i = -1; i <= 1; i++) {
+			const id = base.add(vec2(i, j)) as Vec2;
+			const at = id.add(vec2(hash2(id, 51), hash2(id, 52)).mul(0.66).add(0.17));
+			const d = length(p.sub(at)).toVar();
+			next.assign(min(next, max(d, near)));
+			own.assign(select(d.lessThan(near), id, own));
+			near.assign(min(near, d));
+		}
+	return { near: near as unknown as Float, gap: next.sub(near) as Float, own: own as unknown as Vec2 };
+};
+
 /** `n` raised by a height (m) read from the skin itself, pixel to pixel : its scales, its folds, its warts catch the light */
 export const embossed = (n: Vec3, height: Float) => {
 	const px = dFdx(positionWorld) as unknown as Vec3;
@@ -68,7 +89,7 @@ export const underWater = (maps: PondMaps, albedo: Vec3, n: Vec3, depthHere: Flo
 	// (the sky reaches its back, hardly its belly ; its flanks turning away sink into the water's dark)
 	const open = saturate(n.y.mul(0.5).add(0.5));
 	const occlusion = open.mul(open).mul(0.75).add(0.25).mul(smoothstep(0, 0.75, facing).mul(0.5).add(0.5));
-	const play = caustics(maps, positionWorld.xz as Vec2, max(depthHere, 0.02)).mul(saturate(n.y)).mul(sunlit).mul(3.4);
+	const play = caustics(maps, positionWorld.xz as Vec2, max(depthHere, 0.02)).mul(saturate(n.y)).mul(sunlit).mul(2.4);
 	const light = pu.sunColor
 		.mul(sunY.mul(0.52).mul(diffuse).mul(sunlit.mul(0.82).add(0.18)).add(play))
 		.add(pu.skyZenith.mul(0.3).add(pu.skyHorizon.mul(0.06)).mul(occlusion))
@@ -81,7 +102,7 @@ export const underWater = (maps: PondMaps, albedo: Vec3, n: Vec3, depthHere: Flo
 	const path = depth.div(down).add(depth.div(sunY));
 	// (they swim near the face : the water over them is clear, their coats keep their colours)
 	const through = exp(pu.absorb.mul(path).mul(-0.95));
-	const veil = float(1).sub(exp(depth.div(down).mul(-3.2)));
+	const veil = float(1).sub(exp(depth.div(down).mul(-2.4)));
 	// (the deeper, the duller its colours, the softer its lights and its darks : the water lies between)
 	const sunk = smoothstep(0.02, 0.26, depth);
 	const muted = mix(vec3(dot(albedo, vec3(0.3, 0.5, 0.2))), albedo, mix(float(1.12), float(0.9), sunk)).max(0);
@@ -105,12 +126,15 @@ export const overWater = (maps: PondMaps, albedo: Vec3, n: Vec3, sheen: Float) =
 	const sunlit = shadeAt(maps, positionWorld.xz as Vec2).mul(sunlightAt(positionWorld as unknown as Vec3, 0.006, 0.01));
 	const open = saturate(n.y.mul(0.5).add(0.5));
 	const occlusion = open.mul(open).mul(0.7).add(0.3);
-	const sky = pu.skyZenith.mul(0.45).add(pu.skyHorizon.mul(0.4)).mul(occlusion);
+	// (by night as the plants : the moonlit sky still shows a dark coat)
+	const sky = pu.skyZenith.mul(0.45).add(pu.skyHorizon.mul(0.4)).add(vec3(0.14, 0.18, 0.27).mul(pu.night)).mul(occlusion);
+	const rim = pow(float(1).sub(saturate(dot(n, toEye))), 3).mul(saturate(dot(n, pu.sunDirection).mul(0.6).add(0.4)));
 	const sun = pu.sunColor.mul(saturate(dot(n, pu.sunDirection).mul(0.85).add(0.15)).mul(sunlit).mul(0.46));
 	const half = normalize(pu.sunDirection.add(toEye));
 	const spec = saturate(dot(n, half));
 	const gloss = pow(spec, 18).mul(0.05).add(pow(spec, 120).mul(0.4)).mul(sunlit).mul(sheen);
 	const fresnel = float(0.03).add(pow(float(1).sub(saturate(dot(n, toEye))), 4).mul(0.5));
 	const mirrored = mix(pu.skyHorizon, pu.skyZenith, saturate(reflect(toEye.negate(), n).y)).mul(fresnel).mul(occlusion).mul(sheen);
-	return grade(albedo.mul(sky.add(sun)).add(pu.sunColor.mul(gloss)).add(mirrored) as Vec3);
+	const edged = pu.sunColor.mul(rim.mul(sunlit).mul(pu.night.mul(0.12).add(0.05)));
+	return grade(albedo.mul(sky.add(sun)).add(pu.sunColor.mul(gloss)).add(mirrored).add(edged) as Vec3);
 };

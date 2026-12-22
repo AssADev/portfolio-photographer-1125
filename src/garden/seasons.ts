@@ -81,11 +81,11 @@ export const SEASON_LOOKS: Record<Season, SeasonLook> = {
 		snow: 0
 	},
 	winter: {
-		root: '#1b2a16',
-		mid: '#3f5c2c',
-		tip: '#8a9a6c',
-		dry: '#8c8566',
-		dryShare: 0.22,
+		root: '#17261c',
+		mid: '#3a5842',
+		tip: '#94aa9c',
+		dry: '#97978a',
+		dryShare: 0.16,
 		length: 0.78,
 		soil: '#2a2a22',
 		leaves: 0.1,
@@ -131,13 +131,13 @@ export const airWeights = (season: Season) => SPECIES.map((name) => SEASON_AIR[s
 
 /**
  * The living, by season (0..1 : how often) : the dandelions' down (summer, and its seeds in winter's cold light), the
- * butterflies, the ladybird, the pollen
+ * butterflies, the ladybird, the pollen (none on the snow : a grain of it there is but a dark speck)
  */
 export const SEASON_LIFE: Record<Season, { fliers: number; ladybird: number; pollen: number }> = {
 	spring: { fliers: 0.8, ladybird: 1, pollen: 1 },
 	summer: { fliers: 1, ladybird: 0, pollen: 1 },
 	autumn: { fliers: 0.8, ladybird: 0, pollen: 0.6 },
-	winter: { fliers: 0.45, ladybird: 0.7, pollen: 0.35 }
+	winter: { fliers: 0.45, ladybird: 0.7, pollen: 0 }
 };
 
 /** The season of a date, astronomical (northern hemisphere) */

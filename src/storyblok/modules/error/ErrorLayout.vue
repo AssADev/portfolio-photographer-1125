@@ -8,6 +8,7 @@ import { reducedMotion } from '#utils/device.ts';
 import { hideUnderPrint } from '#utils/hideUnderPrint.ts';
 import { layCard } from '#utils/layCard.ts';
 import { CARD_LEAN, useLean } from '#utils/lean.ts';
+import { guestNow, loseWay } from '#utils/secrets.ts';
 import { resized } from '#utils/storyblokImage.ts';
 
 import Button from '#components/utils/Button.vue';
@@ -30,6 +31,8 @@ const { items, home } = defineProps<{ items: GardenItem[]; home: string }>();
 
 /** How long before the way home is taken on its own (s) */
 const WAIT = 5;
+/** Longer when someone comes to sit there : the time to be seen */
+const COMPANY = 11;
 
 const garden = useStore($garden);
 const global = useStore($global);
@@ -152,7 +155,7 @@ const start = () => {
 	const progress = { value: 0 };
 	wait = gsap.to(progress, {
 		value: 1,
-		duration: WAIT,
+		duration: guestNow() >= 0 && !reducedMotion() ? COMPANY : WAIT,
 		delay: reducedMotion() ? 0 : 2,
 		ease: 'none',
 		onUpdate: () => setProgress(progress.value),
@@ -195,6 +198,7 @@ const onHome = (event: MouseEvent) => {
 
 onMounted(() => {
 	hydrated.value = true;
+	loseWay();
 	gsap.set([chipRef.value, labelRef.value], { autoAlpha: 0 });
 	if ($seamless.get() !== 'meadow') $garden.setKey('progress', 0);
 	$garden.setKey('meadow', true);

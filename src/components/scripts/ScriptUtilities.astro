@@ -7,6 +7,8 @@
 	import locales from '#utils/locales.json';
 	import { startPlainPassages } from '#utils/plainPassage.ts';
 
+	import { startSound } from '../../sound/sound';
+
 	/* ----- `?debug` : Stats.js over the site (loaded only then) ----- */
 	const debug = () =>
 		isDebug() && void import('#utils/debugOverlay.ts').then(({ startDebugOverlay }) => startDebugOverlay());
@@ -17,6 +19,13 @@
 	if (import.meta.env.DEV && isRemote())
 		void import('#utils/remoteControl.ts').then(({ startRemoteControl }) => startRemoteControl());
 
+	/* ----- For those who look under the lawn ----- */
+	// (once the page is there : nothing of it weighs on the loading)
+	const greet = () =>
+		setTimeout(() => void import('#utils/greeting.ts').then(({ greetTheCurious }) => greetTheCurious()), 1500);
+	if (document.readyState === 'complete') greet();
+	else addEventListener('load', greet, { once: true });
+
 	/* ----- Keyboard focus ----- */
 	document.addEventListener('keydown', (e) => {
 		if (e.key !== 'Tab' || document.body.classList.contains('keyboard-focus')) return;
@@ -26,6 +35,15 @@
 			once: true
 		});
 	});
+
+	/* ----- Pictures and links stay in the page ----- */
+	// (dragged by mistake while clicking about, one opened alone in another tab)
+	document.addEventListener('dragstart', (event) => {
+		if (event.target instanceof Element && event.target.closest('img, a')) event.preventDefault();
+	});
+
+	/* ----- Sound ----- */
+	startSound();
 
 	/* ----- Scroll management ----- */
 	if ('scrollRestoration' in history) {

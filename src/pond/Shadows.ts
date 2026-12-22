@@ -111,12 +111,12 @@ export class Shadows {
 	}
 
 	/**
-	 * Its casters drawn into its target one at a time (each step one of them, alone) : their shaders made one by one
-	 * beforehand, never all at once in a frame
+	 * Its casters drawn into its target one at a time (each of these draws one of them, alone) : their shaders made one
+	 * by one beforehand, never all at once in a frame. `among` : those wanted now
 	 */
-	public *prime(renderer: Renderer, scene: Scene, hidden: Object3D[]) {
-		for (const [mesh, material] of this.casters) {
-			if (!material) continue;
+	public primers(renderer: Renderer, scene: Scene, hidden: Object3D[], among: (mesh: Mesh) => boolean) {
+		const wanted = this.casters.filter(([mesh, material]) => material && among(mesh));
+		return wanted.map(([mesh]) => () => {
 			const restore = this.swap(hidden);
 			const others = this.casters.filter(([other]) => other !== mesh && other.visible).map(([other]) => other);
 			others.forEach((other) => (other.visible = false));
@@ -130,8 +130,7 @@ export class Shadows {
 			[mesh.visible, mesh.frustumCulled] = was;
 			others.forEach((other) => (other.visible = true));
 			restore();
-			yield;
-		}
+		});
 	}
 
 	/** The casters in their own materials, the others out of the pass : returns what puts them back */

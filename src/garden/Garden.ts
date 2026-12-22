@@ -1,10 +1,12 @@
 import gsap from 'gsap';
 import {
 	Color,
+	type Group,
 	MathUtils,
 	Matrix4,
 	type Mesh,
 	type NodeMaterial,
+	type Object3D,
 	PerspectiveCamera,
 	Plane,
 	Raycaster,
@@ -14,9 +16,14 @@ import {
 	Vector4
 } from 'three/webgpu';
 
+import { air } from '../sound/cues';
 import { type DebugInfo, debugScenes } from '../utils/debug';
 import { isHandheld } from '../utils/device';
+import { feast, guestNow } from '../utils/secrets';
 import { Renderer } from './Renderer';
+import type { GardenSecrets } from './Secrets';
+import type { Visitor } from './Visitor';
+import { Slices, drawnInBackground, nextFrame, writtenInSlices } from './background';
 import {
 	CAMERA,
 	FIELD,
@@ -46,6 +53,7 @@ import {
 	setSeasonUniforms,
 	u
 } from './shared';
+import { sky } from './sky';
 import { gardenImage, loadTiled } from './textures';
 import { lawnVeil } from './veil';
 import { Air } from './world/Air';
@@ -68,6 +76,8 @@ type GardenOptions = {
 	gpu?: { vendor: string; architecture: string };
 	reducedMotion?: boolean;
 	season: Season;
+	/** The print it opens on, if known : its shaders made with the others, not as it first shows (one : all of them, it opened a second later) */
+	front?: GardenItem;
 	onFrame?: (quads: ScreenQuad[]) => void;
 	onHover?: (index: number | null) => void;
 	onLost?: () => void;
@@ -124,24 +134,46 @@ const DAYS: Record<Season, DayLight> = {
 		bare: 0.3
 	},
 	winter: {
-		sun: [1.0, 0.86, 0.7],
-		sunPower: 2.1,
+		sun: [1.0, 0.92, 0.82],
+		sunPower: 2.7,
 		sunHeight: 0.33,
-		sky: [0.5, 0.62, 0.86],
+		sky: [0.42, 0.6, 0.95],
 		skyPower: 0.5,
 		bounce: [0.2, 0.22, 0.26],
-		exposure: 0.82,
-		shade: 0.34,
+		exposure: 0.88,
+		shade: 0.3,
 		bare: 1
 	}
 };
 
+/** What the hour makes of a season's day : its sun and its sky drawn toward these, how strong, how high */
+const TINTS = {
+	dawn: {
+		sun: [1, 0.76, 0.6],
+		sky: [0.76, 0.66, 0.74],
+		sunPower: 1.22,
+		skyPower: 1.1,
+		sunHeight: 0.72,
+		exposure: 1.06
+	},
+	golden: {
+		sun: [1, 0.68, 0.36],
+		sky: [0.7, 0.56, 0.56],
+		sunPower: 1.34,
+		skyPower: 1.02,
+		sunHeight: 0.62,
+		exposure: 1.09
+	}
+} as const;
+
 const DUSK = {
-	sunColor: new Color(0.55, 0.66, 1.0).multiplyScalar(0.5),
-	skyColor: new Color(0.16, 0.22, 0.42).multiplyScalar(0.62),
+	// (a clear moon : its light in pools between the leaves, the shade under them deep and blue)
+	sunColor: new Color(0.5, 0.66, 1.0).multiplyScalar(0.95),
+	skyColor: new Color(0.12, 0.2, 0.46).multiplyScalar(0.46),
 	bounceColor: new Color(0.06, 0.07, 0.1).multiplyScalar(0.5),
 	sun: new Vector3(-0.3, 0.62, -0.5).normalize(),
-	exposure: 1.05
+	exposure: 1.08,
+	shade: 0.3
 };
 
 /** Shadows fall the same small way aside whatever the sun's height */
@@ -267,6 +299,8 @@ export class Garden {
 	private readonly fauna: Fauna;
 	private readonly duskState = { value: 0 };
 	private readonly day: DayLight;
+	/** The hour's light, as it shows now : each easing toward `sky` */
+	private readonly weather = { dawn: 0, golden: 0 };
 	/** Tweened here, copied to their uniforms (gsap can't tween a TSL node) */
 	private readonly tweens = {
 		reveal: 1,
@@ -358,6 +392,7 @@ export class Garden {
 			track: () => this.field.track,
 			wind: this.wind
 		};
+		this.inputs = inputs;
 		this.ground = new Ground(this.field.press);
 		this.grass = new Grass(inputs, settings.density, this.modest, renderer.webgl);
 		this.leaves = new Litter('leaves', inputs);
@@ -408,9 +443,14 @@ export class Garden {
 			loadTiled(gardenImage('canopy'), 8)
 		]);
 
+		// (a frame of the page between two of its steps : the loader's bar goes on meanwhile)
+		await nextFrame();
 		const garden = new Garden(renderer, options);
 		if (import.meta.env.DEV) (window as Window & { gardenShared?: unknown }).gardenShared = { u, canopy };
 		garden.resize();
+		await nextFrame();
+		if (options.front) garden.setItems([options.front]);
+		await nextFrame();
 		await garden.warm();
 		return garden;
 	}
@@ -503,18 +543,21 @@ export class Garden {
 
 	/** Held down, the pointer sows flowers as it moves */
 	public setSowing(sowing: boolean) {
-		this.sowing = sowing && !this.reducedMotion;
+		this.sowing = sowing && !this.reducedMotion && !this.easter;
 		this.sownValid = false;
 	}
 
 	/** On a picture : its index ; on the lawn, a bed of flowers grows there */
 	public click(x: number, y: number) {
-		const picked = this.pickAt(x, y);
+		// (on the 404's round, the home's prints are there already, but none is seen)
+		const picked = this.meadowing ? null : this.pickAt(x, y);
 		if (picked) return picked.index;
 		const point = this.groundAt(x, y);
 		if (point && !this.reducedMotion) {
 			this.field.impulse(point.x, point.z, 0.62, 0.5);
-			if (this.lawnEverywhere) this.fauna.plant(point.x, point.z);
+			this.visitor?.press(point.x, point.z, this.camera.position, (x / this.width) * 2 - 1);
+			if (this.lawnEverywhere && !this.secrets?.press(point.x, point.z, x, y, this.camera))
+				this.fauna.plant(point.x, point.z);
 		}
 		return null;
 	}
@@ -694,7 +737,7 @@ export class Garden {
 			inner: this.tweens.growth * reach,
 			outer: this.tweens.spread * reach,
 			band: u.growthBand.value * reach,
-			whole: this.tweens.spread >= SPREAD.full - 0.01
+			whole: this.tweens.spread >= SPREAD.full - 0.01 && Math.abs(this.tweens.growth - GROWTH.full) < 0.01
 		};
 	}
 
@@ -765,6 +808,30 @@ export class Garden {
 		this.opened = true;
 		this.position = this.rest(this.progress);
 		this.prints.settle(this.position, taken);
+	}
+
+	/**
+	 * The lawn whole again, wherever it was stopped : another page asked for while it withdrew or spread, it stayed so,
+	 * the pond waiting for ever to give way to it (nothing, where it is whole)
+	 */
+	public restore() {
+		if (this.meadowing) return this.widen();
+		const { growth, spread } = this.tweens;
+		// (on its way there already)
+		const spreading = gsap.getTweensOf(this.tweens).some(({ vars }) => vars.spread === SPREAD.full);
+		if (spreading && growth === GROWTH.full) return;
+		const missing = Math.max(
+			Math.min(1, Math.abs(growth - GROWTH.full) / Math.abs(GROWTH.bare - GROWTH.full)),
+			Math.min(1, (SPREAD.full - spread) / (SPREAD.full - SPREAD.none))
+		);
+		if (missing < 0.01) return;
+		gsap.killTweensOf(this.tweens, 'growth,spread,vignette');
+		this.stopSpread();
+		this.fauna.wake();
+		const duration = this.reducedMotion ? 0.3 : Math.max(1, SPREAD_DURATION * missing);
+		gsap.to(this.tweens, { growth: GROWTH.full, spread: SPREAD.full, duration, ease: 'power2.out' });
+		gsap.to(this.tweens, { vignette: 1, duration, ease: 'sine.inOut' });
+		this.growIn(duration);
 	}
 
 	/** The print laid by `settle` shows (its picture has landed on it) */
@@ -990,6 +1057,9 @@ export class Garden {
 
 	public dispose() {
 		this.stop();
+		this.gone = true;
+		this.secrets?.dispose();
+		this.visitor?.dispose();
 		debugScenes.delete(this);
 		document.removeEventListener('visibilitychange', this.onVisibility);
 		gsap.killTweensOf([this, this.tweens, this.airWeights, this.duskState]);
@@ -1312,8 +1382,38 @@ export class Garden {
 		return _ray.ray.intersectPlane(_plane, _hit);
 	}
 
+	/** The season's day at this hour */
+	private daylight() {
+		const day = structuredClone(this.day);
+		for (const name of ['dawn', 'golden'] as const) {
+			const share = this.weather[name];
+			if (share < 1e-3) continue;
+			const tint = TINTS[name];
+			for (const key of ['sun', 'sky'] as const)
+				day[key] = day[key].map((value, i) =>
+					MathUtils.lerp(value, tint[key][i], share * 0.9)
+				) as DayLight['sun'];
+			for (const key of ['sunPower', 'skyPower', 'sunHeight', 'exposure'] as const)
+				day[key] *= MathUtils.lerp(1, tint[key], share);
+		}
+		return day;
+	}
+
+	/** The hour turning : slowly, or at once the first time (nobody has seen it yet) */
+	private followSky(delta: number) {
+		let moved = false;
+		for (const key of ['dawn', 'golden'] as const) {
+			const before = this.weather[key];
+			if (before === sky[key]) continue;
+			const next = this.opened ? MathUtils.damp(before, sky[key], 1.2, delta) : sky[key];
+			this.weather[key] = Math.abs(next - sky[key]) < 1e-3 ? sky[key] : next;
+			moved = true;
+		}
+		if (moved) this.applyLight();
+	}
+
 	private applyLight(t = this.duskState.value) {
-		const day = this.day;
+		const day = this.daylight();
 		u.dusk.value = t;
 		(u.sunColor.value as Color)
 			.setRGB(...day.sun)
@@ -1335,7 +1435,7 @@ export class Garden {
 		const sun = u.sunDirection.value;
 		(u.shadowCast.value as Vector2).set(sun.x, sun.z).normalize().multiplyScalar(SHADOW_REACH);
 		u.exposure.value = MathUtils.lerp(day.exposure, DUSK.exposure, t);
-		u.canopyShade.value = MathUtils.lerp(day.shade, 0.62, t);
+		u.canopyShade.value = MathUtils.lerp(day.shade, DUSK.shade, t);
 		u.canopyBare.value = day.bare;
 	}
 
@@ -1389,8 +1489,11 @@ export class Garden {
 
 	private update(delta: number) {
 		const motion = this.reducedMotion ? 0.3 : 1;
+		this.followSky(delta);
 
 		const gust = 0.5 + 0.5 * Math.sin(this.time * 0.37) * Math.sin(this.time * 0.23 + 1.3);
+		air.gust = gust;
+		air.at = performance.now();
 		u.time.value = this.time;
 		u.windStrength.value = (0.4 + gust * 0.4) * motion;
 		u.windTravel.value += delta * WIND.speed * (0.6 + gust * 0.5) * motion;
@@ -1561,6 +1664,14 @@ export class Garden {
 		const airShare = standing * (1 - u.dusk.value * 0.45);
 		SPECIES.forEach((name, index) => (_airWeights[index] = (this.airWeights[name] ?? 0) * airShare));
 		this.air.setWeights(_airWeights);
+		this.post.golden.value = this.weather.golden;
+		// (the lawn all there, no paper is left bare)
+		this.post.papered.value = MathUtils.damp(
+			this.post.papered.value,
+			lawnShare > 0.999 && !this.meadowing ? 0 : 1,
+			lawnShare > 0.999 ? 5 : 60,
+			delta
+		);
 		this.post.reveal.value = this.tweens.reveal;
 		const winter = MathUtils.clamp((this.airWeights.snow ?? 0) / 1.4, 0, 1);
 		this.air.winter.value = winter;
@@ -1585,8 +1696,9 @@ export class Garden {
 		// (the 404 meadow is grass only : its leaves and flowers come with the lawn, once it is let down)
 		for (const litter of [this.leaves, this.flowers]) {
 			if (!litter) continue;
-			litter.mesh.visible = !this.meadowing;
-			if (litter.shadows) litter.shadows.visible = !this.meadowing;
+			const shown = !this.meadowing && !(litter === this.flowers && this.easter);
+			litter.mesh.visible = shown;
+			if (litter.shadows) litter.shadows.visible = shown;
 		}
 		u.growthBand.value = this.tweens.band;
 		// (centred on the print as it lies, not as it falls)
@@ -1605,7 +1717,7 @@ export class Garden {
 		u.fallFront.value = this.tweens.fall;
 		_target.set(focus.x, 0, focus.y);
 		this.calm = MathUtils.damp(this.calm, this.hovered !== null ? 1 : 0, 2, delta);
-		this.air.update(this.time, delta, this.calm, _target, this.camera);
+		this.air.update(this.time, delta, this.calm, _target, this.camera, standing);
 		const lamped = this.prints.placement(this.prints.nearest(this.position));
 		// (the lamp glides over to the print come in front, its pool following it across the grass : moved at once, it
 		// would light the new one all of a sudden)
@@ -1652,7 +1764,7 @@ export class Garden {
 				_project.x * 0.5 + 0.5,
 				0.5 - _project.y * 0.5,
 				0.11 / Math.max(depth, 0.5),
-				_project.z < 1 ? glow.w * standing : 0
+				_project.z < 1 ? glow.w : 0
 			);
 		}
 
@@ -1665,7 +1777,144 @@ export class Garden {
 		this.field.snowing = snowing;
 		this.grass.snowing.value = snowing ? 1 : 0;
 		this.snow.update(snowing);
+		this.keepSecrets(delta, snowing);
 	}
+
+	/** Its secrets, fetched and made ready once the lawn is all there, a moment nothing else happens */
+	private keepSecrets(delta: number, snowing: boolean) {
+		const { later, tread } = this;
+		const open = this.lawnEverywhere && this.lawnLife >= 1;
+		if (open && !this.fetching && !this.reducedMotion) {
+			this.fetching = true;
+			void import('./Secrets')
+				.then(async ({ GardenSecrets }) => {
+					if (this.gone) return;
+					const secrets = new GardenSecrets(
+						this.inputs,
+						this.fauna,
+						() => this.sheetBoxes(),
+						() => this.middlePrint(),
+						tread
+					);
+					await secrets.ready(later);
+					await this.readySecrets(secrets.group);
+					if (this.gone) return secrets.dispose();
+					this.secrets = secrets;
+					this.scene.add(secrets.group);
+				})
+				.catch((error: unknown) => console.warn('[Garden] Its secrets could not come', error));
+		}
+		this.receive(delta);
+		if (!this.secrets) return;
+		this.secrets.group.visible = open;
+		this.secrets.update({
+			delta,
+			time: this.time,
+			camera: this.camera,
+			open,
+			night: u.dusk.value > 0.6,
+			snowing,
+			focus: _target,
+			pointer: this.pointerActive && this.pointerGroundValid ? this.pointerGround : null,
+			places: Array.from({ length: this.count }, (_, i) => this.prints.placement(i)?.print).filter(
+				(place) => !!place
+			)
+		});
+	}
+
+	/** On the 404's round, someone comes to sit by one who keeps getting lost */
+	private receive(delta: number) {
+		const { later, tread } = this;
+		// (the page left : they go back down in the ground first)
+		if (this.visitor && (!this.meadowing || this.visitor.leaving)) {
+			if (!this.visitor.leaving) this.visitor.leave();
+			if (this.visitor.run(delta, this.time)) return;
+			this.scene.remove(this.visitor.group);
+			this.visitor.dispose();
+			this.visitor = null;
+			this.inviting = false;
+		}
+		if (!this.meadowing) return void (this.inviting = false);
+		const radius = meadowRadius(this.width, this.height) / this.unitPixels();
+		if (!this.inviting && guestNow() >= 0 && !this.reducedMotion) {
+			this.inviting = true;
+			void import('./Visitor')
+				.then(async (module) => {
+					const visitor = new module.Visitor(guestNow(), radius, tread);
+					await visitor.ready(later);
+					await this.readySecrets(visitor.group);
+					if (this.gone || !this.meadowing || this.visitor) return visitor.dispose();
+					this.visitor = visitor;
+					this.scene.add(visitor.group);
+				})
+				.catch((error: unknown) => console.warn('[Garden] No one could come', error));
+		}
+		if (!this.visitor) return;
+		// (on the ground, where the camera at rest looks at it : swaying, it turns round them as round the grass)
+		const { x, y: z } = this.focusPoint();
+		const middle = _hit.set(
+			x,
+			0,
+			z - (PATH.rest + _plane.constant) / Math.tan(MathUtils.degToRad(this.view.pitch))
+		);
+		this.visitor.update(delta, this.time, middle, this.tweens.meadow, this.field.snowing);
+	}
+
+	/** Their shaders written and made a little at a time, between the frames : nothing stalls as one first shows */
+	private async readySecrets(group: Group) {
+		const { renderer, scene, camera } = this;
+		const draw = () => {
+			const shown = scene.children.map((child) => [child, child.visible] as const);
+			shown.forEach(([child]) => (child.visible = false));
+			const own: [Object3D, boolean][] = [];
+			group.traverse((object) => {
+				own.push([object, object.visible]);
+				object.visible = true;
+			});
+			scene.add(group);
+			const before = renderer.getRenderTarget();
+			renderer.setRenderTarget(this.post.target);
+			renderer.render(scene, camera);
+			renderer.setRenderTarget(before);
+			scene.remove(group);
+			own.forEach(([object, visible]) => (object.visible = visible));
+			shown.forEach(([child, visible]) => (child.visible = visible));
+		};
+		await writtenInSlices(renderer, draw, new Slices());
+		if (!this.gone) await drawnInBackground(renderer, draw);
+	}
+
+	/** The print the path rests on, its corners on the screen */
+	private middlePrint() {
+		const middle = this.prints.nearest(this.position);
+		return this.quads.find(({ kind, index }) => kind === 'print' && index === middle)?.points ?? null;
+	}
+
+	/** What lies on the screen now (CSS px) */
+	private sheetBoxes() {
+		return this.quads
+			.filter(({ kind }) => kind !== 'lawn')
+			.map(({ points }) => {
+				const [xs, ys] = [points.map(([x]) => x), points.map(([, y]) => y)];
+				return { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
+			});
+	}
+
+	private readonly later = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+	/** The grass gives under someone standing in it : where they hide it from the eye, a little beyond their feet */
+	private readonly tread = (x: number, z: number, radius: number, strength: number) => {
+		const { x: ex, y: ey, z: ez } = this.camera.position;
+		const beyond = 0.26 / Math.max(1, ey - 0.26);
+		this.field.weigh(x + (x - ex) * beyond, z + (z - ez) * beyond, radius, strength);
+	};
+	private visitor: Visitor | null = null;
+	private inviting = false;
+	private secrets: GardenSecrets | null = null;
+	/** The flowers give their place to painted eggs */
+	private readonly easter = feast() === 'easter';
+	private fetching = false;
+	private gone = false;
+	private readonly inputs;
 
 	/** The note under the pointer (or its tag, pinned on it) : where on it the pointer is, for it to lean toward it */
 	private leanNote(under: ScreenQuad | null) {

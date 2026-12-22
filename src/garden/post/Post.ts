@@ -33,7 +33,16 @@ import {
 	vec3,
 	vec4
 } from 'three/tsl';
-import { type Camera, RenderPipeline, type Scene, Vector2, Vector3, Vector4, type WebGPURenderer } from 'three/webgpu';
+import {
+	type Camera,
+	RenderPipeline,
+	type RenderTarget,
+	type Scene,
+	Vector2,
+	Vector3,
+	Vector4,
+	type WebGPURenderer
+} from 'three/webgpu';
 
 import { CAMERA, OCCLUSION, TUNING } from '../config';
 import { type Float, MAX_GLOWS, type Vec2, type Vec3, sampleNoise, u } from '../shared';
@@ -66,6 +75,9 @@ export class Post {
 		'vec4'
 	);
 	public readonly frostAmount = uniform(0);
+	public readonly golden = uniform(0);
+	/** 1 while some of the loader's paper lies bare (its own colour kept there), 0 once the lawn is over all of it */
+	public readonly papered = uniform(1);
 	/** A project's page over the lawn : how much (0..1), and its band (screen uv, down : soft in, whole, whole, soft out) */
 	public readonly veil = uniform(0);
 	public readonly veilBand = uniform(new Vector4(0, 0, 1, 1));
@@ -77,8 +89,12 @@ export class Post {
 	private readonly frame = uniform(0);
 	public stages?: Record<string, unknown>;
 
+	/** What the scene is drawn into */
+	public readonly target: RenderTarget;
+
 	constructor(renderer: WebGPURenderer, scene: Scene, camera: Camera, { taps, samples }: PostSettings) {
 		const scenePass = pass(scene, camera, { samples });
+		this.target = scenePass.renderTarget;
 		const source = scenePass.getTextureNode();
 
 		// Circle of confusion (px), signed : < 0 before the focus, > 0 behind it
@@ -130,27 +146,30 @@ export class Post {
 				const shade = float(1).sub(
 					covered.div(counted.max(4)).mul(OCCLUSION.strength).mul(1.6).min(OCCLUSION.strength)
 				);
-				return vec4(shade, shade, shade, 1);
+				return vec4(shade, here, 0, 1);
 			})(),
 			null,
 			null,
 			{ resolutionScale: 0.5 }
 		);
-		const occludedAt = (uv: Vec2) => {
+		// (read twice as large as it is drawn, only from what lies as far from the eye as here : the ground's shade spilt over
+		// the prints' edges, in black dashes along them)
+		const occludedAt = (uv: Vec2, here: Float) => {
 			const o = this.texel.mul(1.5);
-			return occlusion
-				.sample(uv.add(o))
-				.r.add(occlusion.sample(uv.sub(o)).r)
-				.add(occlusion.sample(uv.add(vec2(o.x, o.y.negate()))).r)
-				.add(occlusion.sample(uv.add(vec2(o.x.negate(), o.y))).r)
-				.mul(0.25);
+			const total = vec2(0, 0).toVar();
+			for (const offset of [o, o.negate(), vec2(o.x, o.y.negate()), vec2(o.x.negate(), o.y)]) {
+				const tap = occlusion.sample(uv.add(offset as Vec2));
+				const weight = float(1).div(abs(tap.g.sub(here)).mul(60).add(0.05));
+				total.addAssign(vec2(tap.r.mul(weight), weight));
+			}
+			return total.x.div(total.y);
 		};
 
 		const prefilter = rtt(
 			Fn(() => {
 				const uv = screenUV;
 				const o = this.texel.mul(0.5);
-				const shade = occludedAt(uv);
+				const shade = occludedAt(uv, source.sample(uv).a);
 				const a = source.sample(uv.add(vec2(o.x.negate(), o.y.negate())));
 				const b = source.sample(uv.add(vec2(o.x, o.y.negate())));
 				const c = source.sample(uv.add(vec2(o.x.negate(), o.y)));
@@ -226,18 +245,22 @@ export class Post {
 
 				const size = vec2(aspect.mul(1080), 1080);
 				const p = screen.mul(size);
-				const reach = this.frostAmount.mul(this.reveal).mul(FROST.reach);
+				// (upright, as a phone is : it keeps to the edges there too, and bends what is behind it less, as over the pond.
+				// As wide as on a wide screen, it met in the middle and cut the prints to pieces)
+				const narrow = min(aspect, 1);
+				const reach = this.frostAmount.mul(this.reveal).mul(FROST.reach).mul(narrow);
 				const { uv, veil, scratches } = this.frost.look(
 					screen,
 					p,
 					size,
 					reach,
-					sampleNoise(p.div(FROST.waverTile)).r
+					sampleNoise(p.div(FROST.waverTile)).r,
+					narrow.mul(narrow)
 				);
 
 				const sharp = source.sample(uv);
 				const cocHere = max(coc(sharp.a), veiled(uv));
-				const contact = occludedAt(uv);
+				const contact = occludedAt(uv, sharp.a);
 
 				const t = this.texel.mul(1);
 				const blurred = gather
@@ -256,7 +279,9 @@ export class Post {
 					const fall = exp(dot(d, d).div(glow.z.mul(glow.z).max(1e-6)).negate());
 					halo = halo.add(vec3(1, 0.72, 0.26).mul(fall.mul(glow.w)));
 				}
-				const lit = focused.add(halo.mul(0.55)).min(vec3(4));
+				// (their halos one over another : never much more than one)
+				const gathered = halo.div(sqrt(halo.r.mul(halo.r).add(1)));
+				const lit = focused.add(gathered.mul(0.55)).min(vec3(4)) as Vec3;
 
 				const frosted = this.frost.over(lit, u.skyColor, veil, scratches);
 
@@ -272,7 +297,9 @@ export class Post {
 				const bloom = max(wide.sub(0.88), vec3(0)).mul(0.18);
 				// (a warm tint rather than a veil : it never pales the lawn)
 				const fromSun = uv.sub(vec2(0.02, -0.12)).mul(vec2(aspect, 1));
-				const wash = exp(dot(fromSun, fromSun).mul(-2.2)).mul(float(1).sub(u.dusk)).mul(0.1);
+				const wash = exp(dot(fromSun, fromSun).mul(-2.2))
+					.mul(float(1).sub(u.dusk))
+					.mul(this.golden.mul(0.12).add(0.1));
 				const aired = frosted.mul(mix(vec3(1), vec3(1.05, 1.0, 0.92), wash.mul(4))).add(bloom) as Vec3;
 				// A photographer's Orton : a screen-blended blur of the image over itself
 				const glow = wide.mul(smoothstep(0.5, 0.95, dot(wide, vec3(0.3, 0.59, 0.11)))).mul(0.12);
@@ -282,7 +309,9 @@ export class Post {
 				// lightened
 				// by the dream nor darkened by the vignette)
 				const sitePaper = u.paper as unknown as Vec3;
-				const bare = float(1).sub(smoothstep(0.004, 0.03, length(sharp.rgb.sub(sitePaper))));
+				const bare = float(1)
+					.sub(smoothstep(0.004, 0.03, length(sharp.rgb.sub(sitePaper))))
+					.mul(this.papered);
 				const encoded = mix(sRGBTransferOETF(shown) as Vec3, sRGBTransferOETF(sitePaper) as Vec3, bare) as Vec3;
 				const paper = this.paper;
 				const ragged = interleavedGradientNoise(screenCoordinate.xy.mul(0.25)).mul(0.12);

@@ -22,4 +22,4 @@ await readTwins(projects);
 const page = toLinksPage(blok, projects, services, Astro.locals.siteConfig, language);
 ---
 
-<LinksGarden page={page} client:load data-component-name={blok.component} />
+<LinksGarden page={page} client:load />

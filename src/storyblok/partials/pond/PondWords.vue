@@ -4,7 +4,7 @@ import type { SplitText } from 'gsap/SplitText';
 import { onBeforeUnmount, useTemplateRef } from 'vue';
 
 import { reducedMotion } from '#utils/device.ts';
-import { writeOn } from '#utils/pondWords.ts';
+import { prepareWriting, writeOn } from '#utils/pondWords.ts';
 
 import { useArrival } from '#composables/useArrival.ts';
 
@@ -28,7 +28,8 @@ useArrival(
 			split = writeOn(timeline, root, delay);
 		}
 		root.classList.add('is-here');
-	}
+	},
+	prepareWriting
 );
 onBeforeUnmount(() => {
 	timeline?.kill();

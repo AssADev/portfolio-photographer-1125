@@ -8,7 +8,6 @@ import { animations } from '#utils/Animations.ts';
 import { reducedMotion } from '#utils/device.ts';
 import { homePath } from '#utils/homePath.ts';
 import locales from '#utils/locales.json';
-import { trackNavigationClick } from '#utils/tracking.ts';
 
 import IconPlusMinus from '#components/partials/IconPlusMinus.vue';
 import Button from '#components/utils/Button.vue';
@@ -219,12 +218,7 @@ const handleContactAction = () => {
 };
 
 const handleIdentityAction = (e: MouseEvent) => {
-	if (isAnimating.value) {
-		e.preventDefault();
-		return;
-	}
-
-	trackNavigationClick(e);
+	if (isAnimating.value) e.preventDefault();
 };
 
 const { onLabelLeave, onLabelEnter } = useLabelSwap(isAnimating);
@@ -480,7 +474,7 @@ onUnmounted(() => {
 		:inert="away"
 		data-allow-mismatch="class"
 	>
-		<GardenControls />
+		<GardenControls :came="came" />
 		<div ref="container" class="header-container">
 			<Button
 				is="a"

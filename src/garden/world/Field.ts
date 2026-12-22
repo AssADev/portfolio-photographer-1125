@@ -37,6 +37,8 @@ import { FIELD } from '../config';
 import { MAX_RECTS, type Vec2, type Vec4, fieldInside, u } from '../shared';
 
 const MAX_IMPULSES = 4;
+/** How many may weigh on the grass at once (a family of hedgehogs, two each, a robin) */
+const MAX_WEIGHTS = 10;
 /** Units : the strength (b, a) falls linearly to 0 there */
 export const PRESS_REACH = 1.2;
 const TRACK_RADIUS = 0.3;
@@ -62,7 +64,8 @@ const makeTarget = (width: number, height: number) =>
 	});
 
 /** The window moves whole texels at a time : what it held is carried along, nothing comes in from outside */
-const inWindow = (from: Vec2) => from.x.greaterThan(0).and(from.x.lessThan(1)).and(from.y.greaterThan(0)).and(from.y.lessThan(1));
+const inWindow = (from: Vec2) =>
+	from.x.greaterThan(0).and(from.x.lessThan(1)).and(from.y.greaterThan(0)).and(from.y.lessThan(1));
 
 /** Textures over the lawn around the camera : the press field (prints, shadows, push), the trail (a spring per texel) and the tracks (snow, swept leaves) */
 export class Field {
@@ -94,6 +97,11 @@ export class Field {
 		'vec4'
 	);
 	private impulseCount = 0;
+	private readonly weights = uniformArray<'vec4'>(
+		Array.from({ length: MAX_WEIGHTS }, () => new Vector4()),
+		'vec4'
+	);
+	private readonly weightCount = uniform(0, 'int');
 	private readonly shift = uniform(new Vector2());
 	private readonly delta = uniform(1 / 60);
 	/** 0 on most frames, a tick's worth now and then (s) */
@@ -148,6 +156,13 @@ export class Field {
 		this.impulseCount++;
 	}
 
+	/** Someone's weight on the grass, this frame : the blades lie over away from it, `radius` around, and stand again once it is gone */
+	public weigh(x: number, z: number, radius: number, strength: number) {
+		if (this.weightCount.value >= MAX_WEIGHTS) return;
+		(this.weights.array[this.weightCount.value] as Vector4).set(x, z, radius, strength);
+		this.weightCount.value++;
+	}
+
 	public update(renderer: Renderer, delta: number) {
 		const origin = u.fieldOrigin.value;
 		const size = u.fieldSize.value;
@@ -196,6 +211,7 @@ export class Field {
 
 		for (let i = 0; i < this.impulseCount; i++) this.impulses.array[i] = new Vector4();
 		this.impulseCount = 0;
+		this.weightCount.value = 0;
 	}
 
 	public dispose() {
@@ -220,7 +236,12 @@ export class Field {
 			const stroke = this.strokeAt(lying);
 			const speed = length(this.strokeTo.sub(this.strokeFrom)).div(this.delta.max(1e-3)).min(SWEEP_SPEED);
 			const gap = length(stroke.toPoint);
-			const near = exp(gap.mul(gap).div(SWEEP_RADIUS * SWEEP_RADIUS).negate()).mul(this.sweeping);
+			const near = exp(
+				gap
+					.mul(gap)
+					.div(SWEEP_RADIUS * SWEEP_RADIUS)
+					.negate()
+			).mul(this.sweeping);
 			const aside = stroke.toPoint.div(gap.max(1e-3));
 			const gust = stroke.along.mul(speed.mul(0.8)).add(aside.mul(speed.mul(0.3)));
 			// (it takes the gust's speed, never slowed by it)
@@ -382,7 +403,7 @@ export class Field {
 				const sx = smoothstep(soft.negate(), soft, rect.z.sub(abs(shadowLocal.x)));
 				const sz = smoothstep(soft.negate(), soft, rect.w.sub(abs(shadowLocal.y)));
 				const shade = sx.mul(sz).mul(more.w).mul(present.select(1, 0));
-				light.assign(light.mul(float(1).sub(shade.mul(mix(float(0.5), float(0.38), lift)))));
+				light.assign(light.mul(float(1).sub(shade.mul(mix(float(0.58), float(0.44), lift)))));
 			});
 
 			// Between two sheets apart the blades stand up ; sheets on one another push the same way
@@ -426,7 +447,19 @@ export class Field {
 			}
 
 			const omega = Math.PI * 2 * FIELD.frequency;
-			const accel = offset.mul(-omega * omega).sub(velocity.mul(2 * FIELD.damping * omega));
+			// (under a weight, they rest lying over)
+			const rest = vec2(0).toVar();
+			Loop({ start: 0, end: this.weightCount, type: 'int', condition: '<' }, ({ i }) => {
+				const weight = this.weights.element(i);
+				const away = ground.sub(weight.xy);
+				const distance = length(away);
+				const lies = smoothstep(2.1, 0.75, distance.div(weight.z.max(1e-3)));
+				rest.addAssign(away.div(distance.max(1e-3)).mul(lies).mul(weight.w));
+			});
+			const accel = offset
+				.sub(rest)
+				.mul(-omega * omega)
+				.sub(velocity.mul(2 * FIELD.damping * omega));
 			velocity.addAssign(accel.mul(dt));
 			offset.addAssign(velocity.mul(dt));
 

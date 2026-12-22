@@ -7,6 +7,8 @@
 	"season-winter": "Hiver",
 	"gardenDusk": "Passer au crépuscule",
 	"gardenDay": "Revenir au jour",
+	"soundOn": "Activer le son",
+	"soundOff": "Couper le son",
 	"gardenIndex": "Index des projets",
 	"gardenIndexTitle": "Projets",
 	"projectBack": "Jardin",
@@ -69,5 +71,9 @@
 	"serviceFor-events": "Pour vos grands jours",
 	"serviceContactTitle": "Une *séance* ?",
 	"serviceContactText": "Dites-moi qui vous êtes et ce dont vous rêvez ; on construit la séance ensemble.",
-	"formRuleMaxDate": "Cette date est trop lointaine : vérifiez l'année."
+	"formRuleMaxDate": "Cette date est trop lointaine : vérifiez l'année.",
+	"find-clover": "Un trèfle à quatre feuilles",
+	"find-clover-text": "Vous avez l’œil. Gardez-le, il porte chance.",
+	"find-fish": "Le poisson d’or",
+	"find-fish-text": "Il ne se montre presque jamais. Faites un vœu."
 }

@@ -27,24 +27,13 @@ const { dry, plainWater, ready } = usePondPage(rootRef, { prints: () => prints.v
 
 <template>
 	<div ref="root" class="service-pond" :class="{ 'is-dry': dry, 'is-plain-water': plainWater }">
-		<ServiceHero :page :ready data-component-name="ServiceHero" />
-		<ServiceSteps v-if="page.steps.length" :steps="page.steps" :ready data-component-name="ServiceSteps" />
-		<ServiceVoices v-if="page.voices.length" :voices="page.voices" :ready data-component-name="ServiceVoices" />
-		<ServiceOffers v-if="page.offers.items.length" :page :ready data-component-name="ServiceOffers" />
-		<ServiceFAQ v-if="page.faq.sections.length" :faq="page.faq" :ready data-component-name="ServiceFAQ" />
-		<ServiceOthers
-			v-if="page.others.items.length"
-			:others="page.others"
-			:ready
-			data-component-name="ServiceOthers"
-		/>
-		<ServiceContact
-			v-if="page.booking"
-			:prints="page.souvenirs"
-			:booking="page.booking"
-			:ready
-			data-component-name="ServiceContact"
-		/>
+		<ServiceHero :page :ready />
+		<ServiceSteps v-if="page.steps.length" :steps="page.steps" :ready />
+		<ServiceVoices v-if="page.voices.length" :voices="page.voices" :ready />
+		<ServiceOffers v-if="page.offers.items.length" :page :ready />
+		<ServiceFAQ v-if="page.faq.sections.length" :faq="page.faq" :ready />
+		<ServiceOthers v-if="page.others.items.length" :others="page.others" :ready />
+		<ServiceContact v-if="page.booking" :prints="page.souvenirs" :booking="page.booking" :ready />
 	</div>
 </template>
 
@@ -59,13 +48,13 @@ const { dry, plainWater, ready } = usePondPage(rootRef, { prints: () => prints.v
 	position: relative;
 	display: flex;
 	flex-direction: column;
-	gap: calc(350 * var(--u));
+	gap: calc(440 * var(--u));
 	overflow-x: clip;
 
 	@include mq($until: tablet) {
 		--u: clamp(0.82px, 100vw / 390, 1.5px);
 
-		gap: 216px;
+		gap: 270px;
 	}
 
 	// (on a very large screen, what is read grows too, less than the rest)
@@ -91,8 +80,7 @@ const { dry, plainWater, ready } = usePondPage(rootRef, { prints: () => prints.v
 				.service-voices-kicker,
 				.service-voices-name,
 				.service-offer-book,
-				.service-faq-subject,
-				.service-others-line
+				.service-faq-subject
 			)
 		) {
 			font-size: calc(12 * var(--read));

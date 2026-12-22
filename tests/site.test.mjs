@@ -133,7 +133,7 @@ before(async () => {
 	await send('Page.enable');
 	await send('Network.enable');
 	// (no visit counted, no mail sent)
-	await send('Network.setBlockedURLs', { urls: ['*googletagmanager.com*', '*api.web3forms.com*'] });
+	await send('Network.setBlockedURLs', { urls: ['*api.web3forms.com*'] });
 	await send('Page.addScriptToEvaluateOnNewDocument', {
 		source: `{
 			const real = window.fetch;
@@ -256,6 +256,65 @@ test('a visit begun on the home comes back to it by the name in the corner', bro
 		await evaluate(`document.querySelector('.identity-cta').click()`);
 		await until(`location.pathname === '${home}'`, `${home}, from ${page}`);
 	}
+});
+
+const go = (path) =>
+	evaluate(`(() => {
+		const link = document.createElement('a');
+		link.href = '${path}';
+		document.querySelector('#app').append(link);
+		link.click();
+	})()`);
+
+test('from a page that does not exist, the next ones come with their styles', browser, async () => {
+	const sheets = `[...document.head.querySelectorAll('link[rel=stylesheet]')].map((each) => each.getAttribute('href')).sort().join()`;
+	await open('/projects/maya-10-2025');
+	const whole = await evaluate(sheets);
+	await open('/nowhere');
+	await go('/projects/maya-10-2025');
+	await until(`!!document.querySelector('.project-stage.is-ready')`, 'the project');
+	assert.equal(await evaluate(sheets), whole);
+	assert.equal(await evaluate(`getComputedStyle(document.querySelector('.project-stage-frame img')).objectFit`), 'cover');
+});
+
+test('pages asked for one over the other : the last one comes, whole', browser, async () => {
+	await open('/');
+	await until(`document.body.classList.contains('has-garden')`, 'the garden');
+	for (const path of ['/projects/maya-10-2025', '/', '/nowhere', '/biography', '/', '/services/pets', '/biography']) {
+		await go(path);
+		await wait(120);
+	}
+	await until(`location.pathname === '/biography' && !!document.querySelector('.pond.is-visible')`, 'the pond');
+	await go('/');
+	await wait(100);
+	await go('/projects/maya-10-2025');
+	await wait(100);
+	await go('/');
+	await until(`location.pathname === '/' && !document.querySelector('.pond.is-visible')`, 'the home, its pond gone');
+	assert.equal(
+		await evaluate(`[...document.body.children].filter((each) => each.style.zIndex === '25').length`),
+		0,
+		'a picture left in flight'
+	);
+});
+
+test('the sound : cut at first, on by its button, cut by it, the choice kept', browser, async () => {
+	const button = `document.querySelector('.control.sound')`;
+	const playing = (on) =>
+		until(`${button}?.classList.contains('is-there') && ${button}.classList.contains('is-playing') === ${on}`, `${on}`);
+	await open('/services/pets');
+	await playing(false);
+	await evaluate(`${button}.click()`);
+	await playing(true);
+	await open('/biography');
+	await playing(true);
+	// (kept on, silent until a first gesture : a click on its button, then, is to hear it)
+	await evaluate(`${button}.click()`);
+	await playing(true);
+	await wait(800);
+	await evaluate(`${button}.click()`);
+	await playing(false);
+	assert.equal(await evaluate(`localStorage.getItem('sound')`), 'off');
 });
 
 // (the last one : WebGPU stays off after it)

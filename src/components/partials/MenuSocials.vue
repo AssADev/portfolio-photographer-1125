@@ -4,7 +4,6 @@ import gsap from 'gsap';
 import { computed, inject, ref, useTemplateRef } from 'vue';
 
 import { getLinkAttributes } from '#utils/link.ts';
-import { trackNavigationClick } from '#utils/tracking.ts';
 
 import Icon from '#components/utils/Icon.vue';
 
@@ -96,7 +95,6 @@ useEventListener(menuSocialsContainerRef, 'focusout', handleSocialFocusOut);
 				v-bind="getLinkAttributes(social.link)"
 				@mouseenter="handleSocialHover"
 				@focus="handleSocialHover"
-				@click="trackNavigationClick"
 			>
 				<span>{{ social.label }}</span>
 			</a>
@@ -134,7 +132,7 @@ useEventListener(menuSocialsContainerRef, 'focusout', handleSocialFocusOut);
 
 			&.visible {
 				transform: translate3d(0, -50%, 0) scale3d(1, 1, 1) rotate(0deg);
-				transition: transform 0.4s $elasticOut 0.1s;
+				transition: transform 0.6s $power4Out 0.08s;
 			}
 		}
 	}

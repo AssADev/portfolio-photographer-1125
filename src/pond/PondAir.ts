@@ -30,10 +30,10 @@ import {
 	vec3,
 	vec4
 } from 'three/tsl';
-import { BufferAttribute, DoubleSide, InstancedBufferGeometry, MathUtils, Mesh, NodeMaterial, type Texture, Vector3 } from 'three/webgpu';
+import { BufferAttribute, DoubleSide, InstancedBufferGeometry, MathUtils, Mesh, NodeMaterial, type Texture, Vector3, Vector4 } from 'three/webgpu';
 
 import type { Season } from '../garden/seasons';
-import type { Float, Vec2, Vec3 } from '../garden/shared';
+import type { Float, Vec2, Vec3, Vec4 } from '../garden/shared';
 
 import { pu } from './looks';
 import { glowsAt, grade, hash2 } from './water';
@@ -51,6 +51,8 @@ const WEIGHTS: Record<Season, [number, number, number, number]> = {
 /** The air they fall through : how high they start (m), the side of the square of water they keep to around the eye */
 const HEIGHT = 1.4;
 const SPAN = 4.2;
+/** As many animals on the water at once at most, for it to fall around */
+const MOST_AFLOAT = 8;
 /** Per kind : falling speed (m/s), size (m), sway (m), tumbling (rad/s) */
 const MOTION = {
 	speed: [0.16, 0.06, 0.22, 0.13],
@@ -92,6 +94,8 @@ export class PondAir {
 	private readonly center = uniform(new Vector3());
 	private readonly weights = uniformArray([0, 0, 0, 0], 'float');
 	private readonly current: number[] = [0, 0, 0, 0];
+	/** Those on the water it falls around, never on them : where (x, z), how far they reach (m ; 0, no one) */
+	private readonly afloat = uniformArray(Array.from({ length: MOST_AFLOAT }, () => new Vector4()), 'vec4');
 
 	constructor(private readonly noise: Texture) {
 		const geometry = new InstancedBufferGeometry();
@@ -105,7 +109,11 @@ export class PondAir {
 	}
 
 	/** A frame : around where the eye looks (x, z), the season's kinds coming in and out slowly */
-	public update(delta: number, x: number, z: number, season: Season) {
+	public update(delta: number, x: number, z: number, season: Season, afloat: readonly { x: number; z: number; reach: number }[] = []) {
+		(this.afloat.array as Vector4[]).forEach((slot, i) => {
+			const one = afloat[i];
+			slot.set(one?.x ?? 0, one?.z ?? 0, one?.reach ?? 0, 0);
+		});
 		this.center.value.set(x, 0, z);
 		const wanted = WEIGHTS[season];
 		const ease = 1 - Math.exp(-delta * 0.6);
@@ -148,7 +156,20 @@ export class PondAir {
 		// (its place fixed on the water : it wraps around the eye's square, never carried along by the eye)
 		const home = vec2(random(8), random(9)).mul(SPAN);
 		const around = mod(home.sub(this.center.xz).add(SPAN * 0.5), SPAN).sub(SPAN * 0.5).add(this.center.xz);
-		const at = vec3(around.x.add(sway.x).add(drift.x), y, around.y.add(sway.y).add(drift.y));
+		const free = vec3(around.x.add(sway.x).add(drift.x), y, around.y.add(sway.y).add(drift.y));
+		// (around the animals, as the eye sees it over the water : the nearer their middle, the farther it slips aside)
+		const eye = cameraPosition;
+		const depth = eye.y.div(eye.y.sub(y).max(0.05)) as Float;
+		let seen = eye.xz.add(free.xz.sub(eye.xz).mul(depth)) as Vec2;
+		for (let i = 0; i < MOST_AFLOAT; i++) {
+			const one = this.afloat.element(i) as unknown as Vec4;
+			const from = seen.sub(one.xy);
+			const far = length(from).max(1e-4);
+			const wide = one.z.mul(2.4);
+			seen = seen.add(from.div(far).mul(wide.sub(far).max(0).mul(0.5))) as Vec2;
+		}
+		const aside = eye.xz.add(seen.sub(eye.xz).div(depth));
+		const at = vec3(aside.x, y, aside.y);
 		// (it fades as it reaches the water, and comes in softly from above)
 		const fade = smoothstep(0, 0.08, y).mul(smoothstep(HEIGHT, HEIGHT - 0.25, y)).mul(shown);
 		// Facing the eye, turning over as it falls
@@ -156,7 +177,7 @@ export class PondAir {
 		const right = normalize(cross(vec3(0, 1, 0), toEye));
 		const up = cross(toEye, right);
 		const spin = pu.time.mul(pick(MOTION.tumble)).add(random(10).mul(6.28));
-		const flip = cos(pu.time.mul(pick(MOTION.tumble).mul(0.7)).add(random(11).mul(6.28))).mul(0.6).add(0.4).abs().max(0.25);
+		const flip = cos(pu.time.mul(pick(MOTION.tumble).mul(0.7)).add(random(11).mul(6.28))).mul(0.6).add(0.4).abs().max(0.42);
 		const corner = attribute('position', 'vec3').xy as Vec2;
 		const turned = vec2(corner.x.mul(cos(spin)).sub(corner.y.mul(sin(spin))), corner.x.mul(sin(spin)).add(corner.y.mul(cos(spin))));
 		const local = vec2(turned.x, turned.y.mul(select(kind.lessThan(3), flip, float(1)))).mul(size.mul(step(0.001, fade)));
@@ -173,7 +194,8 @@ export class PondAir {
 			const tone = vTone as unknown as Float;
 			const r = length(p);
 			// (each its own outline : a notched petal, a tuft of down, a pointed leaf, a crystal)
-			const petal = step(p.x.mul(p.x).div(0.36).add(p.y.mul(p.y)), 1).mul(float(1).sub(step(length(p.sub(vec2(0, 1.05))), 0.28)));
+			const petalWidth = float(1).sub(p.y.mul(p.y)).max(0).sqrt().mul(p.y.mul(0.27).add(0.6));
+			const petal = step(abs(p.x), petalWidth).mul(step(p.y, abs(p.x).mul(1.25).add(0.68)));
 			const down = smoothstep(1, 0.2, r).mul(pow(abs(cos(atan(p.y, p.x).mul(6))), 3).mul(0.6).add(0.4)).max(smoothstep(0.3, 0.1, r));
 			const leafWidth = float(1).sub(p.y.mul(p.y)).mul(0.5).max(0);
 			const leaf = step(abs(p.x), leafWidth).max(step(abs(p.x), 0.05).mul(step(p.y, -0.6)).mul(step(-1, p.y)));
@@ -184,14 +206,14 @@ export class PondAir {
 				Discard();
 			});
 			const colors = [
-				[vec3(0.92, 0.62, 0.7), vec3(0.97, 0.86, 0.88)],
+				[vec3(0.86, 0.5, 0.6), vec3(0.9, 0.66, 0.72)],
 				[vec3(0.92, 0.9, 0.84), vec3(0.98, 0.97, 0.93)],
 				[vec3(0.75, 0.33, 0.08), vec3(0.55, 0.36, 0.12)],
 				[vec3(0.9, 0.94, 1), vec3(0.95, 0.97, 1)]
 			].map(([a, b]) => mix(a, b, tone));
 			const base = select(k.lessThan(1), colors[0], select(k.lessThan(2), colors[1], select(k.lessThan(3), colors[2], colors[3]))) as Vec3;
 			// (the leaf : its midrib sunk, its veins aslant, its flesh swelling between them, its edge and its spots dried ; the
-			// petal : its fibres fanning from its root, paler there, dished, creased)
+			// petal : its fibres fanning from its root, deep pink there, dished, folded down its middle)
 			const isLeaf = step(1.5, k).mul(step(k, 2.5)) as Float;
 			const isPetal = step(k, 0.5) as Float;
 			const stain = texture(this.noise, p.mul(0.4).add(tone.mul(7)) as Vec2).rgb;
@@ -204,10 +226,11 @@ export class PondAir {
 			const leafy = mix(base.mul(stain.y.mul(0.7).add(0.62)), vec3(0.2, 0.1, 0.035), aged)
 				.mul(swell.pow(0.5).mul(0.22).add(0.8))
 				.mul(smoothstep(-0.5, 0.5, p.x.add(sin(row.mul(3.1416)).mul(0.08))).mul(0.5).add(0.62));
-			const silky = mix(base, vec3(0.98, 0.93, 0.9), smoothstep(0.1, -0.9, p.y).mul(0.5))
-				.mul(fibres.mul(0.07).add(0.95))
+			const silky = mix(base, vec3(0.7, 0.2, 0.36), smoothstep(-0.05, -0.95, p.y).mul(0.75))
+				.mul(fibres.mul(0.13).add(0.89))
+				.mul(smoothstep(0, 0.09, abs(p.x)).mul(0.1).add(0.9))
 				.mul(stain.y.mul(0.22).add(0.88))
-				.mul(smoothstep(-0.55, 0.45, p.x.add(stain.x.sub(0.5).mul(0.3))).mul(0.2).add(0.82));
+				.mul(smoothstep(-0.55, 0.45, p.x.add(stain.x.sub(0.5).mul(0.3))).mul(0.3).add(0.72));
 			const other = base.mul(smoothstep(1.1, 0.1, r).mul(-0.14).add(1)).mul(0.92);
 			const albedo = mix(mix(other, silky, isPetal), mix(leafy, base.mul(0.5), rib.mul(0.5)).mul(0.62), isLeaf) as Vec3;
 			const lit = albedo.mul(pu.sunColor.mul(0.5).add(pu.skyZenith.mul(0.55)).add(glowsAt(vAt as unknown as Vec3).mul(0.4)));

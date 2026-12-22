@@ -4,6 +4,8 @@ import { ref, useId } from 'vue';
 import IconPlusMinus from '#components/partials/IconPlusMinus.vue';
 import RichText from '#components/utils/RichText.vue';
 
+import { typeset } from '#utils/typeset.ts';
+
 import type { StoryblokServiceFAQSectionItem } from '#types/component-types-sb.js';
 
 /** A question on a label, its answer unfolding under it */
@@ -17,7 +19,7 @@ const isToggled = ref(false);
 	<div class="service-question" data-rule :class="{ 'is-open': isToggled }">
 		<h4 class="service-question-title">
 			<button type="button" :aria-expanded="isToggled" :aria-controls="id" @click="isToggled = !isToggled">
-				<span data-written>{{ blok.question }}</span>
+				<span data-written>{{ typeset(blok.question ?? '') }}</span>
 				<IconPlusMinus :active="isToggled" aria-hidden="true" data-unrolled />
 			</button>
 		</h4>

@@ -7,14 +7,20 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTem
 import { resized } from '#utils/storyblokImage.ts';
 
 import { $garden, setGardenSeason } from '#stores/garden.ts';
+import { $sound } from '#stores/sound.ts';
 
-import { SEASONS, type Season } from '../../garden/seasons';
+import { endEclipse, pressSky } from '../../garden/eclipse';
+import { SEASONS, type Season, seasonOf } from '../../garden/seasons';
+import { toggleSound } from '../../sound/sound';
 
 /**
  * The garden's own buttons, top right (on the home only) : the season (it spreads from the print in front of you),
- * the dusk (and its fireflies), the index of the projects. Over the pond (the biography), its season and its dusk only
+ * the dusk (and its fireflies), the index of the projects. Over the pond (the biography), its season and its dusk only ; the
+ * sound, in the corner, on every page once the site's buttons have come (`came`) : heard anywhere, cut anywhere
  */
+const { came } = defineProps<{ came: boolean }>();
 const garden = useStore($garden);
+const sound = useStore($sound);
 const hydrated = ref(false);
 onMounted(() => (hydrated.value = true));
 const listed = computed(() => (hydrated.value ? garden.value.items || [] : []));
@@ -34,6 +40,8 @@ const shown = computed(
 			garden.value.grown &&
 			!garden.value.meadow)
 );
+// (nothing to hear where neither scene can run)
+const audible = computed(() => hydrated.value && came && garden.value.status !== 'unsupported');
 const indexOpen = ref(false);
 const panelRef = useTemplateRef<HTMLElement>('panel');
 const rootRef = useTemplateRef<HTMLElement>('root');
@@ -49,8 +57,13 @@ const current = computed(() => Math.round(garden.value.progress));
  * row, it changes once, smoothly, to the last one)
  */
 const SETTLE = 220;
-const season = ref<Season>(garden.value.season);
-const dusk = ref(garden.value.dusk);
+// (the hour may have made it night before the page woke up : told once it has, not while it does)
+const season = ref<Season>(seasonOf());
+const dusk = ref(false);
+onMounted(() => {
+	season.value = garden.value.season;
+	dusk.value = garden.value.dusk;
+});
 let seasonTimeout: ReturnType<typeof setTimeout> | undefined;
 let duskTimeout: ReturnType<typeof setTimeout> | undefined;
 
@@ -62,11 +75,14 @@ const nextSeason = () => {
 };
 
 const toggleDusk = () => {
-	dusk.value = !dusk.value;
+	// (an eclipse is seen in the water only)
+	const kept = pond.value ? pressSky(dusk.value) : null;
+	dusk.value = kept ?? !dusk.value;
 	clearTimeout(duskTimeout);
 	duskTimeout = setTimeout(() => $garden.setKey('dusk', dusk.value), SETTLE);
 };
 
+watch(pond, (there) => !there && endEclipse());
 watch(
 	() => garden.value.season,
 	(value) => {
@@ -212,11 +228,12 @@ onKeyStroke('Escape', () => (indexOpen.value = false));
 </script>
 
 <template>
-	<div ref="root" class="garden-controls" :class="{ 'is-shown': shown }" :inert="!shown">
+	<div ref="root" class="garden-controls" :class="{ 'is-shown': shown }">
 		<div class="buttons">
 			<button
 				class="control"
 				type="button"
+				:inert="!shown"
 				:aria-label="$t('gardenSeason', { season: $t(`season-${season}`) })"
 				@click="nextSeason"
 			>
@@ -224,10 +241,32 @@ onKeyStroke('Escape', () => (indexOpen.value = false));
 					<svg v-if="season === 'spring'" key="spring" viewBox="0 0 24 24">
 						<path d="M5.6 18.4C4.6 10.9 9.6 4.6 19.4 4.6c0 9.8-6.3 14.8-13.8 13.8zM3.6 20.4 13.6 10.4" />
 					</svg>
-					<svg v-else-if="season === 'summer'" key="summer" viewBox="0 0 24 24">
-						<circle cx="12" cy="12" r="4.1" />
+					<svg v-else-if="season === 'summer'" key="summer" viewBox="1.2 0.8 21.6 21.6">
+						<path d="M12 6v16.5M12 22.5c-.3-2.2-2.2-3.5-5-3.6M12 22.5c.3-2.2 2.2-3.5 5-3.6" />
 						<path
-							d="M12 2.6v2.3M12 19.1v2.3M2.6 12h2.3M19.1 12h2.3M5.35 5.35l1.65 1.65M17 17l1.65 1.65M5.35 18.65 7 17M17 7l1.65-1.65"
+							class="fill"
+							transform="translate(12 6.5)"
+							d="M0 0C-2.4 -1.36 -2.4 -4.84 0 -6.2 2.4 -4.84 2.4 -1.36 0 0Z"
+						/>
+						<path
+							class="fill"
+							transform="translate(12 10.8) rotate(-50)"
+							d="M0 0C-2.3 -1.5 -2.3 -5.3 0 -6.8 2.3 -5.3 2.3 -1.5 0 0Z"
+						/>
+						<path
+							class="fill"
+							transform="translate(12 10.8) rotate(50)"
+							d="M0 0C-2.3 -1.5 -2.3 -5.3 0 -6.8 2.3 -5.3 2.3 -1.5 0 0Z"
+						/>
+						<path
+							class="fill"
+							transform="translate(12 16.4) rotate(-50)"
+							d="M0 0C-2.3 -1.5 -2.3 -5.3 0 -6.8 2.3 -5.3 2.3 -1.5 0 0Z"
+						/>
+						<path
+							class="fill"
+							transform="translate(12 16.4) rotate(50)"
+							d="M0 0C-2.3 -1.5 -2.3 -5.3 0 -6.8 2.3 -5.3 2.3 -1.5 0 0Z"
 						/>
 					</svg>
 					<svg v-else-if="season === 'autumn'" key="autumn" viewBox="0 0 24 24">
@@ -247,6 +286,7 @@ onKeyStroke('Escape', () => (indexOpen.value = false));
 				class="control"
 				:class="{ 'is-dusk': dusk }"
 				type="button"
+				:inert="!shown"
 				:aria-pressed="dusk"
 				:aria-label="$t(dusk ? 'gardenDay' : 'gardenDusk')"
 				@click="toggleDusk"
@@ -271,6 +311,7 @@ onKeyStroke('Escape', () => (indexOpen.value = false));
 				class="control"
 				:class="{ 'is-on': indexOpen }"
 				type="button"
+				:inert="!shown"
 				:aria-expanded="indexOpen"
 				aria-controls="garden-index"
 				:aria-label="$t('gardenIndex')"
@@ -280,6 +321,24 @@ onKeyStroke('Escape', () => (indexOpen.value = false));
 					<path class="stack-back" d="M9 4.8 17.6 3.3a1 1 0 0 1 1.15.8l1.9 10.7a1 1 0 0 1-.8 1.15l-1.35.24" />
 					<rect class="stack-front" x="4" y="7" width="11.5" height="14" rx="1" />
 					<path class="stack-front" d="M4 17.4h11.5" />
+				</svg>
+			</button>
+
+			<button
+				class="control sound"
+				:class="{ 'is-there': audible, 'is-playing': sound }"
+				type="button"
+				:inert="!audible"
+				:aria-label="$t(sound ? 'soundOff' : 'soundOn')"
+				@click="toggleSound"
+			>
+				<svg viewBox="0 0 24 24">
+					<path class="bar" d="M4.5 9.5v5" />
+					<path class="bar" d="M9.5 5v14" />
+					<path class="bar" d="M14.5 7.5v9" />
+					<path class="bar" d="M19.5 9.5v5" />
+					<path class="strike-gap" d="M4 20 20 4" pathLength="1" />
+					<path class="strike" d="M4 20 20 4" pathLength="1" />
 				</svg>
 			</button>
 		</div>
@@ -352,7 +411,8 @@ onKeyStroke('Escape', () => (indexOpen.value = false));
 	align-items: flex-end;
 	pointer-events: none;
 
-	&.is-shown .buttons {
+	&.is-shown .control,
+	.sound.is-there {
 		pointer-events: auto;
 	}
 }
@@ -372,7 +432,7 @@ onKeyStroke('Escape', () => (indexOpen.value = false));
 		background 0.4s $power2Out,
 		scale 0.5s $power3InOut calc(var(--leave-order) * 0.06s);
 
-	@for $i from 1 through 3 {
+	@for $i from 1 through 4 {
 		&:nth-last-child(#{$i}) {
 			--order: #{$i - 1};
 		}
@@ -382,7 +442,8 @@ onKeyStroke('Escape', () => (indexOpen.value = false));
 		}
 	}
 
-	.is-shown & {
+	.is-shown &:not(.sound),
+	&.sound.is-there {
 		scale: 1;
 		transition:
 			background 0.4s $power2Out,
@@ -437,6 +498,52 @@ onKeyStroke('Escape', () => (indexOpen.value = false));
 			fill: currentColor;
 			stroke: none;
 		}
+	}
+
+	// The sound : four bars, swaying each at its own pace while it plays ; still, struck through, when it is cut
+	.bar {
+		transform-origin: 12px 12px;
+		animation: sway 1.9s $sineInOut infinite alternate paused;
+
+		&:nth-child(2) {
+			animation-duration: 2.3s;
+		}
+
+		&:nth-child(3) {
+			animation-duration: 1.7s;
+		}
+
+		&:nth-child(4) {
+			animation-duration: 2.6s;
+		}
+
+		@media (prefers-reduced-motion: reduce) {
+			animation: none;
+		}
+	}
+
+	&.is-playing .bar {
+		animation-play-state: running;
+	}
+
+	.strike,
+	.strike-gap {
+		stroke-dasharray: 1 1;
+		transition: stroke-dashoffset 0.6s $power3InOut;
+	}
+
+	// (the button's black either side of it : it cuts the bars)
+	.strike-gap {
+		stroke: $eerieBlack;
+		stroke-width: 5;
+	}
+
+	&.is-playing :is(.strike, .strike-gap) {
+		visibility: hidden;
+		stroke-dashoffset: 1.02;
+		transition:
+			stroke-dashoffset 0.6s $power3InOut,
+			visibility 0s 0.6s;
 	}
 
 	// The index : a little stack of prints, the one behind turning away on hover, open
@@ -755,6 +862,16 @@ onKeyStroke('Escape', () => (indexOpen.value = false));
 
 	.cover-leave-to {
 		translate: 0 var(--leave);
+	}
+}
+
+@keyframes sway {
+	from {
+		transform: scaleY(1);
+	}
+
+	to {
+		transform: scaleY(0.55);
 	}
 }
 

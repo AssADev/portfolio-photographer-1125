@@ -1,13 +1,16 @@
-import { abs, length, mix, normalize, smoothstep, step, texture, vec2, vec3 } from 'three/tsl';
+import { abs, cameraPosition, cross, dFdx, dFdy, dot, float, length, mix, normalize, positionWorld, pow, reflect, saturate, smoothstep, step, texture, vec2, vec3 } from 'three/tsl';
 import { Vector3 } from 'three/webgpu';
 
 import { between, ease } from '#utils/math.ts';
+import { asked, lucky } from '#utils/secrets.ts';
 
-import type { Vec2 } from '../../garden/shared';
-import { depthAt } from '../field';
+import type { Float, Vec2 } from '../../garden/shared';
+import { cue } from '../../sound/cues';
+import { depthAt, iceAt } from '../field';
+import { pu } from '../looks';
 import type { PondMaps } from '../water';
 
-import { Beast, type Tint, standing } from './Beast';
+import { Beast, type Section, type Tint, standing } from './Beast';
 import { DIVE, type Surroundings, apart, deepWay, sectionAt, wrapAngle } from './common';
 import { dabs } from './light';
 
@@ -19,8 +22,13 @@ const AFLOAT = -0.27;
 /** Its eyes : where (its right one), how round (× its length) */
 const EYE = { x: 0.133, y: 0.219, z: 0.318, r: 0.042 } as const;
 /** Which way its right eye looks ; a blink : how long (s), how long between two (s), how often it blinks twice */
-const GAZE = [0.72, 0.62, 0.3] as const;
+const GAZE = [0.93, 0.2, 0.3] as const;
 const BLINK = { lasts: 0.24, every: [2.2, 6.5], twice: 0.25 } as const;
+/** One visit in so many, it wears a crown */
+const CROWN_ODDS = 12;
+/** Its crown, told from its skin (its tint's mark) */
+const CROWN = -1;
+const GOLD = -2;
 /** Sitting : how far it leans back on its haunches (rad), how high its middle is then (× its length) */
 const SITTING = { lean: 0.36, lift: 0.085 } as const;
 
@@ -44,7 +52,7 @@ type Pad = [x: number, z: number, size: number, y: number, cup: number];
 /**
  * A green frog, in summer : on a lily pad, still, its throat beating, croaking now and then. From what comes near, or
  * when it feels like it, it leaps into the water, swims off in long strokes, floats with only its eyes out, then climbs
- * on another pad.
+ * on another pad. Never in winter : it sleeps in the mud.
  */
 export class Frog {
 	public readonly body = new Beast();
@@ -54,7 +62,9 @@ export class Frog {
 	private readonly lids: { bone: number; side: number }[] = [];
 	/** Its next blink (s), and where it is in this one */
 	private blink = between(...BLINK.every);
-	private readonly throat: number;
+	private throat!: number;
+	private crown!: number;
+	private readonly crowned = lucky('frog', CROWN_ODDS);
 	private state: 'away' | 'sitting' | 'leaping' | 'swimming' | 'floating' = 'away';
 	private over = false;
 	private x = 0;
@@ -79,7 +89,8 @@ export class Frog {
 	private way: [number, number] = [0, 0];
 	private croak = between(...LIFE.croak);
 
-	constructor(maps: PondMaps) {
+	/** Shaped bit by bit : a pause between two, for the page to have its frame */
+	public *shape(maps: PondMaps) {
 		const { body } = this;
 		const trunk = body.joint(-1, [0, 0, 0]);
 		const green: Tint = [0.1, 0.165, 0.03, 1];
@@ -130,6 +141,7 @@ export class Frog {
 				return 1 + folds + trough + hips + loins + shoulders + canthus + brow + mouth;
 			}
 		);
+		yield;
 		for (const side of [1, -1]) {
 			// (its eyes : small, gold flecked with black round their pupil, half sunk in its head under a lid ; another lid,
 			// turned down under them, that comes up over them as it blinks ; the round of its ear behind)
@@ -207,48 +219,121 @@ export class Frog {
 			const sac = body.joint(trunk, [side * 0.15, 0.13, 0.28]);
 			body.ball([side * 0.15, 0.13, 0.28], 0.08, sac, () => [0.55, 0.55, 0.46, 0], 10);
 			this.sacs.push(sac);
+			yield;
 		}
 		this.throat = body.joint(trunk, [0, 0.12, 0.3]);
 		body.ball([0, 0.118, 0.3], [0.13, 0.06, 0.13], this.throat, () => pale, 10);
+		this.crown = this.modelCrown(trunk);
 		body.build(
 			maps,
 			'Frog',
 			(rest, tint) => {
 				const at = rest.xz as Vec2;
 				const marks = tint.a.min(1);
-				// (its skin a damp leather : its tone in broad soft patches, finely grained, small warts raised along its back)
+				// (its skin a damp leather : its tone in broad soft patches)
 				const broad = texture(maps.noise, at.mul(0.8)).r;
 				const skin = vec2(rest.x.add(rest.y.mul(0.8)), rest.z.add(rest.y.mul(0.4))) as Vec2;
 				const grain = texture(maps.noise, skin.mul(3.6) as Vec2).b;
-				const warts = dabs(skin.mul(vec2(30, 24)) as Vec2, 0.42, 21);
-				const tone = broad.mul(0.55).add(0.72).mul(grain.mul(0.3).add(0.85)).mul(warts.mul(0.3).add(0.95));
+				// (a damp smooth skin, barely grained)
+				const grains = texture(maps.noise, skin.mul(9) as Vec2).g;
+				const tone = broad.mul(0.4).add(0.8).mul(grain.mul(0.16).add(0.92)).mul(grains.mul(0.1).add(0.95));
 				// (small dark spots, in loose rows, more on its flanks ; each a little raised)
 				const ragged = texture(maps.noise, at.mul(2.6)).rg.sub(0.5);
 				const spots = smoothstep(0.3, 0.75, dabs(at.mul(vec2(21, 16)).add(ragged.mul(0.22)) as Vec2, 0.5, 3)).mul(smoothstep(0.03, 0.07, abs(rest.x))).mul(marks);
 				// (its thighs and its shins barred, marbled)
 				const bars = smoothstep(0.1, 0.75, rest.z.mul(34).add(ragged.x.mul(2.4)).sin()).mul(smoothstep(1.05, 1.2, tint.a));
-				const line = smoothstep(0.03, 0.012, abs(rest.x.add(ragged.x.mul(0.01)))).mul(smoothstep(-0.46, -0.38, rest.z)).mul(smoothstep(0.12, 0.2, rest.y));
-				const marked = mix(tint.rgb.mul(tone), vec3(0.036, 0.04, 0.016).mul(tone), spots.mul(0.82).max(bars.mul(0.68)));
+				const line = smoothstep(0.026, 0.008, abs(rest.x.add(ragged.x.mul(0.01)))).mul(smoothstep(-0.46, -0.38, rest.z)).mul(smoothstep(0.12, 0.2, rest.y));
+				// (each spot in a pale halo, a little lighter in its middle ; the green a little yellower here and there)
+				const halo = smoothstep(0.02, 0.3, dabs(at.mul(vec2(21, 16)).add(ragged.mul(0.22)) as Vec2, 0.5, 3)).mul(smoothstep(0.03, 0.07, abs(rest.x))).mul(marks).sub(spots).max(0);
+				const leafy = tint.rgb.mul(mix(vec3(0.92, 1, 1.02), vec3(1.14, 1.03, 0.86), broad));
+				const ground = mix(leafy, vec3(0.3, 0.33, 0.09), halo.mul(0.28)).mul(tone);
+				const marked = mix(ground, mix(vec3(0.022, 0.025, 0.012), vec3(0.06, 0.055, 0.02), grain).mul(tone), spots.mul(0.8).max(bars.mul(0.5)));
 				// (the folds down its back paler, bronze)
 				const fold = smoothstep(0.034, 0.012, abs(abs(rest.x).sub(rest.z.mul(0.06).add(0.138)))).mul(smoothstep(-0.38, -0.26, rest.z)).mul(smoothstep(0.2, 0.12, rest.z)).mul(smoothstep(0.17, 0.2, rest.y));
 				const coat = mix(mix(marked, vec3(0.2, 0.17, 0.05).mul(tone), fold.mul(0.6)), vec3(0.25, 0.33, 0.08).mul(tone), line.mul(marks).mul(0.8));
-				// (its eyes : a thin bright ring round the pupil, the gold beyond it flecked with black)
+				// (its eyes, looking out to its sides : a pupil lying level, a thin bright ring round it, a dull gold flecked with black
+				// ; the lid heavy over them, its shade beneath it)
 				const onEye = step(tint.a, 0.01).mul(step(tint.g, 0.4)).mul(step(0.5, tint.r));
 				const e = normalize(vec3(abs(rest.x).sub(EYE.x), rest.y.sub(EYE.y), rest.z.sub(EYE.z)));
 				const off = e.sub(normalize(vec3(...GAZE)));
-				const round = length(vec3(off.x.mul(1.9), off.y.mul(1.9), off.z.mul(1.35)));
+				const round = length(vec2(off.y.mul(2.6), off.z.mul(1.25)));
 				const flecks = smoothstep(0.42, 0.62, texture(maps.noise, e.yz.mul(1.4) as Vec2).b).mul(smoothstep(0.75, 1.1, round));
-				const gold = mix(vec3(0.62, 0.36, 0.05), vec3(0.09, 0.05, 0.012), flecks.mul(0.75));
-				const iris = mix(mix(gold, vec3(0.8, 0.6, 0.16), smoothstep(0.76, 0.66, round).mul(0.8)), vec3(0.003), smoothstep(0.58, 0.5, round));
-				const rim = mix(iris, vec3(0.01, 0.01, 0.005), smoothstep(1.35, 1.55, round));
-				// (the lid over them from within)
-				const lid = smoothstep(0.02, -0.12, e.x.add(0.16));
-				return mix(coat, mix(rim, vec3(0.1, 0.15, 0.03).mul(tone), lid), onEye) as typeof rest;
+				const gold = mix(vec3(0.4, 0.25, 0.05), vec3(0.06, 0.036, 0.012), flecks.mul(0.75));
+				const iris = mix(mix(gold, vec3(0.6, 0.44, 0.12), smoothstep(0.76, 0.66, round).mul(0.8)), vec3(0.003), smoothstep(0.58, 0.5, round));
+				const rim = mix(iris, vec3(0.01, 0.01, 0.005), smoothstep(1.08, 1.2, round));
+				const brow = e.y.sub(e.x.mul(0.12));
+				const lid = smoothstep(0.52, 0.58, brow).max(smoothstep(0.24, 0.12, e.x)).max(smoothstep(1.22, 1.3, round));
+				const high = grains.mul(0.09).mul(float(1).sub(onEye));
+				const own = mix(coat, mix(rim.mul(smoothstep(0.54, 0.3, brow).mul(0.7).add(0.3)), vec3(0.1, 0.15, 0.03).mul(tone), lid), onEye);
+				// (its gold : the sky, the dark of the horizon and the pads' warm green mirrored in it, the sun on its edges)
+				const toEye = normalize(cameraPosition.sub(positionWorld));
+				const flat = normalize(cross(dFdx(positionWorld), dFdy(positionWorld)));
+				const face = flat.mul(step(0, dot(flat, toEye)).mul(2).sub(1));
+				const mirror = reflect(toEye.negate(), face);
+				const shone = smoothstep(-0.15, 0.95, mirror.y).mul(0.95).add(smoothstep(0.12, -0.1, abs(mirror.y.sub(0.28))).mul(-0.3)).add(0.42);
+				const spark = pow(saturate(dot(mirror, normalize(pu.sunDirection))), 22).mul(1.6);
+				const metal = tint.rgb.mul(tint.rgb.mul(0.35).add(0.75)).mul(shone).add(vec3(1, 0.82, 0.5).mul(spark));
+				const jewel = mix(tint.rgb, metal, step(tint.a, -1.5));
+				return [mix(own, jewel, step(tint.a, -0.5)) as typeof rest, high as Float, float(1) as Float];
 			},
-			0.3,
+			0.6,
 			true,
-			0.0013
+			0.0002
 		);
+		return this;
+	}
+
+	/**
+	 * A small gold crown between its eyes, a little askew : its wall rising in five tall points and five low ones, a pearl
+	 * on each, a beaded rim, rubies and sapphires in their settings, crimson velvet inside (shrunk to nothing when it has
+	 * none)
+	 */
+	private modelCrown(trunk: number) {
+		const { body } = this;
+		const [y, z, r] = [0.264, 0.296, 0.088];
+		const bone = body.joint(trunk, [0, y - 0.02, z]);
+		const gold: Tint = [0.95, 0.56, 0.12, GOLD];
+		const inside: Tint = [0.5, 0.24, 0.035, GOLD];
+		const round = (k: number, out = r, up = y): [number, number, number] => [Math.cos(k * Math.PI * 2) * out, up, z + Math.sin(k * Math.PI * 2) * out];
+		// (how high its wall stands there : five spires, hollowed between, a small one in each hollow)
+		const wall = (k: number) => {
+			const at = Math.abs(((k * 5 + 0.75) % 1) - 0.5) * 2;
+			return 0.014 + 0.062 * Math.max(0, at - 0.3) ** 1.7 * 1.83 + 0.026 * Math.max(0, 1 - at / 0.24) ** 1.3;
+		};
+		const steps = 100;
+		body.loft(
+			Array.from({ length: steps + 1 }, (_, i): Section => ({ at: round(i / steps), wide: 0.0062, up: wall(i / steps), down: 0.015, bone })),
+			steps,
+			14,
+			(_, a) => (Math.cos(a) > 0.25 ? inside : gold)
+		);
+		const ring = (up: number, out: number, thick: number) =>
+			body.loft(Array.from({ length: 25 }, (_, i): Section => ({ at: round(i / 24, out, up), wide: thick, up: thick, bone })), 48, 8, () => gold);
+		ring(y - 0.014, r * 1.05, 0.0058);
+		ring(y + 0.009, r * 1.045, 0.0036);
+		for (let i = 0; i < 30; i++) body.ball(round(i / 30, r * 1.09, y - 0.014), 0.0052, bone, () => gold, 5);
+		body.ball([0, y - 0.004, z], [r * 0.93, 0.03, r * 0.93], bone, (n) => [0.3 + 0.12 * n.y, 0.008, 0.022, CROWN], 14, new Vector3(0, 1, 0));
+		for (let i = 0; i < 5; i++) {
+			const tall = (i + 0.25) / 5;
+			const low = tall + 0.1;
+			const pearl = (n: Vector3): Tint => (n.y > 0.75 ? [1, 0.98, 0.95, CROWN] : [0.84, 0.79, 0.74, CROWN]);
+			body.ball(round(tall, r, y + 0.081), 0.0135, bone, pearl, 10);
+			body.ball(round(low, r, y + 0.044), 0.0085, bone, pearl, 8);
+			// (a stone cut in the band under each, a glint on it, in a collar of gold)
+			for (const [at, size, stone] of [
+				[tall, 0.0118, i % 2 ? [0.02, 0.07, 0.5] : [0.6, 0.01, 0.045]],
+				[low, 0.0076, [0.02, 0.36, 0.16]]
+			] as const) {
+				const way = new Vector3(Math.cos(at * Math.PI * 2), 0, Math.sin(at * Math.PI * 2));
+				body.ball(round(at, r * 1.025, y - 0.001), size * 1.28, bone, () => gold, 8);
+				body.ball(round(at, r * 1.075, y - 0.001), size, bone, (n) => {
+					const lit = n.dot(way) * 0.5 + n.y * 0.86 > 0.86 ? 3 : 0.55 + Math.max(0, n.y);
+					return [Math.min(1, stone[0] * lit + (lit > 2 ? 0.3 : 0)), Math.min(1, stone[1] * lit + (lit > 2 ? 0.3 : 0)), Math.min(1, stone[2] * lit + (lit > 2 ? 0.3 : 0)), CROWN];
+				}, 10);
+			}
+		}
+		body.joints[bone].turn.set(-0.1, 0.2, 0.13);
+		return bone;
 	}
 
 	/** Where it is */
@@ -329,15 +414,15 @@ export class Frog {
 	}
 
 	/** Into the water, away from (x, z), clear of the other pads if it can */
-	private dive({ flora }: Surroundings, fx?: number, fz?: number) {
+	private dive({ flora, threshold }: Surroundings, fx?: number, fz?: number) {
 		const off = fx === undefined ? this.heading : Math.atan2(this.x - fx, this.z - fz!);
 		let best: [number, number] = [this.x + Math.sin(off) * 0.3, this.z + Math.cos(off) * 0.3];
-		for (let i = 0; i < 10; i++) {
+		for (let i = 0; i < 24; i++) {
 			const a = off + between(-0.25, 0.25) * i * 0.6;
 			const d = between(0.24, 0.36);
 			const x = this.x + Math.sin(a) * d;
 			const z = this.z + Math.cos(a) * d;
-			if (flora.pads.some((pad) => Math.hypot(pad[0] - x, pad[1] - z) < pad[2] + 0.03)) continue;
+			if (flora.pads.some((pad) => Math.hypot(pad[0] - x, pad[1] - z) < pad[2] + 0.03) || iceAt(x, z, threshold) > 0.02) continue;
 			best = [x, z];
 			break;
 		}
@@ -383,6 +468,7 @@ export class Frog {
 					this.sit(this.toPad);
 				} else {
 					ripples.push(this.x, this.z, 0.04, -0.011);
+					cue('plop', view.across(this.x, this.z));
 					ripples.push(this.x + Math.sin(this.heading) * 0.03, this.z + Math.cos(this.heading) * 0.03, 0.03, -0.006);
 					this.speed = 0.5;
 					const a = this.heading + between(-0.5, 0.5);
@@ -407,6 +493,12 @@ export class Frog {
 			this.z += Math.cos(this.heading) * this.speed * dt;
 			wantY = -Math.min(0.1, Math.max(0.05, depthAt(this.x, this.z) - 0.04));
 			if (!this.over && (Math.hypot(this.way[0] - this.x, this.way[1] - this.z) < 0.09 || this.clock > 9)) {
+				// (never up under the ice)
+				if (iceAt(this.x, this.z, threshold) > 0.02) {
+					const free = Array.from({ length: 14 }, () => view.somewhere()).filter(([x, z]) => iceAt(x, z, threshold) < 0.01);
+					free.sort((a, b) => Math.hypot(a[0] - this.x, a[1] - this.z) - Math.hypot(b[0] - this.x, b[1] - this.z));
+					if (free.length) return this.swimTo(...free[0]);
+				}
 				this.state = 'floating';
 				this.clock = 0;
 				this.lasts = between(...LIFE.floats);
@@ -422,7 +514,7 @@ export class Frog {
 			stretch = 0.42 + Math.sin(around.time * 0.9) * 0.05;
 			pitch = 0.16;
 			// (no pad in sight : a water lily opens close by, for it)
-			if (this.clock > 1 && this.clock - dt <= 1 && !this.over && !this.padNear(around, view.x, view.z, 9)) {
+			if (this.clock > 1 && this.clock - dt <= 1 && !this.over && threshold > 1.5 && !this.padNear(around, view.x, view.z, 9)) {
 				const to = Math.atan2(view.x - this.x, view.z - this.z);
 				for (let i = 0; i < 8; i++) {
 					const a = to + between(-0.9, 0.9) * (1 + i * 0.3);
@@ -463,11 +555,13 @@ export class Frog {
 		let sac = 0;
 		if (this.croak < 0) {
 			const t = -this.croak;
+			if (still && t <= dt) cue('croak', view.across(this.x, this.z));
 			sac = still && t < 1.5 ? Math.max(0, Math.sin(t * Math.PI * 4) * 0.35 + 0.65) * ease(t * 8) * (1 - ease((t - 1.25) * 4)) : 0;
 			if (this.state === 'floating' && sac > 0.6 && Math.random() < dt * 8) ripples.push(this.x, this.z, 0.03, 0.0008);
 			if (t > 1.5) this.croak = between(...LIFE.croak);
 		}
 		this.sacs.forEach((bone) => body.joints[bone].scale.setScalar(0.02 + sac));
+		body.joints[this.crown].scale.setScalar(this.crowned || asked('frog') ? 1 : 1e-4);
 		const beat = still ? 0.5 + 0.5 * Math.sin(around.time * 9) : 0;
 		body.joints[this.throat].scale.set(1 + beat * 0.1, 1 + beat * 0.5, 1 + beat * 0.12);
 		// Its eyes shut a moment : the lid comes up from under them, then down again (and as it meets the water)

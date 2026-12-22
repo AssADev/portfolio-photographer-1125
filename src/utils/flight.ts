@@ -38,6 +38,8 @@ type Flight = {
 		ready: boolean;
 		/** It gives way at once, once exactly over what it lands on (a print of the garden, which takes its place) */
 		instant: boolean;
+		/** When what it lands on was last there (ms) */
+		seen: number;
 		/** Drawn onto it from then on (ms) : the last of the way, whatever the spring still has to go */
 		snapping: number;
 	} | null;
@@ -106,6 +108,8 @@ const SNAP_NEAR = 28;
 const SNAP_AFTER = 0.45;
 /** Given way : the frames it stays over what took its place (the garden draws it on its own frame) */
 const HANDING = 2;
+/** Landing on what is no longer there (the path scrolled on, its print out of sight) : given up after this long (ms) */
+const LOST_AFTER = 160;
 /** Given up if its page never comes (ms) */
 const TIMEOUT = 9000;
 
@@ -274,6 +278,8 @@ const tick = (now: number) => {
 	// Landing on a print : once it is ready (near enough, or after a while), drawn onto it over the last of the way,
 	// its frame and its look with it ; there, it gives way at once : no fade, the print is the same picture
 	const landing = current.landing;
+	if (landing && target) landing.seen = now;
+	if (landing && !current.leaving && now - landing.seen > LOST_AFTER) return end();
 	let snap = 0;
 	if (landing?.instant && landing.ready && goal) {
 		if (!landing.snapping && (far < SNAP_NEAR || (now - landing.since) / 1000 > SNAP_AFTER)) landing.snapping = now;
@@ -506,7 +512,7 @@ export function landFlightOn(target: () => Points | null, frame?: Frame, ready?:
 		if (!flight) return resolve();
 		flight.target = target;
 		if (frame) flight.borderGoal = frame;
-		const landing = { resolve, settled: 0, since: performance.now(), ready: !ready, instant, snapping: 0 };
+		const landing = { resolve, settled: 0, since: performance.now(), seen: performance.now(), ready: !ready, instant, snapping: 0 };
 		flight.landing = landing;
 		void ready?.finally(() => (landing.ready = true));
 	});

@@ -152,10 +152,11 @@
 	translate: 0 $below;
 }
 
-// What lies on the pond (the biography) : its shadow on the water, blue and soft, darker right under it
+// What lies on the pond (the biography) : its shadow on the water, blue and soft, darker right under it, down
+// to the left (the sun is up to the right, as the plants' shadows tell)
 $water-shadow:
-	0 2px 5px rgb(8 30 38 / 22%),
-	0 22px 46px -16px rgb(6 28 38 / 55%);
+	-2px 3px 6px rgb(8 30 38 / 24%),
+	-14px 22px 44px -14px rgb(6 28 38 / 55%);
 
 // A price on a label of the pond, the same on each
 @mixin label-price {
@@ -207,7 +208,7 @@ $water-shadow:
 		&:first-of-type {
 			left: 8px;
 			transform: translate3d(0, -50%, 0);
-			transition: transform 0.4s $elasticOut 0.2s;
+			transition: transform 0.6s $power4Out 0.12s;
 		}
 
 		&:last-of-type {
@@ -231,7 +232,7 @@ $water-shadow:
 
 		&:last-of-type {
 			transform: translate3d(0, -50%, 0) scale3d(1, 1, 1);
-			transition: transform 0.4s $elasticOut 0.2s;
+			transition: transform 0.6s $power4Out 0.12s;
 		}
 	}
 }

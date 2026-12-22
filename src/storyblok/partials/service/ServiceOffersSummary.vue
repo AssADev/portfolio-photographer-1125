@@ -2,7 +2,6 @@
 import { useEventListener } from '@vueuse/core';
 import { onBeforeUnmount, ref, useTemplateRef } from 'vue';
 
-import { trackNavigationClick } from '#utils/tracking.ts';
 
 import TextRuns from '#components/utils/TextRuns.vue';
 
@@ -86,7 +85,6 @@ onBeforeUnmount(() => {
 					:href="overview.brochure"
 					target="_blank"
 					rel="noopener noreferrer"
-					@click="trackNavigationClick"
 					>{{ $t('downloadTheBrochure') }}</a
 				>
 			</header>

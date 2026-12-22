@@ -37,6 +37,8 @@ import { embossed, overWater, underWater, veiled } from './light';
 
 type Point = [number, number, number];
 export type Tint = [r: number, g: number, b: number, mark?: number];
+/** How a scene lights a coat that faces `n` */
+export type Light = (coat: Vec3, n: Vec3) => Vec4;
 
 const _t = new Matrix4();
 const _back = new Matrix4();
@@ -51,11 +53,24 @@ const _side = new Vector3();
 const _up = new Vector3();
 const _way = new Vector3();
 
+const smooth = (from: number, to: number, x: number) => {
+	const t = Math.max(0, Math.min(1, (x - from) / (to - from)));
+	return t * t * (3 - 2 * t);
+};
+const bell = (x: number, at: number, wide: number) => Math.exp(-(((x - at) / wide) ** 2));
+
+/** A feather's half width along it (0..1) : a broad vane, round at its end ; a wisp of down */
+const VANE_SHAPE = [[0, 0.5], [0.35, 0.95], [0.68, 1], [0.88, 0.72], [0.975, 0.34], [1, 0.06]] as const;
+const DOWN_SHAPE = [[0, 0.9], [1, 0.03]] as const;
+
 /** One section along a limb or a body : where, its half width, how far up and down, and the bone it follows (between two : both) */
 export type Section = { at: Point; wide: number; up: number; down?: number; bone: number };
 
-/** `slid` : how far it has slid along its parent (a neck drawn into its shoulders) */
-type Joint = { parent: number; at: Vector3; turn: Euler; scale: Vector3; slid: number; world: Matrix4 };
+/**
+ * `slid` : how far it has slid along its parent (a neck drawn into its shoulders) ; `shift` : where it stands, moved from
+ * there (each of several bodies in one mesh)
+ */
+type Joint = { parent: number; at: Vector3; turn: Euler; scale: Vector3; slid: number; shift?: Vector3; world: Matrix4 };
 
 /**
  * A creature's body, modelled in its own lengths (x its right, y up, z ahead), in one mesh moved by a few bones. Built
@@ -71,6 +86,7 @@ export class Beast {
 	private readonly coat: number[] = [];
 	private readonly index: number[] = [];
 	private readonly skins: Matrix4[] = [];
+	private feathered = false;
 	/** Under the water's face, above it : the same body, each drawn in its own scene */
 	public under!: Mesh;
 	public over: Mesh | null = null;
@@ -183,6 +199,64 @@ export class Beast {
 				const k = start + i * row + j;
 				this.index.push(k, k + row, k + 1, k + 1, k + row, k + row + 1);
 			}
+		/** Where a point of it lies, which way it faces, the bone it follows : by how far along (0..1) and around (0..1) */
+		return (t: number, turn: number, p: Vector3, n: Vector3) => {
+			const [x, y] = [Math.max(0, Math.min(1, t)) * rings, (turn - Math.floor(turn)) * around];
+			const [i, j] = [Math.min(Math.floor(x), rings - 1), Math.min(Math.floor(y), around - 1)];
+			const [f, g] = [x - i, y - j];
+			p.set(0, 0, 0);
+			n.set(0, 0, 0);
+			for (const [k, share] of [
+				[start + i * row + j, (1 - f) * (1 - g)],
+				[start + (i + 1) * row + j, f * (1 - g)],
+				[start + i * row + j + 1, (1 - f) * g],
+				[start + (i + 1) * row + j + 1, f * g]
+			]) {
+				for (const [out, from] of [[p, this.position], [n, this.normal]] as const) {
+					out.x += from[k * 3] * share;
+					out.y += from[k * 3 + 1] * share;
+					out.z += from[k * 3 + 2] * share;
+				}
+			}
+			n.normalize();
+			const k = (start + i * row) * 3;
+			return this.follow[k] + this.follow[k + 2];
+		};
+	}
+
+	/**
+	 * A feather, its quill at `p` on a skin facing `n`, laid toward `way` : a blade `long` by `wide`, rounded across,
+	 * lifting off by `lift` (a share of its length) toward its tip ; `pointed` : it narrows to a tuft of down ; `round` :
+	 * how rounded the light finds it. Its
+	 * skin is told how far across it a point lies (-1..1), how far along (0..1), and which it is (2..3)
+	 */
+	public feather(
+		p: Vector3,
+		n: Vector3,
+		way: Vector3,
+		{ long, wide, lift, pointed = false, round = pointed ? 0.35 : 0.2 }: { long: number; wide: number; lift: number; pointed?: boolean; round?: number },
+		bone: number,
+		tint: Tint
+	) {
+		this.feathered = true;
+		const start = this.position.length / 3;
+		const along = _way.copy(way).addScaledVector(n, -way.dot(n)).normalize();
+		const side = _side.crossVectors(n, along);
+		const own = 2 + Math.random() * 0.98;
+		const shape = pointed ? DOWN_SHAPE : VANE_SHAPE;
+		for (const [t, half] of shape)
+			for (const x of [-1, 0, 1]) {
+				// (its middle stands a little over its edges ; it leaves the skin, then bends back toward it)
+				const high = lift * long * (t * 1.5 - t * t * 0.62) + (x ? 0 : wide * 0.09 * half) + 0.0012;
+				_v.copy(p).addScaledVector(along, t * long).addScaledVector(side, x * half * wide).addScaledVector(n, high);
+				_up.copy(n).addScaledVector(side, x * round).addScaledVector(along, pointed ? 0.2 : 0).normalize();
+				this.point(_v, _up, tint, bone, [x, t, own]);
+			}
+		for (let i = 0; i < shape.length - 1; i++)
+			for (let j = 0; j < 2; j++) {
+				const k = start + i * 3 + j;
+				this.index.push(k, k + 3, k + 1, k + 1, k + 3, k + 4);
+			}
 	}
 
 	/** A ball ; `cap`, only what of it faces that way (a lid) */
@@ -271,14 +345,15 @@ export class Beast {
 				[0.42, 0.98],
 				[0.62, 0.66],
 				[0.72, 0.76],
-				[0.9, 0.5],
-				[0.97, 0.72],
-				[1, 0.12]
+				[0.84, 0.5],
+				[0.93, 0.58],
+				[0.975, 0.4],
+				[1, 0.02]
 			];
 			this.loft(
 				shape.map(([k, r]) => ({ at: along(k), wide: thick * r, up: thick * r * 0.85, bone })),
-				14,
-				6,
+				24,
+				9,
 				() => colour
 			);
 		}
@@ -304,6 +379,89 @@ export class Beast {
 				count++;
 				if (count > 1) this.index.push(start, start + count - 1, start + count);
 			}
+	}
+
+	/**
+	 * A paw in one skin, from the wrist (`at`, `wrist` its half width) back : a fleshy palm, short round toes swelling out
+	 * of it, the web stretched between them as far as `web` (0..1 of their length), its edge hollowed by `dip`. `fan` : where
+	 * each toe points (rad) and how long it is ; `toe`, its half width ; `thick`, the palm's half height ; `bow`, how much it
+	 * curves down to its tips
+	 */
+	public paw(
+		at: Point,
+		fan: [angle: number, long: number][],
+		{ wrist, toe, thick, web, dip, bow }: Record<'wrist' | 'toe' | 'thick' | 'web' | 'dip' | 'bow', number>,
+		bone: number,
+		colour: (out: number, onToe: number, top: boolean) => Tint
+	) {
+		const rings = 12;
+		// (across it : each toe finely, so its tip is round, the web between two more loosely)
+		const across: number[] = [];
+		fan.forEach(([angle, long], k) => {
+			const half = toe / long;
+			for (let i = -4; i <= 4; i++) across.push(angle + Math.sin((i / 4) * (Math.PI / 2)) * half);
+			const next = fan[k + 1];
+			if (!next) return;
+			const [a, b] = [angle + half, next[0] - toe / next[1]];
+			for (let i = 1; i < 4; i++) across.push(a + ((b - a) * i) / 4);
+		});
+		const [first, final] = [across[0], across[across.length - 1]];
+		const point = (i: number, j: number, top: boolean) => {
+			const angle = across[j];
+			const u = (angle - first) / (final - first);
+			let k = fan.findIndex(([next]) => next > angle);
+			k = k < 0 ? fan.length - 2 : Math.max(0, k - 1);
+			const f = Math.max(0, Math.min(1, (angle - fan[k][0]) / (fan[k + 1][0] - fan[k][0])));
+			const [from, to] = [fan[k], fan[k + 1]];
+			const webbed = (from[1] + (to[1] - from[1]) * f) * web * (1 - dip * Math.sin(f * Math.PI));
+			const [own, long] = f < 0.5 ? from : to;
+			const side = Math.min(1, Math.abs(angle - own) / (toe / long));
+			const reach = side < 1 ? Math.max(webbed, long - toe + toe * Math.sqrt(1 - side * side)) : webbed;
+			const t = i / rings;
+			const far = reach * t;
+			// (how high it stands : the palm's dome, sinking to the web ; each toe a ridge, its two knuckles, its tip a pad)
+			const apart = Math.min(1, (Math.abs(angle - own) * far) / toe);
+			const ridge = Math.sqrt(1 - apart * apart);
+			const out = far / long;
+			const palm = thick * (1 - smooth(0.12, 0.62, out)) * (0.55 + 0.45 * Math.sin(Math.PI * Math.max(0.12, Math.min(0.88, u))));
+			const knuckle = 0.82 + 0.12 * bell(out, 0.5, 0.09) + 0.1 * bell(out, 0.74, 0.08) + 0.12 * bell(out, 0.93, 0.07);
+			const finger = toe * 0.86 * knuckle * ridge * smooth(0.18, 0.5, out);
+			const edge = Math.sqrt(Math.max(0, 1 - Math.max(0, (t - 0.86) / 0.14) ** 2));
+			const high = (Math.hypot(palm, finger) + toe * 0.12) * edge;
+			const start = (u * 2 - 1) * wrist;
+			const root = 1 - smooth(0, 0.6, out);
+			return {
+				at: new Vector3(
+					at[0] + start * root + Math.sin(angle) * far,
+					at[1] + (top ? high : -high * 0.72) - bow * out * out,
+					at[2] - Math.cos(angle) * far
+				),
+				tint: colour(out, ridge * smooth(0.3, 0.6, out), top),
+				u
+			};
+		};
+		const row = across.length;
+		for (const top of [true, false]) {
+			const start = this.position.length / 3;
+			const points = Array.from({ length: (rings + 1) * row }, (_, n) => point(Math.floor(n / row), n % row, top));
+			const facing = points.map(() => new Vector3());
+			const faces: [number, number, number][] = [];
+			for (let i = 0; i < rings; i++)
+				for (let j = 0; j < row - 1; j++) {
+					const n = i * row + j;
+					faces.push([n, n + row, n + 1], [n + 1, n + row, n + row + 1]);
+				}
+			for (const [a, b, c] of faces) {
+				const n = points[b].at.clone().sub(points[a].at).cross(points[c].at.clone().sub(points[a].at));
+				if (n.y < 0 === top) n.negate();
+				for (const each of [a, b, c]) facing[each].add(n);
+				this.index.push(start + a, start + b, start + c);
+			}
+			points.forEach(({ at: p, tint, u }, n) => {
+				if (facing[n].lengthSq() < 1e-20) facing[n].set(0, top ? 1 : -1, 0);
+				this.point(p, facing[n].normalize(), tint, bone, [u * 9, -p.z, 18]);
+			});
+		}
 	}
 
 	/** A whisker, a claw : a thin blade from one point to another, narrowing to nothing */
@@ -419,27 +577,28 @@ export class Beast {
 	}
 
 	/**
-	 * Its meshes, once modelled : `skin` paints it (its point at rest, its tint and its mark) ; `above` : part of it may
+	 * Its meshes, once modelled : `skin` paints it (its point at rest, its tint and its mark), and carves it (how high it
+	 * stands there, 0..1 ; else what is dark lies lower) ; `above` : part of it may
 	 * come out of the water
 	 */
 	public build(
 		maps: PondMaps,
 		name: string,
-		skin: (rest: Vec3, tint: Vec4) => Vec3,
+		skin: (rest: Vec3, tint: Vec4, coat: Vec3) => Vec3 | [coat: Vec3, height: Float, shine?: Float],
 		sheen: number,
 		above: boolean,
 		relief = 0.0012,
 		fur?: Fur
 	) {
-		// (its skin's own pattern as its relief : what is dark lies lower)
-		const raised = (coat: Vec3) =>
-			embossed(normalize(vNormal) as Vec3, coat.dot(vec3(0.4, 0.5, 0.1)).mul(relief) as Float);
+		const raised = (coat: Vec3, height = coat.dot(vec3(0.4, 0.5, 0.1)) as Float) =>
+			embossed(normalize(vNormal) as Vec3, height.mul(relief) as Float);
 		const geometry = new BufferGeometry();
 		geometry.setAttribute('position', new BufferAttribute(new Float32Array(this.position), 3));
 		geometry.setAttribute('normal', new BufferAttribute(new Float32Array(this.normal), 3));
 		geometry.setAttribute('beastTint', new BufferAttribute(new Float32Array(this.tint), 4));
 		geometry.setAttribute('beastBones', new BufferAttribute(new Float32Array(this.follow), 3));
-		if (fur) geometry.setAttribute('beastCoat', new BufferAttribute(new Float32Array(this.coat), 3));
+		const coated = fur !== undefined || this.feathered;
+		if (coated) geometry.setAttribute('beastCoat', new BufferAttribute(new Float32Array(this.coat), 3));
 		geometry.setIndex(this.index);
 		// (its hair's shells apart, over its skin, and only where it has any : its claws, its whiskers and its eyes drawn again
 		// in each of fourteen, they were 325 000 triangles, three times a frame)
@@ -454,7 +613,8 @@ export class Beast {
 			const furred: number[] = [];
 			for (let i = 0; i < this.index.length; i += 3) {
 				const corners = this.index.slice(i, i + 3);
-				if (corners.some((k) => this.tint[k * 4 + 3] > 0.02)) furred.push(...corners);
+				// (down too short to stand out of the skin : matt, but no shell of its own)
+				if (corners.some((k) => this.tint[k * 4 + 3] > 0.06)) furred.push(...corners);
 			}
 			coats.setIndex(furred);
 		}
@@ -482,20 +642,22 @@ export class Beast {
 		const vTint = varying(attribute('beastTint', 'vec4') as Vec4);
 		const vHigh = varying(placed.y) as Float;
 		const vShell = varying(shell) as Float;
-		const vCoat = varying((fur ? attribute('beastCoat', 'vec3') : vec3(0)) as Vec3) as Vec3;
+		const vCoat = varying((coated ? attribute('beastCoat', 'vec3') : vec3(0)) as Vec3) as Vec3;
 		const vBack = varying(
 			mix(first.mul(vec4(0, 0, -1, 0)), second.mul(vec4(0, 0, -1, 0)), follow.z).xyz as Vec3
 		) as Vec3;
 		/** Its skin here, lit by which normal, how much it shines ; its hair cut out of the shells */
 		const surface = () => {
-			const coat = skin(vRest, vTint).toVar() as Vec3;
-			if (!fur) return { coat, n: raised(coat), shine: float(sheen) as Float };
-			const { height, across } = locks(
+			const painted = skin(vRest, vTint, vCoat);
+			const [own, height, shines] = Array.isArray(painted) ? painted : [painted];
+			const coat = own.toVar() as Vec3;
+			if (!fur) return { coat, n: raised(coat, height), shine: float(sheen).mul(shines ?? 1) as Float };
+			const { height: lock, across } = locks(
 				vec3(vCoat.x, vCoat.y.mul(fur.rows), 0).xy as Vec2,
 				vCoat.z.add(0.5).floor() as Float
 			);
 			const furred = vTint.w.greaterThan(0.02);
-			If(vShell.greaterThan(0.01).and(furred.not().or(height.lessThan(vShell))), () => {
+			If(vShell.greaterThan(0.01).and(furred.not().or(lock.lessThan(vShell))), () => {
 				Discard();
 			});
 			// (dark at its roots, where no light comes, its tips the brighter ; each lock round, the next in its shade)
@@ -506,7 +668,7 @@ export class Beast {
 			// (short hair hides its roots : no dark between its locks)
 			const deep = mix(
 				float(1),
-				mix(float(0.3), float(1.5), smoothstep(0, 0.85, vShell)).mul(mix(float(0.75), float(1.1), height)),
+				mix(float(0.3), float(1.5), smoothstep(0, 0.85, vShell)).mul(mix(float(0.75), float(1.1), lock)),
 				smoothstep(0.05, 0.6, vTint.w).mul(0.8).add(0.2)
 			);
 			const shone = hairLight(normalize(back.add(n.mul(0.22))) as Vec3)
@@ -586,6 +748,36 @@ export class Beast {
 		});
 	}
 
+	/** Its one mesh in another scene's light : `skin` paints it (its tint, where on a feather), `light` lights it */
+	public dress(name: string, skin: (tint: Vec3, coat: Vec3, rest: Vec3, mark: Float) => Vec3, light: Light) {
+		const geometry = new BufferGeometry();
+		geometry.setAttribute('position', new BufferAttribute(new Float32Array(this.position), 3));
+		geometry.setAttribute('normal', new BufferAttribute(new Float32Array(this.normal), 3));
+		geometry.setAttribute('beastTint', new BufferAttribute(new Float32Array(this.tint), 4));
+		geometry.setAttribute('beastBones', new BufferAttribute(new Float32Array(this.follow), 3));
+		geometry.setAttribute('beastCoat', new BufferAttribute(new Float32Array(this.coat), 3));
+		geometry.setIndex(this.index);
+		this.joints.forEach(() => this.skins.push(new Matrix4()));
+		const bones = uniformArray(this.skins, 'mat4');
+		const follow = attribute('beastBones', 'vec3') as Vec3;
+		const rest = attribute('position', 'vec3') as Vec3;
+		const own = attribute('normal', 'vec3') as Vec3;
+		const [first, second] = [follow.x, follow.y].map((bone) => bones.element(int(bone.add(0.5))) as unknown as { mul: (v: unknown) => Vec4 });
+		const material = new NodeMaterial();
+		material.side = DoubleSide;
+		material.positionNode = mix(first.mul(vec4(rest, 1)), second.mul(vec4(rest, 1)), follow.z).xyz;
+		const vNormal = varying(mix(first.mul(vec4(own, 0)), second.mul(vec4(own, 0)), follow.z).xyz as Vec3);
+		const vTint = varying(attribute('beastTint', 'vec4') as Vec4);
+		const vCoat = varying(attribute('beastCoat', 'vec3') as Vec3);
+		const vRest = varying(rest);
+		material.fragmentNode = Fn(() => light(skin(vTint.rgb as Vec3, vCoat, vRest, vTint.a as Float), normalize(vNormal) as Vec3))();
+		this.under = new Mesh(geometry, material);
+		this.under.name = name;
+		this.under.frustumCulled = false;
+		this.under.visible = false;
+		return this.under;
+	}
+
 	private coatOf(geometry: BufferGeometry, material: NodeMaterial, name: string) {
 		const mesh = new Mesh(geometry, material);
 		mesh.name = name;
@@ -596,14 +788,14 @@ export class Beast {
 	}
 
 	/**
-	 * A limb's segments pointed along `ways` (as its parent lies, its upper side toward `up`), `much` of the way there from
+	 * A limb's segments pointed along `ways` (as its parent lies, its upper side toward `up`, or each toward its own), `much` of the way there from
 	 * the turns they have (0..1)
 	 */
-	public aim(bones: number[], ways: Vector3[], up: Vector3, much: number) {
+	public aim(bones: number[], ways: Vector3[], up: Vector3 | Vector3[], much: number) {
 		_held.identity();
 		bones.forEach((bone, i) => {
 			_way.copy(ways[i]).normalize().negate();
-			_side.crossVectors(up, _way).normalize();
+			_side.crossVectors(Array.isArray(up) ? up[i] : up, _way).normalize();
 			_up.crossVectors(_way, _side);
 			_aim.setFromRotationMatrix(_t.makeBasis(_side, _up, _way));
 			const { turn } = this.joints[bone];
@@ -640,6 +832,7 @@ export class Beast {
 			const parent = joint.parent < 0 ? null : this.joints[joint.parent];
 			_v.copy(joint.at);
 			_v.z += joint.slid;
+			if (joint.shift) _v.add(joint.shift);
 			if (parent) _v.sub(parent.at);
 			_t.compose(_v, _q.setFromEuler(joint.turn), joint.scale);
 			joint.world.multiplyMatrices(parent ? parent.world : root, _t);

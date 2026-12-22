@@ -435,60 +435,90 @@ class Striders {
 				[0.0022, -0.002],
 				[-0.0022, -0.002]
 			];
+			const aa = fwidth(p.x).mul(1.2);
 			let legs = float(1) as Float;
+			let legCover = float(0) as Float;
 			let legOffset = vec2(0) as Vec2;
 			let rise = float(0) as Float;
+			/** A length of leg or feeler, tapering : nearest to its own skin, whichever is the thicker there */
+			const limb = (a: Vec2, b: Vec2, [from, to]: [number, number], up: (t: Float) => Float) => {
+				const { offset, t } = segment(a, b);
+				// (at least a pixel wide : thinner, they flickered out of sight)
+				const wide = max(mix(float(from), float(to), t), aa.mul(0.8));
+				const d = length(offset).sub(wide);
+				const nearer = d.lessThan(legs);
+				legOffset = select(nearer, offset.div(wide), legOffset) as Vec2;
+				rise = select(nearer, up(t), rise) as Float;
+				legs = min(legs, d) as Float;
+				legCover = max(legCover, smoothstep(aa, aa.negate(), d)) as Float;
+			};
 			STRIDER_LEGS.forEach(([x, y], i) => {
 				// (up from the body to its knee, high over the water, and down again to the foot)
 				// (its middle legs row : swept back in a stroke, its hind ones giving a little the other way)
 				const sweep = i === 2 || i === 3 ? -1 : i >= 4 ? 0.3 : 0;
 				const foot = vec2(x / k, y / k).add(vec2(0, row.mul(ROW.reach * sweep)));
 				const knee = vec2(...knees[i]).add(vec2(0, row.mul(ROW.reach * 0.45 * sweep)));
-				[segment(vec2(...roots[i]), knee), segment(knee, foot)].forEach(({ offset, t }, j) => {
-					const d = length(offset);
-					const nearer = d.lessThan(legs);
-					legOffset = select(nearer, offset, legOffset) as Vec2;
-					rise = select(nearer, j === 0 ? t : float(1).sub(t), rise) as Float;
-					legs = min(legs, d) as Float;
-				});
+				// (a strong thigh, a shin thinning down to a hair ; the front ones short and stout, to seize)
+				const stout = i < 2;
+				const mid = mix(knee, foot, 0.62) as Vec2;
+				limb(vec2(...roots[i]), knee, stout ? [0.00125, 0.00095] : [0.00115, 0.00072], (t) => t);
+				limb(knee, mid, stout ? [0.00085, 0.0006] : [0.0007, 0.00048], (t) => float(1).sub(t.mul(0.6)));
+				limb(mid, foot, stout ? [0.0005, 0.0004] : [0.0004, 0.00026], (t) => float(0.4).sub(t.mul(0.4)));
 			});
-			const body = length(p.sub(vec2(0, -0.002)).div(vec2(0.0036, 0.0135))).sub(1).mul(0.0036);
-			const head = length(p.sub(vec2(0, 0.0125)).div(vec2(0.0024, 0.003))).sub(1).mul(0.0024);
-			const aa = fwidth(p.x).mul(1.2);
-			// (its legs at least a pixel wide : thinner, they flickered out of sight)
-			const legWidth = max(float(0.0009), aa.mul(0.8));
-			const legCover = smoothstep(legWidth.add(aa), legWidth.sub(aa), legs);
-			const bodyCover = smoothstep(aa, aa.negate(), min(body, head));
-			// (a rounded relief : the body a low dome, the head a smaller one, each leg a slender rod)
-			const bodyR = length(p.sub(vec2(0, -0.002)).div(vec2(0.0036, 0.0135)));
-			const headR = length(p.sub(vec2(0, 0.0125)).div(vec2(0.0024, 0.003)));
-			const bodyGrad = p.sub(vec2(0, -0.002)).div(vec2(0.0036 * 0.0036, 0.0135 * 0.0135)).mul(0.0036 * 0.6);
-			const headGrad = p.sub(vec2(0, 0.0125)).div(vec2(0.0024 * 0.0024, 0.003 * 0.003)).mul(0.0024 * 0.6);
-			const onHead = headR.lessThan(bodyR);
-			const domeR = select(onHead, headR, bodyR).min(0.98);
-			const domeGrad = select(onHead, headGrad, bodyGrad) as Vec2;
+			// (its feelers, bent at their middle)
+			for (const side of [1, -1]) {
+				limb(vec2(side * 0.0011, 0.0143), vec2(side * 0.0036, 0.0182), [0.00042, 0.00034], () => float(0.5));
+				limb(vec2(side * 0.0036, 0.0182), vec2(side * 0.0041, 0.0226), [0.00034, 0.00026], () => float(0.5));
+			}
+			// Its body : a long abdomen tapering to its tail, a broader thorax, a small head between two round eyes
+			const parts: [x: number, y: number, wide: number, long: number][] = [
+				[0, -0.0062, 0.0027, 0.0101],
+				[0, 0.0038, 0.0034, 0.0066],
+				[0, 0.0121, 0.0021, 0.0029],
+				[0.0019, 0.0129, 0.00115, 0.0013],
+				[-0.0019, 0.0129, 0.00115, 0.0013]
+			];
+			let skin = float(1) as Float;
+			let domeR = float(9) as Float;
+			let domeGrad = vec2(0) as Vec2;
+			let eye = float(0) as Float;
+			parts.forEach(([x, y, wide, long], i) => {
+				const from = p.sub(vec2(x, y));
+				const r = length(from.div(vec2(wide, long)));
+				skin = min(skin, r.sub(1).mul(wide)) as Float;
+				const nearer = i > 2 ? r.lessThan(1) : r.lessThan(domeR);
+				domeGrad = select(nearer, from.div(vec2(wide * wide, long * long)).mul(wide * 0.6), domeGrad) as Vec2;
+				domeR = select(nearer, r, domeR) as Float;
+				if (i > 2) eye = max(eye, smoothstep(1, 0.85, r)) as Float;
+			});
+			domeR = domeR.min(0.98) as Float;
+			const bodyCover = smoothstep(aa, aa.negate(), skin);
+			// (a rounded relief : each part of its body a low dome, each leg a slender rod)
 			// (low and broad : a dome too round shone like a bead)
 			const dome = vec3(domeGrad.x, sqrt(float(1).sub(domeR.mul(domeR))).mul(2.2), domeGrad.y);
-			const across = legOffset.div(legWidth.max(0.0001)).clamp(-0.97, 0.97);
+			const across = legOffset.clamp(-0.97, 0.97);
 			// (flattened : a tube shaded too round read as plastic)
 			const rod = vec3(across.x.mul(0.45), sqrt(float(1).sub(dot(across, across)).max(0.03)).mul(1.4), across.y.mul(0.45));
 			const local = normalize(mix(rod, dome, bodyCover));
-			return { cover: max(legCover.mul(0.9), bodyCover), bodyCover, p, local, rise: rise.mul(float(1).sub(bodyCover)) };
+			return { cover: max(legCover.mul(0.92), bodyCover), bodyCover, eye, p, local, rise: rise.mul(float(1).sub(bodyCover)) };
 		};
 
 		material.fragmentNode = Fn(() => {
-			const { cover, bodyCover, p, local, rise } = shape();
+			const { cover, bodyCover, eye, p, local, rise } = shape();
 			If(cover.lessThan(0.01), () => {
 				Discard();
 			});
-			const stripe = smoothstep(0.0012, 0.0004, abs(p.x)).mul(bodyCover);
+			// (its folded wings meet along its back, a pale line down its thorax ; its flanks silvered with fine hairs)
+			const stripe = smoothstep(0.0007, 0.0002, abs(p.x)).mul(smoothstep(-0.004, 0.002, p.y)).mul(bodyCover);
+			const silver = smoothstep(0.0013, 0.0027, abs(p.x)).mul(bodyCover).mul(float(1).sub(eye));
 			// (a matte, velvety coat : grained, ringed down its abdomen, its thorax parted from it, darker along its sides)
 			const grain = texture(this.maps.noise, p.mul(260)).r.mul(0.55).add(texture(this.maps.noise, p.mul(90).add(0.31)).g.mul(0.45));
 			const rings = smoothstep(0.55, 1, sin(p.y.mul(2300)).abs()).mul(step(p.y, 0.003)).mul(0.25);
 			const waist = smoothstep(0.0009, 0, abs(p.y.sub(0.0035))).mul(0.35);
-			const sides = smoothstep(0.0012, 0.0034, abs(p.x)).mul(0.3);
-			const coat = grain.mul(0.5).add(0.75).mul(float(1).sub(rings.add(waist).add(sides).mul(bodyCover)));
-			const albedo = mix(vec3(0.075, 0.062, 0.05), vec3(0.3, 0.26, 0.19), stripe.mul(0.45)).mul(coat);
+			const wings = smoothstep(0.0005, 0.0001, abs(abs(p.x).sub(p.y.add(0.016).mul(0.085)))).mul(step(p.y, 0.001)).mul(0.35);
+			const coat = grain.mul(0.5).add(0.75).mul(float(1).sub(rings.add(waist).add(wings).mul(bodyCover)));
+			const back = mix(mix(vec3(0.07, 0.056, 0.043), vec3(0.32, 0.26, 0.17), stripe.mul(0.55)), vec3(0.27, 0.26, 0.235), silver.mul(0.6)).mul(coat);
+			const albedo = mix(back, vec3(0.018, 0.012, 0.01), eye);
 			// (read well off itself : never its own legs dotting it with their shade)
 			const sunlit = shadeAt(this.maps, positionWorld.xz as Vec2).mul(sunlightAt(positionWorld as unknown as Vec3, 0.006, 0.04));
 			const toEye = normalize(cameraPosition.sub(positionWorld));
@@ -510,7 +540,9 @@ class Striders {
 			const lit = legTone
 				.mul(pu.sunColor.mul(sunlit.mul(diffuse).mul(0.32)).add(pu.skyZenith.mul(normal.y.mul(0.2).add(0.18))))
 				.add(pu.sunColor.mul(0.5).add(pu.skyZenith.mul(0.5)).mul(shine.mul(0.05)));
-			return vec4(grade(lit as Vec3), cover);
+			// (its eyes : dark beads, one small glint of the sun in each)
+			const bead = vec3(0.02, 0.014, 0.012).add(pu.skyZenith.mul(0.03)).add(pu.sunColor.mul(pow(saturate(dot(normal, half)), 90).mul(sunlit).mul(0.22)));
+			return vec4(grade(mix(lit, bead, eye) as Vec3), cover);
 		})();
 		this.caster = casterMaterial(material.positionNode ?? undefined, () => {
 			If(shape().cover.lessThan(0.5), () => {
@@ -925,6 +957,13 @@ class Fireflies {
 
 	public update(delta: number, time: number, camera: PerspectiveCamera) {
 		this.shown = MathUtils.damp(this.shown, this.wanted, 1.2, delta);
+		// (by day, none : nothing to move, nothing sent to the GPU)
+		if (!this.wanted && this.shown < 0.002) {
+			if (this.shown) (pu.glows.array as Vector4[]).forEach((glow) => glow.set(0, 0, 0, 0));
+			this.shown = 0;
+			this.mesh.visible = false;
+			return;
+		}
 		this.list.forEach((fly, i) => {
 			_c.copy(fly.home);
 			// (gone from sight : it dims where it is, and only once dark does it move elsewhere : never a light that
@@ -1070,9 +1109,9 @@ export class PondFauna {
 		});
 	}
 
-	/** The otter swimming by at (x, z) : the skaters out of its way */
-	public makeWay(x: number, z: number) {
-		this.striders.flee(x, z, 0.5);
+	/** The otter, the ducks swimming by at (x, z) : the skaters out of their way */
+	public makeWay(x: number, z: number, reach: number) {
+		this.striders.flee(x, z, reach);
 	}
 
 	/** A drop at (x, z) */

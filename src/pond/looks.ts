@@ -11,10 +11,62 @@ export const TRAIL = 32;
 export const TRAIL_LIFE = 1.6;
 
 /** The pond's uniforms, shared by its materials */
+/** So many shooting stars at once, at most */
+export const STARS = 5;
+/** So many fireworks at once, at most */
+export const FIRES = 5;
+/** So many eddies at once, at most */
+export const WHIRLS = 3;
+
 export const pu = {
 	time: uniform(0),
 	/** 0 day, 1 night */
 	night: uniform(0),
+	/** The moon's light in it : with the night, never with an eclipse's */
+	moonlit: uniform(0),
+	/**
+	 * An eclipse in the water. The sun's : how far the moon is from its middle (-1..1), how much of it is there, how dark ;
+	 * and the moon's : how much of it is there
+	 */
+	eclipse: uniform(new Vector4(-1, 0, 0, 0)),
+	/** The water turning on itself, here and there : where, how strong and which way (-1..1), how far round it has gone (rad) */
+	whirls: uniformArray(
+		Array.from({ length: WHIRLS }, () => new Vector4()),
+		'vec4'
+	),
+	/** Where the moon is seen in the water : its direction in the mirror, always up the screen to the right */
+	moon: uniform(new Vector3(0, 1, 0)),
+	/** The shooting stars in the water : the head of each (a direction in the mirror, how bright), the end of its trail */
+	stars: uniformArray(
+		Array.from({ length: STARS }, () => new Vector4(0, 1, 0, 0)),
+		'vec4'
+	),
+	starTails: uniformArray(
+		Array.from({ length: STARS }, () => new Vector4(0, 1, 0, 0)),
+		'vec4'
+	),
+	/** The brightest of them (0 : none) */
+	starLight: uniform(0),
+	/**
+	 * The fireworks in the water : where each bursts (a direction in the mirror) and how wide ; how far gone (below 0, it still
+	 * rises), its seed, how long it burns (s), how bright ; its colour, and whether a willow
+	 */
+	fires: uniformArray(
+		Array.from({ length: FIRES }, () => new Vector4(0, 1, 0, 0)),
+		'vec4'
+	),
+	fireHow: uniformArray(
+		Array.from({ length: FIRES }, () => new Vector4(0, 0, 1, 0)),
+		'vec4'
+	),
+	fireColors: uniformArray(
+		Array.from({ length: FIRES }, () => new Vector4(0, 0, 0, 0)),
+		'vec4'
+	),
+	/** The brightest of them (0 : none) */
+	fireLight: uniform(0),
+	/** The northern lights in the water : how bright (0 : none) */
+	aurora: uniform(0),
 	/** The pointer's way over the water : where it passed (x, z), when, how fast ; and which way (x, z) */
 	trail: uniformArray(
 		Array.from({ length: TRAIL }, () => new Vector4(0, 0, -100, 0)),
@@ -103,9 +155,9 @@ type WaterStyle = {
 
 /** (a third of the way from a clear water to a deep blue) */
 export const WATER: WaterStyle = {
-	absorb: [2.133, 0.763, 0.46],
-	scatter: '#04202f',
-	bottom: '#8a806a',
+	absorb: [1.65, 0.56, 0.36],
+	scatter: '#042231',
+	bottom: '#978a6c',
 	algae: 0.033,
 	litter: 0.233,
 	canopy: 0.467
@@ -192,14 +244,14 @@ export const POND_LOOKS: Record<Season, PondLook> = {
 		exposure: 1.2
 	},
 	winter: {
-		sun: '#e8eef6',
-		sunPower: 1.8,
+		sun: '#fff3e2',
+		sunPower: 2.4,
 		sunHeight: 0.4,
 		sunTurn: 0.75,
-		zenith: '#8fa8c4',
-		horizon: '#dbe3ea',
-		cloud: '#e6eaee',
-		clouds: 0.62,
+		zenith: '#6f9bcd',
+		horizon: '#d3e2f0',
+		cloud: '#e6edf4',
+		clouds: 0.46,
 		canopy: 0.3,
 		canopyColor: '#3d3a36',
 		bare: 1,
@@ -250,20 +302,75 @@ export function nightOf(look: PondLook): PondLook {
 	return {
 		...look,
 		sun: '#a4b6e4',
-		sunPower: 0.85,
+		sunPower: 1.25,
 		sunHeight: 0.55,
 		// (from about where the sun was : the light on the bottom does not sweep across as the night falls)
 		sunTurn: look.sunTurn - 0.12,
-		zenith: '#121a28',
-		horizon: '#202a38',
-		cloud: '#2a3240',
+		zenith: '#0e1830',
+		horizon: '#1f2d44',
+		cloud: '#33405a',
 		clouds: look.clouds * 0.8,
 		canopyColor: '#121812',
-		shade: 0.62,
-		scatter: '#07121a',
-		exposure: look.exposure * 1.6
+		// (the bare boughs' shade no darker than by day : on the snow it made black smudges)
+		shade: Math.max(look.shade, 0.5),
+		scatter: '#05131f',
+		exposure: look.exposure * 1.42
 	};
 }
+
+/** The sun never lower than this at its ends of the day : its shadows would be thrown far off what casts them */
+const LOWEST = 0.46;
+
+/** The same season as the sun rises : a rosy light, low, under a pale sky */
+export const dawnOf = (look: PondLook): PondLook => ({
+	...look,
+	sun: '#ffcdaa',
+	sunPower: look.sunPower * 1.12,
+	sunHeight: Math.max(look.sunHeight * 0.76, Math.min(look.sunHeight, LOWEST)),
+	zenith: '#8fb0d2',
+	horizon: '#ffd3c4',
+	cloud: '#ffe6da',
+	exposure: look.exposure * 1.07
+});
+
+/** Before it sets : golden, the sky turning to a warm rose */
+export const goldenOf = (look: PondLook): PondLook => ({
+	...look,
+	sun: '#ffb469',
+	sunPower: look.sunPower * 1.32,
+	sunHeight: Math.max(look.sunHeight * 0.7, Math.min(look.sunHeight, LOWEST)),
+	zenith: '#7fa3cf',
+	horizon: '#ffc7a6',
+	cloud: '#ffdcbc',
+	exposure: look.exposure * 1.1
+});
+
+/** The light of a sun gone behind the moon : a deep blue, the horizon still lit all round */
+export const eclipsedOf = (look: PondLook): PondLook => ({
+	...look,
+	sun: '#9db1e6',
+	sunPower: 0.8,
+	zenith: '#152347',
+	horizon: '#8a5f58',
+	cloud: '#3d4163',
+	clouds: look.clouds * 0.8,
+	canopyColor: '#121a16',
+	shade: Math.max(look.shade, 0.5),
+	scatter: '#051624',
+	exposure: look.exposure * 0.98
+});
+
+/** And that of a moon gone into the earth's shadow : a dim copper */
+export const reddenedOf = (look: PondLook): PondLook => ({
+	...look,
+	sun: '#d9693c',
+	sunPower: 1.05,
+	zenith: '#170f20',
+	horizon: '#3a2029',
+	cloud: '#40292f',
+	scatter: '#0d1119',
+	exposure: look.exposure * 0.9
+});
 
 /** Between two looks (a season changing) : numbers and colours blended */
 export function mixLook(a: PondLook, b: PondLook, t: number): PondLook {

@@ -13,6 +13,7 @@ import {
 	max,
 	min,
 	mix,
+	mod,
 	normalize,
 	pow,
 	saturate,
@@ -28,16 +29,23 @@ import {
 import { BufferAttribute, DoubleSide, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, NodeMaterial } from 'three/webgpu';
 
 import { between } from '#utils/math.ts';
+import { feast } from '#utils/secrets.ts';
 
 import type { Season } from '../../garden/seasons';
 import type { Float, Vec2, Vec3, Vec4 } from '../../garden/shared';
+import { cue } from '../../sound/cues';
 import { depthAt, iceAt } from '../field';
+import { pu } from '../looks';
 import { hash2, type PondMaps } from '../water';
 
+import type { Crumb } from './Crumbs';
 import { DIVE, type Surroundings, apart, backIn, deepWay, wrapAngle } from './common';
 import { underWater, veiled } from './light';
+import { paperGeometry, paperMaterial } from './PaperFish';
 import { ROSTER, SKIN, SPECIES, type Species, type SpeciesName } from './species';
 
+/** How many scales go round it */
+const SCALES = 16;
 /** As many as may be in the water at once : those leaving, those coming */
 const MAX = 44;
 /** How far from the view they may wander (× its width) */
@@ -48,6 +56,8 @@ const LEAVING = 0.2;
 const PATIENCE = 8;
 /** Left behind as the page scrolls : each comes back in its own time (s), never all at once by the same edge */
 const BACK = [0.2, 3] as const;
+/** The crumbs : how near the mouth takes one, how near they come up for them (m) ; how many more koi hear of it (phone, computer) */
+const FEED = { mouth: 0.034, up: 0.45, guests: [2, 5] } as const;
 /** A new season's : once those before are on their way (s) */
 const AFTER_CHANGE = 3.4;
 /** The tightest it turns, swimming on : its turn's radius (× its length) ; never a pivot on the spot */
@@ -94,12 +104,14 @@ type Fish = {
 	/** How fast it goes down (m/s), how much it leans (rad, nose down) */
 	sink: number;
 	pitch: number;
+	/** Come for the crumbs only : it goes back once there are none */
+	guest: boolean;
 };
 
 /** A shoal's middle, wandering : its fish keep their places around it */
 type Shoal = { x: number; z: number; heading: number; toX: number; toZ: number; until: number; back: number; way: 'out' | 'down' | null };
 
-type Arrival = { name: SpeciesName; skin: number; delay: number; angle: number };
+type Arrival = { name: SpeciesName; skin: number; delay: number; angle: number; guest?: boolean };
 
 /**
  * The fish, the koi and each season's own, drawn at once : each a body swimming by the wave running down it (its tail
@@ -124,14 +136,16 @@ export class Fishes {
 	private held = false;
 
 	constructor(private readonly maps: PondMaps) {
-		this.geometry = fishGeometry();
+		// (on the 1st of April, all of them cut out of paper)
+		const paper = feast() === 'april';
+		this.geometry = paper ? paperGeometry() : fishGeometry();
 		this.geometry.setAttribute('fishBody', this.bodies);
 		this.geometry.setAttribute('fishMotion', this.motions);
 		this.geometry.setAttribute('fishShape', this.shapes);
 		this.geometry.setAttribute('fishFins', this.finnings);
 		this.geometry.setAttribute('fishPose', this.poses);
 		this.geometry.instanceCount = 0;
-		this.mesh = new Mesh(this.geometry, this.material());
+		this.mesh = new Mesh(this.geometry, paper ? paperMaterial(maps) : this.material());
 		this.mesh.frustumCulled = false;
 		this.mesh.name = 'Fishes';
 		this.mesh.renderOrder = 2;
@@ -153,12 +167,16 @@ export class Fishes {
 			for (let i = 0; i < count; i++) {
 				const skin = skins[i % skins.length];
 				const mine = this.fish.find((fish) => fish.name === name && fish.skin === skin && !staying.has(fish));
-				if (mine) staying.add(mine);
+				if (mine) {
+					staying.add(mine);
+					mine.guest = false;
+				}
 				else missing.push([name, skin]);
 			}
 		}
 		this.fish.forEach((fish) => {
-			const leaving = !staying.has(fish);
+			// (the golden one is of no season)
+			const leaving = !staying.has(fish) && fish.name !== 'golden';
 			// (already on its way : it goes on)
 			if (leaving && !fish.leaving) fish.until = between(0, 1.6);
 			fish.leaving = leaving;
@@ -197,6 +215,34 @@ export class Fishes {
 		this.welcome(all, delay);
 	}
 
+	/** The golden fish comes in, if it is not there already */
+	public treasure() {
+		if (!this.fish.some((fish) => fish.name === 'golden')) this.arrivals.push({ name: 'golden', skin: SKIN.golden, delay: 0.1, angle: Math.random() * Math.PI * 2 });
+	}
+
+	/** Crumbs thrown : other koi hear of it, and swim in from all around */
+	public invite(narrow: boolean) {
+		if (this.held || this.arrivals.some(({ guest }) => guest) || this.fish.some(({ guest, leaving }) => guest && !leaving)) return;
+		const coats = Object.values(ROSTER).flatMap((all) => all.filter(([name]) => name === 'koi').flatMap(([, , skins]) => skins));
+		const first = Math.floor(Math.random() * coats.length);
+		for (let i = 0; i < FEED.guests[narrow ? 0 : 1]; i++)
+			this.arrivals.push({ name: 'koi', skin: coats[(first + i) % coats.length], delay: 0.3 + i * between(0.7, 1.2), angle: i * 2.4 + between(-0.4, 0.4), guest: true });
+	}
+
+	/** Nothing left to eat : they go back where they came from */
+	public dismiss() {
+		this.arrivals = this.arrivals.filter(({ guest }) => !guest);
+		for (const fish of this.fish) if (fish.guest && !fish.leaving) Object.assign(fish, { leaving: true, until: between(0, 5), way: null, since: 0 });
+	}
+
+	/** Caught by a tap at (x, z) : away it goes, down into the depths */
+	public caught(x: number, z: number) {
+		const fish = this.fish.find((one) => one.name === 'golden' && !one.leaving);
+		if (!fish || Math.hypot(fish.x - x, fish.z - z) > 0.1) return false;
+		Object.assign(fish, { leaving: true, way: 'down', until: 0, fright: 1 });
+		return true;
+	}
+
 	/** The perch at large, if there is one : the shoals keep off it */
 	public get hunter() {
 		return this.fish.find((fish) => (SPECIES[fish.name] as Species).hunts) ?? null;
@@ -221,7 +267,7 @@ export class Fishes {
 		this.write(around);
 	}
 
-	private comeIn({ name, skin, angle }: Arrival, there: boolean, around: Surroundings) {
+	private comeIn({ name, skin, angle, guest = false }: Arrival, there: boolean, around: Surroundings) {
 		if (this.fish.length >= MAX) return;
 		const species: Species = SPECIES[name];
 		const { view } = around;
@@ -274,7 +320,8 @@ export class Fishes {
 			way: null,
 			since: 0,
 			sink: 0,
-			pitch: 0
+			pitch: 0,
+			guest
 		});
 	}
 
@@ -347,7 +394,7 @@ export class Fishes {
 
 	private swim(fish: Fish, dt: number, around: Surroundings, extent: number) {
 		const species: Species = SPECIES[fish.name];
-		const { view, fears } = around;
+		const { view, fears, ripples } = around;
 		fish.until -= dt;
 		const going = fish.leaving && fish.until <= 0;
 		let hurry = 1;
@@ -414,13 +461,43 @@ export class Fishes {
 				if (prey) [fish.toX, fish.toZ] = [prey.x, prey.z];
 			}
 		}
+		// Crumbs on the water : all come but the perch, each to the one nearest its mouth (not all to the same), up under it, and
+		// slow down to take it
+		let feeding = 0;
+		if (around.crumbs.length && !fish.leaving && !species.hunts && fish.fright < 0.25) {
+			const mouthX = fish.x + Math.sin(fish.heading) * fish.length * 0.42;
+			const mouthZ = fish.z + Math.cos(fish.heading) * fish.length * 0.42;
+			let nearest: Crumb | null = null;
+			let least = Infinity;
+			for (const crumb of around.crumbs) {
+				const far = Math.hypot(crumb.x - mouthX, crumb.z - mouthZ);
+				if (far < FEED.mouth && fish.depth < 0.1) {
+					crumb.eaten = true;
+					ripples.push(crumb.x, crumb.z, 0.022, 0.0016);
+					cue('sip', view.across(crumb.x, crumb.z));
+					continue;
+				}
+				const worth = far + ((crumb.seed * 7 + fish.seed * 13) % 1) * 0.16;
+				if (worth < least) [least, nearest] = [worth, crumb];
+			}
+			if (nearest) {
+				[fish.toX, fish.toZ] = [nearest.x, nearest.z];
+				fish.until = Math.max(fish.until, 1);
+				const far = Math.hypot(nearest.x - mouthX, nearest.z - mouthZ);
+				feeding = 1 - Math.min(1, far / FEED.up) * 0.6;
+				// (in no haste over it ; from afar, it hurries)
+				hurry = 0.75 + Math.min(1.5, far * 3.2);
+				nimble *= 1.7;
+				maxTurn *= 1.9;
+			}
+		}
 		let want = Math.atan2(fish.toX - fish.x, fish.toZ - fish.z);
 		// (alone, never quite straight to it)
-		if (!shoal && !going) want += Math.sin(around.time * 0.23 + fish.seed * 60) * 0.2;
+		if (!shoal && !going && !feeding) want += Math.sin(around.time * 0.23 + fish.seed * 60) * 0.2;
 
 		// (never into the shallows : it feels the bed rising ahead and turns aside, the way it is already turning, else to the
 		// deeper side ; then off to another place, rather than back at the shore)
-		let tightest = TIGHTEST;
+		let tightest = feeding ? 0.3 : TIGHTEST;
 		const ahead = fish.length * 1.5;
 		const deepAt = (aside: number) => depthAt(fish.x + Math.sin(fish.heading + aside) * ahead, fish.z + Math.cos(fish.heading + aside) * ahead);
 		if (!going && deepAt(0) < species.shallow) {
@@ -435,7 +512,7 @@ export class Fishes {
 			const dx = fish.x - other.x;
 			const dz = fish.z - other.z;
 			const distance = Math.hypot(dx, dz);
-			const room = (fish.length + other.length) * (shoal && other.name === fish.name ? 0.36 : 0.55);
+			const room = (fish.length + other.length) * (shoal && other.name === fish.name ? 0.36 : feeding ? 0.3 : 0.55);
 			if (distance < room && distance > 1e-4) {
 				const off = Math.atan2(dx, dz);
 				want = fish.heading + wrapAngle(off - fish.heading) * 0.5 * (1 - distance / room) + wrapAngle(want - fish.heading) * 0.5;
@@ -491,7 +568,7 @@ export class Fishes {
 		fish.sink += ((diving ? DIVE.pace : 0) - fish.sink) * (1 - Math.exp(-dt * 0.7));
 		fish.pitch += ((diving ? 0.62 : 0) - fish.pitch) * (1 - Math.exp(-dt * 1.1));
 		if (diving) fish.depth += fish.sink * dt;
-		else fish.depth += (Math.max(0.04, Math.min(fish.deep + fish.fright * 0.05, floor)) - fish.depth) * (1 - Math.exp(-dt * 0.9));
+		else fish.depth += (Math.max(0.04, Math.min(feeding ? 0.045 + fish.seed * 0.02 : fish.deep + fish.fright * 0.05, floor)) - fish.depth) * (1 - Math.exp(-dt * (feeding ? 1.8 : 0.9)));
 	}
 
 	private write({ shades, threshold }: Surroundings) {
@@ -616,33 +693,42 @@ export class Fishes {
 		const vDepth = varying(body.y.sub(local.y.mul(cos(pitch))).add(local.z.mul(sin(pitch))));
 		const vSkin = varying(motion.w);
 		const vTurn = varying(abs(turn));
-		const vEye = varying(vec2(float(0.3).sub(u).mul(L).sub(float(0.3 - 0.07).mul(L)), abs(local.x).sub(w.mul(0.97))).div(L));
+		// (from its eye, on its flank, looking aside : along it, round it ; smaller, farther back on a pointed snout)
+		const pointed = smoothstep(0.9, 1.15, shape.z);
+		const vEye = varying(vec2(u.sub(mix(float(0.088), float(0.17), pointed)), abs(cos(a)).acos().mul(sin(a).sign()).sub(0.2).mul(w.div(L)).mul(0.9)).mul(pointed.mul(1.1).add(1)));
 
 		material.fragmentNode = Fn(() => {
 			const round = normalize(vNormal) as Vec3;
 			const kind = floor(vSkin.add(0.001));
 			const seed = kind.mul(3.7).add(fract(vSkin).mul(9));
 			const isSkin = step(vPart, 0.5);
-			// Its scales : rows of rounded scales along it, each overlapping the one behind, staggered row to row
-			const rows = vA.div(6.2832).mul(22);
-			const scaleAt = vec2(vU.mul(36).add(fract(floor(rows).mul(0.5)).mul(1)), rows) as Vec2;
-			const cell = floor(scaleAt);
-			const inCell = fract(scaleAt).sub(vec2(0, 0.5));
-			const rim = smoothstep(0.62, 0.95, length(inCell.mul(vec2(1.25, 1.6))));
-			// (lost when too fine to see : never a moiré)
-			const fine = float(1).sub(smoothstep(0.25, 0.6, fwidth(scaleAt.x).max(fwidth(scaleAt.y))));
-			const scales = rim.mul(fine).mul(isSkin);
-			const shimmer = hash2(cell as Vec2, 41).sub(0.5).mul(fine).mul(isSkin);
+			// Its scales : round, laid as tiles, each over the root of the next, staggered row to row ; smaller toward its tail
+			const waist = max(vU.sub(0.45), 0);
+			const long = vU.mul(33).add(waist.mul(waist).mul(44));
+			const girth = vA.div(6.2832).sub(0.25).mul(SCALES);
+			const column = floor(long);
+			const stagger = mod(column, 2).mul(0.5);
+			/** The scale over this point in a row : how far across it (-1..1), which it is round its body */
+			const inRow = (shift: Float) => {
+				const y = girth.add(shift);
+				const id = floor(y.add(0.5));
+				return [y.sub(id).mul(2), mod(id, SCALES)] as [Float, Float];
+			};
+			const [acrossTop, idTop] = inRow(stagger as Float);
+			const [acrossNext, idNext] = inRow(float(0.5).sub(stagger) as Float);
+			/** How near the free edge of the one on top (1 : on it, beyond : out on the next, in its shade) */
+			const edge = length(vec2(fract(long), acrossTop));
+			const top = step(edge, 1);
+			const cell = mix(vec2(column.add(1), idNext), vec2(column, idTop), top) as Vec2;
+			const acrossIt = mix(acrossNext, acrossTop, top);
+			// (lost when too fine to see : never a moiré ; none on its bare head, before its gills)
+			const fine = float(1).sub(smoothstep(0.3, 0.62, fwidth(vU).mul(36).max(fwidth(cos(vA)).mul(SCALES / 6.2832))));
+			const gill = vU.sub(0.205).add(cos(vA).mul(cos(vA)).mul(0.028));
+			const scaled = fine.mul(isSkin).mul(smoothstep(0, 0.02, gill)).toVar();
+			const shimmer = hash2(cell, 41).sub(0.5).mul(scaled);
 			// (its patches edged scale by scale, as a koi's are, never a smooth blot)
-			const ragged = hash2(cell as Vec2, 43).sub(0.5).mul(0.07).mul(isSkin);
+			const ragged = hash2(cell, 43).sub(0.5).mul(0.06).mul(scaled);
 			const at = vec2(vU.mul(2.4), cos(vA).mul(0.75)).add(vec2(seed.mul(1.37), seed.mul(0.61))) as Vec2;
-			// (each scale tilted, its free edge raised : the light runs over them row by row ; a fin's rays, fine ridges)
-			const onFin = step(0.5, vPart);
-			const n = normalize(
-				round
-					.add(vForward.mul(inCell.x.mul(-0.55).add(shimmer.mul(0.5)).mul(fine).mul(isSkin)))
-					.add(vRight.mul(inCell.y.mul(0.3).mul(fine).mul(isSkin).add(sin(vA.mul(22)).mul(0.22).mul(onFin))))
-			) as Vec3;
 			const patch = texture(this.maps.noise, at.mul(0.55)).bias(float(1)).r.add(ragged);
 			const second = texture(this.maps.noise, at.mul(0.6).add(0.37)).bias(float(1)).g.add(ragged);
 			const ink = texture(this.maps.noise, at.mul(0.62).add(0.71)).bias(float(1)).r.add(ragged);
@@ -655,7 +741,9 @@ export class Fishes {
 			const finTone = vec3(0.94, 0.9, 0.84).toVar();
 			const finOwn = float(0.45).toVar();
 			const veil = float(0.5).toVar();
-			const metal = float(0.35).toVar();
+			const metal = float(0.45).toVar();
+			// (how dark the root of each scale is, under the one before : a net over its back)
+			const net = float(0.3).toVar();
 			// (along its back : 0 at its flanks, 1 on its spine)
 			const spine = sin(vA).max(0);
 			const is = (skin: number) => abs(kind.sub(skin)).lessThan(0.5);
@@ -670,10 +758,12 @@ export class Fishes {
 				})
 				.ElseIf(is(SKIN.ogon), () => {
 					coat.assign(vec3(0.95, 0.6, 0.16).mul(second.mul(0.25).add(0.85)));
-					metal.assign(1.15);
+					metal.assign(1.25);
+					net.assign(0.75);
 				})
 				.ElseIf(is(SKIN.ochiba), () => {
 					coat.assign(mix(vec3(0.36, 0.43, 0.5), vec3(0.72, 0.36, 0.1), smoothstep(0.5, 0.56, patch)));
+					net.assign(0.85);
 				})
 				.ElseIf(is(SKIN.comet), () => {
 					// (red gold, one in three splashed with white)
@@ -691,6 +781,7 @@ export class Fishes {
 					finOwn.assign(0.08);
 					veil.assign(0.8);
 					metal.assign(1.4);
+					net.assign(0.6);
 				})
 				.ElseIf(is(SKIN.perch), () => {
 					// (green, gold on its flanks, dark bars down from its back)
@@ -700,7 +791,8 @@ export class Fishes {
 					finTone.assign(vec3(0.95, 0.3, 0.05));
 					finOwn.assign(0.1);
 					veil.assign(0.85);
-					metal.assign(0.7);
+					metal.assign(0.75);
+					net.assign(0.5);
 				})
 				.ElseIf(is(SKIN.pearl), () => {
 					coat.assign(vec3(0.97, 0.96, 0.95).mul(second.mul(0.12).add(0.92)));
@@ -708,6 +800,16 @@ export class Fishes {
 					finOwn.assign(0.2);
 					veil.assign(0.62);
 					metal.assign(1.2);
+				})
+				.ElseIf(is(SKIN.golden), () => {
+					// (bright to its fins' tips, a light of its own, a gleam running down it now and then)
+					const gleam = smoothstep(0.86, 1, sin(vU.mul(3).sub(pu.time.mul(1.7))));
+					coat.assign(vec3(1.5, 0.86, 0.12).mul(second.mul(0.2).add(0.95)).mul(gleam.mul(0.9).add(1)));
+					finTone.assign(vec3(1.5, 0.92, 0.3));
+					finOwn.assign(0.3);
+					veil.assign(0.75);
+					metal.assign(2.6);
+					net.assign(0.55);
 				})
 				.Else(() => {
 					// Sterlet : slate brown, a row of pale plates down its spine, another along each flank
@@ -718,14 +820,38 @@ export class Fishes {
 					const plates = row(cos(vA) as Float, 0.34, 15).max(row(abs(cos(vA)).sub(0.86) as Float, 0.13, 30));
 					coat.assign(mix(vec3(0.3, 0.265, 0.22).mul(second.mul(0.4).add(0.85)), vec3(0.85, 0.82, 0.74), plates.mul(0.9)));
 					finTone.assign(vec3(0.5, 0.46, 0.4));
+					// (a bare hide : its plates are all it wears)
+					scaled.mulAssign(0);
 				});
 			let skin = coat as unknown as Vec3;
-			// (paler beneath, a little darker along its back ; each scale its own faint lustre, its rim a darker line)
+			// (paler beneath, a little darker along its back ; its scales : their free edge bright, the
+			// root of the next in its shade, each its own faint lustre, fine rings of growth on the nearest)
 			skin = skin.mul(mix(float(0.9), float(1.05), saturate(round.y.negate().mul(0.5).add(0.5)))) as Vec3;
-			skin = skin.mul(float(1).sub(scales.mul(0.12)).add(shimmer.mul(0.1))) as Vec3;
-			// Its eyes : small, low on its flanks, barely seen from above
-			const eye = smoothstep(0.011, 0.006, length(vEye)).mul(step(vPart, 0.5));
-			skin = mix(skin, skin.mul(0.25).add(vec3(0.03, 0.03, 0.035)), eye.mul(0.8)) as Vec3;
+			const under = float(1).sub(top).mul(smoothstep(1.5, 1, edge));
+			const lip = top.mul(smoothstep(0.66, 0.9, edge));
+			const rings = sin(edge.mul(30)).mul(top).mul(smoothstep(0.03, 0.012, fwidth(edge)));
+			const worn = lip.mul(net.mul(0.2).add(0.1)).sub(under.mul(net.mul(0.55).add(0.16))).sub(top.mul(smoothstep(0.75, 0.1, edge)).mul(net).mul(0.2)).add(rings.mul(0.025));
+			skin = skin.mul(float(1).add(worn.mul(scaled)).add(shimmer.mul(0.14))) as Vec3;
+			// (its gill covers : a fine dark line behind its head)
+			skin = skin.mul(float(1).sub(smoothstep(0.009, 0.002, abs(gill)).mul(isSkin).mul(smoothstep(0.97, 0.75, abs(sin(vA)))).mul(0.4))) as Vec3;
+			// (each scale domed, its free edge rolled down, turned its own way : the light runs over them, one flashing here and
+			// there ; a fin's rays, fine ridges)
+			const onFin = step(0.5, vPart);
+			const roll = mix(float(0.3), smoothstep(0.55, 1, edge).mul(-0.75).add(0.18), top);
+			const n = normalize(
+				round
+					.add(vForward.mul(roll.mul(0.8).add(shimmer.mul(0.5)).mul(scaled)))
+					.add(vRight.mul(acrossIt.mul(0.24).add(hash2(cell, 45).sub(0.5).mul(0.3)).mul(scaled).add(sin(vA.mul(22)).mul(0.22).mul(onFin))))
+			) as Vec3;
+			// Its head : its eyes, dark, a thin bronze ring, on its flanks ; two nostrils ; its brow a little darker, veined
+			const brow = float(1).sub(smoothstep(-0.03, 0, gill)).mul(isSkin);
+			const eyeOff = length(vEye);
+			const eye = smoothstep(0.0145, 0.0128, eyeOff).mul(isSkin);
+			const iris = mix(vec3(0.3, 0.22, 0.1), vec3(0.01, 0.01, 0.012), smoothstep(0.0115, 0.0098, eyeOff));
+			const nostril = smoothstep(0.0062, 0.0035, length(vec2(vU.sub(0.036), abs(cos(vA)).sub(0.42).mul(0.07)))).mul(step(0, sin(vA))).mul(isSkin);
+			const vein = texture(this.maps.noise, vec2(vU.mul(5), cos(vA).mul(0.6)).add(seed) as Vec2).bias(float(1)).b;
+			skin = skin.mul(float(1).sub(brow.mul(vein.sub(0.35).max(0)).mul(0.35))).mul(float(1).sub(nostril.mul(0.65))) as Vec3;
+			skin = mix(mix(skin, skin.mul(0.45), smoothstep(0.021, 0.014, eyeOff).mul(isSkin).mul(0.4)), iris, eye) as Vec3;
 			// Fins : pale, veiled, their rays fine lines, their colour a breath of the body's
 			const fin = step(0.5, vPart);
 			// (the crest on its back darker, as the body's own colour folded)
@@ -734,15 +860,15 @@ export class Fishes {
 			const albedo = mix(mix(skin, finColor, fin), skin.mul(0.82), step(3.5, vPart)) as Vec3;
 
 			// Lit under the water ; a sheen on its scales, caught one by one, never one smooth gloss
-			const gloss = metal.mul(float(1).sub(fin)).mul(shimmer.mul(1.6).add(0.6)).mul(float(1).sub(scales.mul(0.6))) as Float;
+			const gloss = metal.mul(float(1).sub(fin)).mul(shimmer.mul(1.6).add(0.65)).mul(float(1).sub(under.mul(scaled).mul(0.7))) as Float;
 			const lit = underWater(this.maps, albedo, n, vDepth as Float, gloss);
 			// (its fins thin and veiled, fading out at their edges ; its outline lost into the water : turned away from the eye,
 			// the body thins out)
 			// (between its rays the membrane is thinner, the more the nearer its ragged edge)
 			const membrane = smoothstep(0.1, 0.8, abs(sin(vA.mul(11)))).mul(vT).mul(0.45);
 			const crest = step(3.5, vPart);
-			const edge = smoothstep(1, 0.7, abs(vA)).mul(0.6).add(0.4).mul(smoothstep(1, 0.72, vT)).mul(float(1).sub(membrane));
-			const seen = lit.seen.mul(mix(lit.facing.mul(0.98), mix(veil.mul(edge), veil.mul(0.6), crest), fin));
+			const hem = smoothstep(1, 0.7, abs(vA)).mul(0.6).add(0.4).mul(smoothstep(1, 0.72, vT)).mul(float(1).sub(membrane));
+			const seen = lit.seen.mul(mix(lit.facing.mul(0.98), mix(veil.mul(hem), veil.mul(0.6), crest), fin));
 			If(seen.lessThan(0.01), () => {
 				Discard();
 			});
@@ -762,11 +888,11 @@ function fishGeometry() {
 	/** Along it, around it, which part */
 	const at: number[] = [];
 	const index: number[] = [];
-	const grid = (part: number, rows: number, columns: number, aFrom: number, aTo: number) => {
+	const grid = (part: number, rows: number, columns: number, aFrom: number, aTo: number, closer = 1) => {
 		const start = at.length / 3;
 		for (let i = 0; i <= rows; i++) {
 			for (let j = 0; j <= columns; j++) {
-				at.push(i / rows, aFrom + ((aTo - aFrom) * j) / columns, part);
+				at.push((i / rows) ** closer, aFrom + ((aTo - aFrom) * j) / columns, part);
 			}
 		}
 		for (let i = 0; i < rows; i++) {
@@ -776,7 +902,8 @@ function fishGeometry() {
 			}
 		}
 	};
-	grid(0, 28, 16, 0, Math.PI * 2);
+	// (closer together at its snout, so it stays round)
+	grid(0, 40, 28, 0, Math.PI * 2, 1.6);
 	grid(1, 10, 14, -1, 1);
 	grid(2, 5, 6, -1, 1);
 	grid(3, 5, 6, -1, 1);

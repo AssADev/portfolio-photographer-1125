@@ -86,7 +86,8 @@ export class Newt {
 				});
 				this.legs.push({ bones, side, front });
 			}
-		for (const side of [1, -1]) body.ball([side * 0.04, 0.022, 0.435], 0.013, 0, () => [0.75, 0.5, 0.1], 5);
+		// (its eyes on its flanks : dark, a thin gold ring)
+		for (const side of [1, -1]) body.ball([side * 0.037, 0.018, 0.435], 0.0115, 0, (n) => (Math.abs(Math.hypot(n.y, n.z) - 0.62) < 0.13 ? [0.42, 0.28, 0.07] : [0.008, 0.007, 0.005]), 12);
 		body.build(
 			maps,
 			'Newt',

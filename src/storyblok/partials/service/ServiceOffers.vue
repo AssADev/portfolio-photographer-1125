@@ -2,15 +2,13 @@
 import { useMediaQuery } from '@vueuse/core';
 import { useTemplateRef } from 'vue';
 
-import { formIdOf } from '#utils/link.ts';
-import { trackFormOpenClick } from '#utils/tracking.ts';
-
 import Button from '#components/utils/Button.vue';
 import Icon from '#components/utils/Icon.vue';
 
 import { $global } from '#stores/global.ts';
 import type { ServiceOffer, ServicePageData } from '#storyblok/helpers/servicePage.ts';
 import PondAfloat from '#storyblok/partials/pond/PondAfloat.vue';
+import PondCard from '#storyblok/partials/pond/PondCard.vue';
 import PondHeading from '#storyblok/partials/pond/PondHeading.vue';
 import ServiceOffersSummary from '#storyblok/partials/service/ServiceOffersSummary.vue';
 import ServicePrice from '#storyblok/partials/service/ServicePrice.vue';
@@ -21,9 +19,8 @@ const { page } = defineProps<{ page: ServicePageData; ready: boolean }>();
 const summaryRef = useTemplateRef('summary');
 
 /** The form opens on the offer picked */
-const book = (event: MouseEvent, { title, price, duration }: ServiceOffer) => {
+const book = ({ title, price, duration }: ServiceOffer) => {
 	$global.setKey('booking', { service: page.name, offer: { title, price, duration } });
-	trackFormOpenClick(event, { formId: formIdOf(page.booking?.link) });
 };
 
 /** Side by side (one over the other under it) : the middle one comes from below, the others each from its side */
@@ -53,7 +50,7 @@ const sideBySide = useMediaQuery('(width >= 1024px)');
 					:from="sideBySide && index === 1 ? 'bottom' : 'side'"
 					:ready
 				>
-					<article class="service-offer" :class="{ 'is-popular': offer.isPopular }">
+					<PondCard is="article" class="service-offer" :class="{ 'is-popular': offer.isPopular }">
 						<div class="service-offer-head">
 							<h3 class="service-offer-title" data-written>{{ offer.title }}</h3>
 							<p class="service-offer-text" data-written>{{ offer.text }}</p>
@@ -73,11 +70,11 @@ const sideBySide = useMediaQuery('(width >= 1024px)');
 							class="service-offer-book"
 							data-unrolled
 							:link="page.booking.link"
-							@click="book($event, offer)"
+							@click="book(offer)"
 						>
 							{{ page.booking.label || $t('bookYourPhotoSession') }}
 						</Button>
-					</article>
+					</PondCard>
 				</PondAfloat>
 			</li>
 		</ul>

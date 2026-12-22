@@ -3,23 +3,29 @@ import {
 	cameraPosition,
 	dot,
 	float,
+	floor,
+	fract,
 	mix,
 	normalize,
 	positionGeometry,
 	positionWorld,
 	pow,
 	saturate,
+	sin,
 	smoothstep,
+	step,
 	texture,
 	varying,
 	vec2,
-	vec3
+	vec3,
+	vec4
 } from 'three/tsl';
 import { DoubleSide, Mesh, NodeMaterial, PlaneGeometry } from 'three/webgpu';
 
 import {
 	type Vec2,
 	type Vec3,
+	cellRandom,
 	dapple,
 	fieldInside,
 	foliageLight,
@@ -105,9 +111,9 @@ export class Snow {
 		material.positionNode = vec3(ground.x, height, ground.y);
 
 		// Its slope, from the heights around
-		const step = float(0.07);
-		const slopeX = lift(ground.add(vec2(step, 0)) as Vec2).sub(height).div(step);
-		const slopeZ = lift(ground.add(vec2(0, step)) as Vec2).sub(height).div(step);
+		const near = float(0.07);
+		const slopeX = lift(ground.add(vec2(near, 0)) as Vec2).sub(height).div(near);
+		const slopeZ = lift(ground.add(vec2(0, near)) as Vec2).sub(height).div(near);
 		const vNormal = varying(normalize(vec3(slopeX.negate(), 1, slopeZ.negate())));
 		const vHeight = varying(height);
 		const vCoord = varying(coord);
@@ -141,7 +147,7 @@ export class Snow {
 				.mul(0.5)
 				.add(smoothstep(0, 0.8, track).mul(0.5))
 				.add(side.mul(0.14));
-			const albedo = mix(vec3(0.92, 0.95, 0.99), vec3(0.66, 0.76, 0.94), saturate(hollow)) as Vec3;
+			const albedo = mix(vec3(0.95, 0.97, 1), vec3(0.6, 0.74, 0.96), saturate(hollow)) as Vec3;
 			// (the track's sides shade its floor a little)
 			// (the sheets' shadows read here, at each pixel : at the blanket's vertices they came out in steps)
 			const shade = texture(this.inputs.press.texture, vCoord as Vec2).g;
@@ -149,13 +155,21 @@ export class Snow {
 			const lit = foliageLight(albedo, n, view, positionWorld, float(1), sunlit, float(0.25));
 			// Glints where the sun catches its crystals
 			const half = normalize(u.sunDirection.add(view));
-			const sparkle = smoothstep(0.93, 0.99, sampleNoise(positionWorld.xz.mul(41).add(view.xz.mul(0.7))).b)
-				.mul(pow(saturate(dot(n, half)), 6).add(0.25))
+			// (each a round point, one crystal in a hundred, turning on and off as the eye moves : never a line)
+			const grid = positionWorld.xz.mul(13);
+			const crystal = floor(grid) as Vec2;
+			const sparkle = smoothstep(0.4, 0.05, fract(grid).sub(0.5).length())
+				.mul(step(0.985, cellRandom(crystal, 71)))
+				.mul(smoothstep(0.2, 1, sin(cellRandom(crystal, 73).mul(6.283).add(view.x.add(view.z).mul(90)))))
+				.mul(pow(saturate(dot(n, half)), 6).add(0.45))
 				.mul(sunlit)
-				.mul(float(1).sub(u.dusk));
+				.mul(float(1).sub(u.dusk.mul(0.55)));
 			// (snow is never warm : cooled against the warmth the grade gives the highlights, blue in the shade)
-			const cold = lit.mul(mix(vec3(0.84, 0.93, 1.1), vec3(0.93, 0.99, 1.08), sunlit));
-			return output(cold.add(vec3(0.75, 0.75, 0.7).mul(sparkle)) as Vec3);
+			const cold = lit.mul(mix(vec3(0.76, 0.92, 1.2), vec3(0.98, 1.03, 1.16), sunlit));
+			const graded = output(cold.add(vec3(1.15, 1.15, 1.2).mul(sparkle)) as Vec3);
+			// (white, not grey : the contact shade, which darkens all that slopes away from the eye, given back ; and cooler
+			// than the site's paper, which the last pass would take it for, drawing its outline over it)
+			return vec4(graded.rgb.mul(mix(vec3(1.42, 1.5, 1.68), vec3(1.2, 1.22, 1.26), u.dusk)), graded.a);
 		})();
 		return material;
 	}

@@ -718,11 +718,14 @@ const LAST_OFF = 0.6;
  * project's cover too, goes last, alone : up off the screen, as the prints of the home do. Resolves once it has (to
  * another `project`, the lawn stays veiled)
  */
+/** It has gone, or is going, for another page */
+let gone = false;
 const leave = async (toward: 'home' | 'project' | 'away') => {
 	if (reducedMotion()) {
 		lawnVeil.amount = 0;
 		return;
 	}
+	gone = true;
 	laid = false;
 	stopGliding();
 	entrance?.kill();
@@ -935,6 +938,38 @@ const land = (at: number) => {
 	playVideos();
 };
 
+/** All of it comes in anew, whatever was on its way */
+const comeAgain = () => {
+	gone = false;
+	gsap.killTweensOf(entering);
+	gsap.killTweensOf(framing);
+	departing.value = false;
+	gsap.killTweensOf(tilts);
+	gsap.set(tilts, { clearProps: 'transform' });
+	items.forEach((item) => item.removeAttribute('data-flown'));
+	position = aim = 0;
+	speed = 0;
+	entrance?.kill();
+	cards.forEach((card) => card.kill());
+	held.value = null;
+	enter('plain');
+};
+/**
+ * Left for another page, then asked for again before that one had come : the page is the same, kept as it is
+ * (`transition:persist`), everything on it gone. It comes back
+ */
+const onPageBack = () => {
+	if (!rootRef.value?.isConnected || !(gone || chaining || unchaining)) return;
+	if (window.location.pathname.replace(/\/$/, '') !== project.href) return;
+	chaining = unchaining = rightward = false;
+	returning = null;
+	labelled.value = project;
+	cancelFlight();
+	document.body.classList.remove('is-returning', 'is-flight-returning', 'is-flight-landing');
+	comeAgain();
+	$seamless.set(null);
+};
+
 // Another project's data, the page staying : moved on to it from the line, back to it, or any other way (the history)
 watch(
 	() => project.href,
@@ -951,16 +986,11 @@ watch(
 		if (chained) land(0);
 		else if (back) land(count.value - 1);
 		else {
-			gsap.killTweensOf(entering);
-			gsap.killTweensOf(framing);
-			departing.value = false;
-			gsap.set(tilts, { clearProps: 'transform' });
-			position = aim = 0;
-			speed = 0;
-			cards.forEach((card) => card.kill());
-			held.value = null;
-			enter('plain');
+			cancelFlight();
+			document.body.classList.remove('is-flight-landing');
+			comeAgain();
 		}
+		gone = false;
 		$seamless.set(null);
 	},
 	{ flush: 'post' }
@@ -978,6 +1008,7 @@ if (typeof window !== 'undefined') {
 	useEventListener('resize', onResize);
 	// (heard before the garden does, whose lawn goes after the page)
 	useEventListener(document, 'astro:before-preparation', onBeforePreparation, { capture: true });
+	useEventListener(document, 'astro:page-load', onPageBack);
 }
 
 onMounted(async () => {
@@ -987,6 +1018,8 @@ onMounted(async () => {
 	collect();
 	// (a print of the home, or one laid on the pond)
 	const landing = ['flight', 'shore'].includes($seamless.get() ?? '') && flying();
+	// (one flying to another page, given up for this one : it has nowhere to land)
+	if (!landing) cancelFlight();
 	// (the site's first page : its first picture falls on the loader, the lawn bursts out at its impact)
 	const first = !landing && !$global.get().isSiteLoaded && !$garden.get().opened;
 	gardenOwner = ownerId;

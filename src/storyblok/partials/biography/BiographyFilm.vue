@@ -5,7 +5,6 @@ import { reducedMotion } from '#utils/device.ts';
 import { useLean } from '#utils/lean.ts';
 import { whenScrollCalm } from '#utils/scrollCalm.ts';
 import { storyblokSources } from '#utils/storyblokImage.ts';
-import { trackNavigationClick } from '#utils/tracking.ts';
 
 import type { BiographyFilm } from '#storyblok/helpers/biographyPage.ts';
 
@@ -102,7 +101,6 @@ onBeforeUnmount(() => {
 		:target="film.link.target"
 		:rel="film.link.target ? 'noopener noreferrer' : undefined"
 		:aria-label="film.title ? `${$t('watchVideo')} : ${film.title}` : $t('watchVideo')"
-		@click="trackNavigationClick"
 		@pointermove="onMove"
 		@pointerleave="onLeave"
 	>

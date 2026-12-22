@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import gsap from 'gsap';
-import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { computed, onBeforeUnmount, ref, useTemplateRef } from 'vue';
 
 import { reducedMotion } from '#utils/device.ts';
+import { clamp } from '#utils/math.ts';
 
 import Button from '#components/utils/Button.vue';
 import TextRuns from '#components/utils/TextRuns.vue';
@@ -52,25 +52,53 @@ const onFanTap = () => {
 };
 
 /** The last prints drift off to the screen's edges as the last question comes up */
-let drift: gsap.Context | undefined;
+let undrift: (() => void) | undefined;
+/** Where it lies on the page, whatever its transform (px) */
+const topOf = (element: HTMLElement) => {
+	let top = 0;
+	for (let at: HTMLElement | null = element; at; at = at.offsetParent as HTMLElement | null) top += at.offsetTop;
+	return top;
+};
 const driftOff = () => {
-	if (!rootRef.value || reducedMotion()) return;
-	gsap.registerPlugin(ScrollTrigger);
-	drift = gsap.context(() => {
-		rootRef.value!.querySelectorAll<HTMLElement>('.biography-scene.is-you [data-drift]').forEach((print) => {
-			const away = Number(print.dataset.drift);
-			gsap.fromTo(
-				print,
-				{ xPercent: away * -42, rotation: away * -5 },
-				{
-					xPercent: away * 30,
-					rotation: away * 5,
-					ease: 'none',
-					scrollTrigger: { trigger: print, start: 'top bottom', end: 'bottom top', scrub: 0.8 }
-				}
-			);
+	const root = rootRef.value;
+	if (!root || reducedMotion()) return;
+	const drifting = [...root.querySelectorAll<HTMLElement>('.biography-scene.is-you [data-drift]')].map((print) => ({
+		print,
+		away: Number(print.dataset.drift),
+		/** How far it has gone up the screen (0 as it comes in at its foot, 1 as it leaves it), and as far as it is drawn */
+		along: { value: -1 },
+		wanted: -1,
+		top: 0,
+		height: 0
+	}));
+	const draw = ({ print, away, along }: (typeof drifting)[number]) =>
+		gsap.set(print, { xPercent: away * (along.value * 72 - 42), rotation: away * (along.value * 10 - 5) });
+	const follow = () =>
+		drifting.forEach((one) => {
+			const wanted = clamp((scrollY + innerHeight - one.top) / (innerHeight + one.height), 0, 1);
+			if (wanted === one.wanted) return;
+			const first = one.wanted < 0;
+			one.wanted = wanted;
+			gsap.to(one.along, {
+				value: wanted,
+				duration: first ? 0 : 0.8,
+				ease: 'power3',
+				overwrite: true,
+				onUpdate: () => draw(one)
+			});
 		});
-	}, rootRef.value);
+	// (measured only as the page is laid out, never as it scrolls)
+	const observer = new ResizeObserver(() => {
+		drifting.forEach((one) => Object.assign(one, { top: topOf(one.print), height: one.print.offsetHeight }));
+		follow();
+	});
+	observer.observe(root);
+	addEventListener('scroll', follow, { passive: true });
+	undrift = () => {
+		observer.disconnect();
+		removeEventListener('scroll', follow);
+		gsap.killTweensOf(drifting.map(({ along }) => along));
+	};
 };
 
 const { dry, plainWater, ready } = usePondPage(rootRef, {
@@ -88,7 +116,7 @@ const { dry, plainWater, ready } = usePondPage(rootRef, {
 onBeforeUnmount(() => {
 	clearTimeout(folding);
 	peek?.kill();
-	drift?.revert();
+	undrift?.();
 });
 
 /** Where things lie in a scene : their middle across (vw from the screen's), their top (svh), their width (vw) */

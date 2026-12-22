@@ -6,6 +6,7 @@ import {
 	atan,
 	cameraPosition,
 	cos,
+	cross,
 	dot,
 	exp,
 	float,
@@ -41,7 +42,7 @@ import type { Ripples } from './Ripples';
 import { sunlightAt } from './Shadows';
 import type { WaterTitle } from './WaterTitle';
 import { SNOW_INSET, depthNode, iceFieldNode, iceNode } from './field';
-import { MAX_GLOWS, MAX_STRIDERS, pu } from './looks';
+import { FIRES, MAX_GLOWS, MAX_STRIDERS, STARS, WHIRLS, pu } from './looks';
 
 export type PondMaps = { noise: Texture; canopy: Texture };
 
@@ -128,10 +129,10 @@ const skyAt = (maps: PondMaps, dir: Vec3, from: Vec2) => {
 	// (blurred : the ripples break the mirror, a crisp lace of leaves would turn to grain in it)
 	const leaves = texture(maps.canopy, near.div(5)).bias(float(4));
 	const gaps = mix(leaves.r, leaves.b, pu.canopyBare);
-	const crownCover = smoothstep(0.32, 0.68, mass.add(gaps.sub(0.5).mul(0.1)));
+	const crownCover = smoothstep(0.26, 0.76, mass.add(gaps.sub(0.5).mul(0.1)));
 	// (the bare boughs mirrored : soft, a faint lace, the ripples blur them)
 	const twigs = texture(maps.canopy, near.div(3.4)).bias(float(2.5)).b;
-	const boughs = smoothstep(0.38, 0.56, mass)
+	const boughs = smoothstep(0.26, 0.86, mass)
 		.mul(float(1).sub(smoothstep(0.25, 0.8, twigs)))
 		.mul(0.55);
 	const sunThrough = pow(saturate(dot(dir, pu.sunDirection)), 8).mul(0.12);
@@ -140,8 +141,14 @@ const skyAt = (maps: PondMaps, dir: Vec3, from: Vec2) => {
 	const crown = crownLight.mul(pu.canopyColor);
 	const cover = mix(crownCover, boughs, pu.canopyBare);
 	// (by night the stars, where neither cloud nor leaf hides them)
-	const starAt = from.add(dir.xz.mul(float(900).div(up))).div(1.2);
-	const star = step(0.9988, hash2(floor(starAt), 41)).mul(hash2(floor(starAt), 43).mul(2).add(0.6));
+	const starAt = from.add(dir.xz.mul(float(900).div(up))).div(2.1);
+	const star = step(0.9982, hash2(floor(starAt), 41))
+		.mul(smoothstep(0.5, 0.1, length(fract(starAt).sub(0.5))))
+		.mul(
+			pow(hash2(floor(starAt), 43), 3)
+				.mul(16)
+				.add(4)
+		);
 	const twinkle = sin(pu.time.mul(hash2(floor(starAt), 47).mul(3).add(2)))
 		.mul(0.3)
 		.add(0.7);
@@ -291,7 +298,7 @@ export const caustics = (maps: PondMaps, p: Vec2, depth: Float) => {
 	return web
 		.mul(patches.mul(0.6).add(0.4))
 		.mul(float(1).sub(saturate(depth.div(1.6)).mul(0.6)))
-		.mul(0.3) as Float;
+		.mul(0.62) as Float;
 };
 
 /**
@@ -384,6 +391,38 @@ type Tracks = { trackAt: (p: Vec2) => Float; trackSlope: (p: Vec2) => Vec2 };
 /** What lies under the face (fish, stems…) hides the page's title where it passes ; off, the title shows through it */
 const HIDES_TITLE = true;
 
+/** The water turning on itself : hollowed at its heart, long arms winding round it */
+const whirlSlope = (p: Vec2) => {
+	const slope = vec2(0).toVar();
+	Loop(WHIRLS, ({ i }) => {
+		const whirl = pu.whirls.element(i) as unknown as Vec4;
+		const d = p.sub(whirl.xy);
+		If(abs(whirl.z).greaterThan(0.002).and(dot(d, d).lessThan(0.36)), () => {
+			const far = length(d).max(1e-4);
+			const out = d.div(far);
+			const power = abs(whirl.z);
+			const way = whirl.z.div(power);
+			const a = 0.1;
+			const hollow = far.mul((2 * 0.034) / (a * a)).mul(exp(far.mul(far).div(-a * a)));
+			const turn = atan(d.y, d.x)
+				.mul(3)
+				.add(way.mul(far.mul(30)))
+				.sub(whirl.w.mul(3));
+			const reach = exp(far.mul(far).div(-0.062))
+				.mul(smoothstep(0.025, 0.1, far))
+				.mul(0.0062);
+			const wave = sin(turn).negate().mul(reach);
+			slope.addAssign(
+				out
+					.mul(hollow.add(wave.mul(way).mul(30)))
+					.add(vec2(out.y.negate(), out.x).mul(wave.mul(3).div(far)))
+					.mul(power)
+			);
+		});
+	});
+	return slope as unknown as Vec2;
+};
+
 /** The water's face at this pixel : where it is, how deep, its ice, how its ripples turn it, the eye */
 const faceOf = (ripples: Ripples, maps: PondMaps) => {
 	const world = positionWorld;
@@ -396,13 +435,14 @@ const faceOf = (ripples: Ripples, maps: PondMaps) => {
 	// Its surface : the ripples (the pointer, the skaters), the wind's, the skaters' dimples
 	const rings = ripples.slopeAt(p);
 	const windy = windSlope(maps, p).mul(open);
-	const slope = rings.add(windy).add(dimpleSlope(p).mul(open));
+	const turning = whirlSlope(p);
+	const slope = rings.add(windy).add(dimpleSlope(p).add(turning).mul(open));
 	const n = normalize(vec3(slope.x.negate(), 1, slope.y.negate()));
 	const toEye = normalize(cameraPosition.sub(world));
 	const facing = saturate(dot(n, toEye));
 	// (a little above the strict law, which from this high leaves the mirror unseen : the sky grows in it up the screen)
 	const fresnel = float(0.03).add(float(0.97).mul(pow(float(1).sub(facing), 3.2)));
-	return { world, p, depth, field, ice, open, surface, rings, windy, slope, n, toEye, fresnel };
+	return { world, p, depth, field, ice, open, surface, rings, windy, turning, slope, n, toEye, fresnel };
 };
 
 /**
@@ -440,6 +480,11 @@ const depthsOf = (maps: PondMaps, { p, depth, surface, slope, n, toEye }: Return
 	// (soft-edged patches : a crisp fringe of noise reads as grain)
 	const algae = smoothstep(0.5, 0.85, texture(maps.noise, bottom.mul(0.35).add(0.6)).bias(float(3)).g);
 	ground = mix(ground, vec3(0.16, 0.22, 0.08), algae.mul(pu.algae)) as Vec3;
+	// (in the shallows, the sand drawn into faint ripples by the water, here and there : a bare, quiet bed, no stones)
+	const lie = texture(maps.noise, bottom.mul(0.42).add(0.19)).bias(float(3)).rg;
+	const ridge = sin(bottom.x.mul(38).add(bottom.y.mul(71)).add(lie.x.mul(26)).add(lie.y.mul(17)));
+	const rippled = smoothstep(0.95, 0.35, depth).mul(smoothstep(0.3, 0.62, lie.y));
+	ground = ground.mul(ridge.mul(ridge.mul(0.35).add(0.65)).mul(rippled).mul(0.085).add(1)) as Vec3;
 	const leaves = sunkLeaves(bottom);
 	ground = mix(ground, pu.litterColor.mul(leaves.tone.mul(0.7).add(0.55)), leaves.cover.mul(0.85)) as Vec3;
 	const fireflies = glowsAt(vec3(bottom.x, depth.negate(), bottom.y) as Vec3);
@@ -450,7 +495,7 @@ const depthsOf = (maps: PondMaps, { p, depth, surface, slope, n, toEye }: Return
 	const path = depth.div(down).add(depth.div(max(sunIn.y, 0.2)));
 	const through = exp(pu.absorb.mul(path).negate());
 	// (clear in the shallows, the bed seen sharp ; down deep the water's own colour fills it)
-	const deep = float(1).sub(exp(depth.mul(depth).div(down).mul(-2.6)));
+	const deep = float(1).sub(exp(depth.mul(depth).div(down).mul(-2.1)));
 	// (what floats shades the water just under it, some 4 cm off along the sun : a light shadow by each pad, each
 	// leaf, as on the lawn ; the bottom's, deeper, is too soft to read under them)
 	const underFoot = p.add(sunIn.xz.mul(float(0.045).div(max(sunIn.y, 0.2))));
@@ -518,7 +563,7 @@ export function createWaterMaterial(
 	const material = new NodeMaterial();
 	material.fragmentNode = Fn(() => {
 		const face = faceOf(ripples, maps);
-		const { p, field, ice, open, surface, windy, slope, n, toEye, fresnel } = face;
+		const { p, field, ice, open, surface, windy, slope, rings, n, toEye, fresnel } = face;
 		const { clearBody, sunOnSurface, sky, clear } = depths ? depthsFrom(depths) : depthsOf(maps, face);
 		// (the fireflies' light on the surface, once : on the water and on the snow)
 		const glowHere = glowsAt(surface);
@@ -565,7 +610,9 @@ export function createWaterMaterial(
 			letter.mul(0.84)
 		) as Vec3;
 		// (its colours come weighed by their own alpha)
-		const body = written.mul(float(1).sub(beneath.a)).add(beneath.rgb) as Vec3;
+		// (what cuts no letter, the weeds, the fry, passes behind them : they stay as readable)
+		const behind = float(1).sub(letter.mul(0.8));
+		const body = written.mul(float(1).sub(beneath.a.mul(behind))).add(beneath.rgb.mul(behind)) as Vec3;
 
 		// Over it : the sky, the trees, a sparkle where a ripple turns the sun toward the eye
 		const mirror = reflect(toEye.negate(), n);
@@ -577,7 +624,279 @@ export function createWaterMaterial(
 			.mul(shine)
 			.mul(sunOnSurface.sub(pu.canopyShade).div(float(1).sub(pu.canopyShade).max(0.01)).max(0))
 			.mul(clear);
-		const water = mix(body, sky, fresnel).add(glints.mul(open)).add(glowHere.mul(0.16));
+		// (by night the moon in it : one soft disc, rocked by slow, long swells of its own and by the pointer's rings. The
+		// wind's fine ripples left out : they broke it into grains. Then its halo, drawn out a little toward the eye)
+		const rock = (length: number, x: number, z: number, pace: number) =>
+			vec2(x, z).mul(
+				sin(
+					p.x
+						.mul(x)
+						.add(p.y.mul(z))
+						.mul((Math.PI * 2) / length)
+						.add(pu.time.mul(pace))
+				)
+			);
+		const swell = rock(0.31, 0.35, 0.94, 0.9)
+			.add(rock(0.19, -0.5, 0.87, -1.25).mul(0.55))
+			.add(rock(0.47, 0.96, 0.28, 0.6).mul(0.6))
+			.mul(pu.wind.mul(0.0006).add(0.0009))
+			.add(rings.clamp(-0.06, 0.06).mul(0.3));
+		const moonMirror = reflect(toEye.negate(), normalize(vec3(swell.x.negate(), 1, swell.y.negate())));
+		const aside = moonMirror.sub(pu.moon);
+		const off = length(aside);
+		const seas = texture(maps.noise, aside.xz.mul(9).add(0.31)).level(float(2)).r;
+		const disc = smoothstep(0.0235, 0.0175, off).mul(smoothstep(0.3, 0.7, seas).mul(0.22).add(0.78));
+		const path = exp(aside.x.mul(aside.x).mul(-700).sub(aside.z.mul(aside.z).mul(75)));
+		const moonSeen = pu.moonlit.mul(clear.mul(0.6).add(0.4));
+		const moonHalo = exp(off.mul(-26))
+			.mul(0.2)
+			.add(exp(off.mul(-7)).mul(0.05))
+			.add(path.mul(0.06));
+		// (an eclipse. The sun's : its disc, seen in the water that once, the moon biting into it, then black before it, its
+		// pale crown all round, a last bead of sun on its edge. The moon's : the earth's shadow over it, copper)
+		const crown = vec3(0).toVar();
+		const eaten = float(0).toVar();
+		const copper = vec3(1).toVar();
+		const dimmed = vec3(1).toVar();
+		If(pu.eclipse.y.add(pu.eclipse.w).greaterThan(0.001), () => {
+			const across = normalize(cross(pu.moon, vec3(0, 1, 0)));
+			const upward = cross(across, pu.moon);
+			// (rocked less than the moon : its black disc stays round)
+			const calm = swell.mul(0.42);
+			const mirrored = reflect(toEye.negate(), normalize(vec3(calm.x.negate(), 1, calm.y.negate()))).sub(pu.moon);
+			const q = vec2(dot(mirrored, across), dot(mirrored, upward));
+			const way = vec2(0.86, -0.51);
+			const R = 0.0205;
+			const far = length(q);
+			const from = length(q.sub(way.mul(pu.eclipse.x.mul(R * 2.08))));
+			const soft = R * 0.09;
+			const sun = smoothstep(R + soft, R - soft, far);
+			const moon = smoothstep(R * 1.07 + soft, R * 1.07 - soft, from);
+			const dark = pu.eclipse.z;
+			const day = float(1).sub(dark);
+			const turn = atan(q.y, q.x);
+			const rays = sin(turn.mul(2).add(0.7))
+				.mul(0.26)
+				.add(sin(turn.mul(5).add(2.1)).mul(0.13))
+				.add(sin(turn.mul(9).add(4.4)).mul(0.07))
+				.add(0.85);
+			const out = far.sub(R).max(0).div(R);
+			const whole = smoothstep(0.86, 0.995, dark);
+			const pearl = exp(out.div(rays).mul(-1.5))
+				.mul(0.5)
+				.add(exp(out.mul(-0.42)).mul(0.1));
+			const thread = smoothstep(0.2, 0, out).mul(0.34);
+			// (where the last of it goes, the first comes back : on the side the moon comes to last, then on the other)
+			const beadAt = way.mul(R * 1.02).mul(step(pu.eclipse.x, 0).mul(2).sub(1));
+			const bead = exp(length(q.sub(beadAt)).div(R).mul(-3.4))
+				.mul(smoothstep(0.8, 0.97, dark))
+				.mul(smoothstep(0.014, 0.05, abs(pu.eclipse.x)));
+			crown.assign(
+				vec3(1, 0.95, 0.84)
+					.mul(sun.mul(1.5))
+					.add(vec3(0.84, 0.91, 1).mul(pearl.mul(whole)))
+					.add(vec3(1, 0.7, 0.56).mul(thread.mul(whole)))
+					.mul(float(1).sub(moon))
+					// (its glare lies over the sky before the moon too : by day, that one shows only where it bites)
+					.add(
+						vec3(1, 0.95, 0.84).mul(
+							exp(out.mul(-1.6))
+								.mul(0.36)
+								.add(exp(out.mul(-0.4)).mul(0.16))
+								.mul(day)
+						)
+					)
+					.add(vec3(1, 0.94, 0.84).mul(bead))
+					.mul(pu.eclipse.y)
+					.mul(clear.mul(0.4).add(0.6))
+			);
+			eaten.assign(moon.mul(whole.mul(0.72)).mul(pu.eclipse.y));
+			const shadow = smoothstep(R * 3, R * 2.35, length(q.sub(way.mul(pu.eclipse.x.mul(R * 3.8)))));
+			copper.assign(mix(vec3(1), vec3(0.74, 0.23, 0.1), shadow.mul(pu.eclipse.w)));
+			dimmed.assign(mix(vec3(1), vec3(0.62, 0.26, 0.16), pu.eclipse.z));
+		});
+		const moonlight = vec3(0.86, 0.93, 1)
+			.mul(disc.mul(0.92).mul(copper).add(moonHalo.mul(dimmed)))
+			.mul(moonSeen);
+		// (now and then a shooting star, or a whole shower : a thin line of light, brightest at its head. A reflection : pale,
+		// no glare round it, its line rocked and frayed by the same swell)
+		const falling = float(0).toVar();
+		If(pu.starLight.greaterThan(0.001), () => {
+			const here = moonMirror.add(vec3(swell.x, 0, swell.y).mul(1.6));
+			for (let i = 0; i < STARS; i++) {
+				const head = pu.stars.element(i) as unknown as Vec4;
+				const way = (pu.starTails.element(i) as unknown as Vec4).xyz.sub(head.xyz);
+				const from = here.sub(head.xyz);
+				const along = saturate(dot(from, way).div(dot(way, way).max(1e-6)));
+				const far = length(from.sub(way.mul(along)));
+				const thin = float(1).sub(along);
+				falling.addAssign(
+					smoothstep(thin.mul(0.0024).add(0.0008), 0, far)
+						.mul(thin.pow(1.25))
+						.mul(0.62)
+						.add(exp(far.mul(-260)).mul(thin.pow(3)).mul(0.09))
+						.add(exp(length(from).mul(-520)).mul(0.2))
+						.mul(head.w)
+				);
+			}
+		});
+		// (fireworks, in the water only : each a ball of sparks opening fast, then slowing down, its trails drooping, turning from
+		// white to its colour, crackling out ; rocked and frayed by the swell)
+		const fires = vec3(0).toVar();
+		If(pu.fireLight.greaterThan(0.001), () => {
+			const here = moonMirror.add(vec3(swell.x, 0, swell.y).mul(3.2));
+			for (let i = 0; i < FIRES; i++) {
+				const place = pu.fires.element(i) as unknown as Vec4;
+				const how = pu.fireHow.element(i) as unknown as Vec4;
+				const color = pu.fireColors.element(i) as unknown as Vec4;
+				const from = here.sub(place.xyz);
+				const R = place.w;
+				If(how.w.greaterThan(0.001).and(dot(from, from).lessThan(R.mul(R).mul(4))), () => {
+					const across = normalize(cross(place.xyz, vec3(0, 1, 0)));
+					const flat = vec2(dot(from, across), dot(from, cross(across, place.xyz))).div(R);
+					const t = how.x;
+					// (still rising : a spark, its short tail under it)
+					const under = flat.y.sub(t.mul(t).mul(-1.35));
+					const rising = exp(abs(flat.x).mul(-110))
+						.mul(smoothstep(-0.34, 0, under))
+						.mul(smoothstep(0.03, 0, under))
+						.mul(smoothstep(-1, -0.7, t))
+						.mul(0.5);
+					const age = max(t, 0);
+					const willow = color.w;
+					const open = float(1).sub(exp(age.mul(mix(float(-5), float(-3.4), willow))));
+					const droop = age.mul(age).mul(mix(float(0.34), float(0.85), willow));
+					const trail = mix(float(0.34), float(0.8), willow).mul(float(1).sub(age.mul(0.45)));
+					const sparks = float(0).toVar();
+					for (const [layer, [count, far]] of [
+						[11, 0.42],
+						[17, 0.74],
+						[25, 1]
+					].entries()) {
+						// (the farther along its trail, the longer it has been falling)
+						const d = flat.add(vec2(0, droop.mul(far)));
+						const r = length(d).max(1e-4);
+						const turn = atan(d.y, d.x)
+							.div(Math.PI * 2)
+							.add(how.y.mul(3.7).add(layer * 0.31))
+							.fract()
+							.mul(count);
+						const own = floor(turn);
+						const seed = hash2(vec2(own, how.y.mul(91).add(layer * 7)));
+						const other = hash2(vec2(own.add(3.3), how.y.mul(57).add(layer * 5)));
+						const aside = fract(turn)
+							.sub(0.5)
+							.sub(seed.sub(0.5).mul(0.55))
+							.mul((Math.PI * 2) / count)
+							.mul(r);
+						const tip = open.mul(far).mul(other.mul(0.26).add(0.84));
+						const behind = tip.sub(r);
+						const line = exp(aside.mul(aside).mul(-4600)).add(exp(aside.mul(aside).mul(-700)).mul(0.14));
+						const tail = step(0, behind)
+							.mul(exp(behind.div(trail).mul(-2.6)))
+							.mul(0.7);
+						const head = exp(behind.mul(behind).mul(-1900)).mul(0.8);
+						const crackle = mix(
+							float(1),
+							step(0.45, fract(sin(pu.time.mul(11).floor().add(seed.mul(90))).mul(913.7))).mul(1.7),
+							smoothstep(0.45, 0.8, age).mul(float(1).sub(willow.mul(0.6)))
+						);
+						sparks.addAssign(line.mul(tail.add(head)).mul(crackle));
+					}
+					const far = length(flat);
+					const burst = step(0, t).mul(how.w);
+					const white = exp(age.mul(-13));
+					fires.addAssign(
+						mix(color.xyz, vec3(1, 0.96, 0.88), white.mul(0.7))
+							.mul(sparks.mul(1.15).add(exp(far.mul(far).mul(-2.6)).mul(0.06)))
+							.mul(burst)
+							.add(
+								vec3(1, 0.93, 0.8).mul(
+									exp(far.mul(-17))
+										.mul(exp(age.mul(-22)))
+										.mul(burst)
+										.mul(1.6)
+								)
+							)
+							.add(vec3(1, 0.82, 0.55).mul(rising.mul(step(t, 0))))
+					);
+				});
+			}
+			// (never whole : the clouds and the trees mirrored there hide some of it, and each long wave turned away from the sky
+			// loses its share, now here, now there)
+			const waves = texture(
+				maps.noise,
+				vec2(p.x.mul(0.9), p.y.mul(4.2)).add(vec2(0.021, -0.05).mul(pu.time))
+			).level(float(1)).r;
+			const patches = texture(maps.noise, p.mul(0.8).add(vec2(-0.013, 0.017).mul(pu.time))).level(float(2)).g;
+			const kept = smoothstep(0.28, 0.74, waves)
+				.mul(0.82)
+				.add(0.18)
+				.mul(smoothstep(0.3, 0.6, patches).mul(0.7).add(0.3));
+			fires.mulAssign(kept.mul(clear.mul(0.75).add(0.25)));
+		});
+		// (some winter nights the northern lights : two long ribbons hung across the sky, never broken, their foot winding
+		// slowly, green, fading to violet as they rise. Only ever seen in the water, never straight : upside down, pale, blurred,
+		// broken by the swell)
+		const lights = vec3(0).toVar();
+		If(pu.aurora.greaterThan(0.001), () => {
+			const q = moonMirror.xz.add(swell.mul(2.6)).div(max(moonMirror.y, 0.2)) as Vec2;
+			for (const [base, seed, much, pace] of [
+				[-0.72, 0.13, 1, 0.011],
+				[-0.3, 0.57, 0.42, -0.008]
+			] as const) {
+				const slow = pu.time.mul(pace);
+				const wave = (often: number, speed: number) =>
+					sin(
+						q.x
+							.mul(often)
+							.add(pu.time.mul(speed))
+							.add(seed * often * 9)
+					);
+				// (long bends only : any steeper, against its upright rays it reads as cut into points)
+				const foot = wave(1.9, 0.045)
+					.mul(0.17)
+					.add(wave(3.7, -0.06).mul(0.05))
+					.add(wave(7.1, 0.08).mul(0.012))
+					.add(base);
+				const rise = q.y.sub(foot);
+				// (its rays lean one way, then the other, as it bends)
+				const x = q.x.add(rise.mul(wave(1.4, 0.03)).mul(0.35));
+				// (brighter here than there along it, its rays drifting in it : never down to nothing)
+				const noiseAt = (often: number, drift: number, row: number, blur: number) =>
+					texture(maps.noise, vec2(x.mul(often).add(slow.mul(drift)), slow.add(seed + row))).level(
+						float(blur)
+					);
+				const glow = smoothstep(0.28, 0.72, noiseAt(0.34, -1.7, 0, 3).r)
+					.mul(0.75)
+					.add(0.25);
+				const rays = noiseAt(0.9, 2.6, 0.3, 3)
+					.b.sub(0.5)
+					.mul(0.9)
+					.add(noiseAt(2.6, 3.4, 0.6, 3).g.sub(0.5).mul(0.4))
+					.add(0.85)
+					.clamp(0.4, 1.3);
+				const height = glow.mul(0.12).add(rays.mul(0.07)).add(0.03);
+				const curtain = smoothstep(-0.16, 0.09, rise).mul(exp(rise.max(0).div(height).mul(-1.25)));
+				const tint = mix(vec3(0.1, 0.92, 0.46), vec3(0.46, 0.2, 0.88), smoothstep(0.04, 0.3, rise));
+				// (the air alight all round it)
+				const halo = exp(rise.sub(0.06).abs().mul(-4.5)).mul(0.1);
+				lights.addAssign(tint.mul(curtain.mul(rays).add(halo)).mul(glow).mul(much).mul(1.25));
+			}
+			lights.mulAssign(pu.aurora);
+		});
+		// (all that is mirrored lies on its very face : over the fish and the stems, never hidden by them)
+		// (the water turning : its long arms catch the light on one side, lie in their own shade on the other)
+		const lit = dot(face.turning, vec2(-0.75, -0.66)).mul(1.5).clamp(-0.42, 0.6).mul(open).add(1);
+		const water = mix(body.mul(lit), sky, fresnel)
+			.add(lights.mul(0.17).mul(open))
+			.add(vec3(0.84, 0.93, 1).mul(falling.mul(open)))
+			.add(glints.mul(open))
+			.mul(float(1).sub(eaten.mul(open)))
+			.add(moonlight.mul(open))
+			.add(crown.mul(open))
+			.add(fires.mul(open).mul(0.8))
+			.add(glowHere.mul(0.05));
 
 		const color = water.toVar();
 		// (the ice, and the snow on it, only where there is ice : the rest of the year, not one cycle spent on them —
@@ -639,6 +958,9 @@ export function createWaterMaterial(
 			iceColor = iceColor.add(pale.mul(lip.mul(0.3))) as Vec3;
 			// (so thin at its very edge it is clear : the water seen through it, no dark slivers)
 			iceColor = mix(water.mul(0.92), iceColor, smoothstep(0.0, 0.012, inside)) as Vec3;
+
+			// (the northern lights, dimmer in the ice)
+			iceColor = iceColor.add(lights.mul(0.1)).add(fires.mul(0.45)) as Vec3;
 
 			// The snow on it, away from its edges, swept by the wind ; where it was kicked, pushed aside, the ice bare
 			// (the holes as one : how far outside the nearest edge, so that holes that meet make one clean hole, with no
@@ -716,6 +1038,7 @@ export function createWaterMaterial(
 					pu.skyZenith
 						.mul(0.34)
 						.add(pu.skyHorizon.mul(0.22))
+						.add(vec3(0.1, 0.13, 0.21).mul(pu.night))
 						.mul(snowNormal.y.mul(0.4).add(0.6))
 						.mul(float(1).sub(track.mul(0.18)))
 				)

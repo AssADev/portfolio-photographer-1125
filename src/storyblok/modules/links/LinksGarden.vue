@@ -6,7 +6,6 @@ import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from
 import { t } from '#utils/i18n.ts';
 import { clamp } from '#utils/math.ts';
 import { resized } from '#utils/storyblokImage.ts';
-import { trackNavigationClick } from '#utils/tracking.ts';
 
 import GardenSheets from '#components/partials/GardenSheets.vue';
 
@@ -157,7 +156,6 @@ const label = (item: GardenItem) =>
 				: t('discoverService');
 /** The last print opens the site's contact forms (its mail only where nothing runs) */
 const follow = (event: MouseEvent, item: GardenItem) => {
-	trackNavigationClick(event, { buttonText: item.title || item.line });
 	if (item.id !== 'contact') return;
 	event.preventDefault();
 	$global.setKey('isContactToggled', true);

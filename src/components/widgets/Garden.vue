@@ -19,6 +19,8 @@ import type { Garden, GardenItem } from '../../garden/Garden';
 import { PRINT } from '../../garden/config';
 import { awaitGPU, probeGPU, recoverGPU, settleForWebGL } from '../../garden/gpu';
 import { unitToQuad } from '../../garden/quad';
+import { startSky } from '../../garden/sky';
+import { cue } from '../../sound/cues';
 
 /**
  * The garden's canvas : one for the whole visit, under the pages (it lives outside `#app`, so it survives the
@@ -26,6 +28,7 @@ import { unitToQuad } from '../../garden/quad';
  * lawn is gone, the pointer draws a little of it as it moves), and sleeps, faded out, on the others. three.js is only
  * loaded the first time, and only where there is a GPU to draw by.
  */
+startSky();
 const garden = useStore($garden);
 const canvas = ref<HTMLCanvasElement | null>(null);
 /** Another canvas each time : one drawn on by WebGPU, or whose GPU was lost, can't be drawn on by WebGL */
@@ -82,6 +85,7 @@ const create = (): Promise<Garden | null> =>
 			}
 			const created = await Garden.create(canvas.value, gpu.device, {
 				season: $garden.get().season,
+				front: covered($garden.get().items ?? [])[0],
 				gpu: { vendor: gpu.vendor, architecture: gpu.architecture },
 				reducedMotion: reducedMotion(),
 				onFrame: (quads) => {
@@ -137,6 +141,9 @@ const comeBack = async () => {
 	visible.value = false;
 	shownItems = null;
 	backdropped = lawnKept = false;
+	returning = null;
+	cancelFlight();
+	document.body.classList.remove('is-returning', 'is-flight-returning', 'is-flight-landing');
 	$gardenQuads.set([]);
 	$garden.setKey('grown', false);
 	$garden.setKey('rooted', false);
@@ -198,7 +205,11 @@ const onScene = async () => {
 		const kept = lawnKept;
 		backdropped = true;
 		lawnKept = false;
-		if (visible.value && (kept || already)) return;
+		if (visible.value && (kept || already)) {
+			created.start();
+			if (garden.value.opened && !garden.value.lawnHeld) created.restore();
+			return;
+		}
 		created.setItems((laid = []));
 		created.resize();
 		created.bare(false);
@@ -213,6 +224,7 @@ const onScene = async () => {
 		$seamless.set(null);
 		if (visible.value && sameItems(items!, shownItems)) {
 			shownItems = items;
+			created.restore();
 			$garden.setKey('visible', true);
 			return;
 		}
@@ -248,7 +260,9 @@ const onScene = async () => {
 		$seamless.set(null);
 		if (visible.value) {
 			backdropped = false;
+			created.start();
 			created.rejoin((laid = covered(items!)), garden.value.progress);
+			created.restore();
 			created.gather(0.1);
 			$garden.setKey('visible', true);
 			return;
@@ -258,11 +272,14 @@ const onScene = async () => {
 		$seamless.set(null);
 		document.body.classList.remove('is-returning');
 	}
-	if (backdropped) {
-		backdropped = false;
+	// (`lawnKept` : back before the project had come, its lawn never left)
+	if (backdropped || lawnKept) {
+		backdropped = lawnKept = false;
 		if (visible.value) {
 			const shown = (laid = covered(items!));
+			created.start();
 			created.rejoin(shown, garden.value.progress);
+			created.restore();
 			const index = returning ? items!.findIndex((item) => item.href === returning) : -1;
 			returning = null;
 			if (index >= 0 && flying()) {
@@ -286,6 +303,9 @@ const onScene = async () => {
 			return;
 		}
 	}
+	// (its lawn grown anew : no picture of another way lands here)
+	cancelFlight();
+	document.body.classList.remove('is-flight-returning', 'is-flight-landing');
 	created.setItems((laid = covered(items!)));
 	created.setProgress(garden.value.progress, true);
 	created.resize();
@@ -429,15 +449,13 @@ const onClick = (event: MouseEvent) => {
 		dragged = false;
 		return;
 	}
-	if (
-		panelOpen() ||
-		!visible.value ||
-		!garden.value.items?.length ||
-		(event.target as HTMLElement).closest(INTERACTIVE)
-	)
-		return;
+	if (panelOpen() || !visible.value || (event.target as HTMLElement).closest(INTERACTIVE)) return;
+	// (the 404's round of lawn : no print on it, someone perhaps)
+	if (garden.value.meadow) return void instance.value?.click(event.clientX, event.clientY);
+	if (!garden.value.items?.length) return;
 	const index = instance.value?.click(event.clientX, event.clientY) ?? null;
 	const item = index === null ? null : garden.value.items?.[index];
+	cue(item ? 'link' : garden.value.season === 'winter' ? 'snow' : 'grass', event.clientX);
 	// (an object, the mail : their own links, laid over them)
 	if (item?.href.startsWith('/')) void navigate(item.href);
 };
@@ -489,6 +507,8 @@ const FILM_FADE = 380;
  * the middle of the screen, where the 4 — 4 comes back. To the pond, it stays until the pond is there, then withdraws as
  * it opens (`watch` of `pond`). To a project whose print is not there, it stays, veiled. To another path through the garden (`data-lawn`), it stays. All known once the page is there
  */
+/** The pages asked for so far : one given up for another, once loaded, has no say any more in what the lawn does */
+let asked = 0;
 const goFor = async (created: Garden, event: TransitionBeforePreparationEvent, gone?: Promise<void>) => {
 	if (!reducedMotion() && event.newDocument?.querySelector('.error-page')) {
 		$seamless.set('meadow');
@@ -514,12 +534,19 @@ const goFor = async (created: Garden, event: TransitionBeforePreparationEvent, g
 };
 
 const onBeforePreparation = (event: TransitionBeforePreparationEvent) => {
+	const way = ++asked;
 	if ($seamless.get() === 'lawn') return;
 	const toHome = isHomeUrl(event.to);
 	// From a project veiled over the lawn back to the home : its page fades away, and the picture looked at flies back,
 	// in its white frame, onto its print (which takes it from then on), as the others fall on the lawn again
 	if (instance.value && visible.value && $garden.get().backdrop && toHome && !reducedMotion()) {
 		$seamless.set('home');
+		returning = null;
+		// (its project not even there yet : the picture flying to it is called off, the prints fall back)
+		if (!document.querySelector('.project-stage')) {
+			cancelFlight();
+			document.body.classList.remove('is-flight-landing');
+		}
 		document.body.classList.add('is-returning');
 		// (on the next project's cover, the last of its own pictures : the one its print shows from then on, not another
 		// project's flying onto it)
@@ -584,7 +611,10 @@ const onBeforePreparation = (event: TransitionBeforePreparationEvent) => {
 	}
 	if ($seamless.get() === 'meadow' || $seamless.get() === 'stroll') $seamless.set(null);
 	if ($seamless.get() === 'home') {
-		document.body.classList.remove('is-returning');
+		// (gone elsewhere before the home came : the picture flying back to it has no print to land on)
+		cancelFlight();
+		returning = null;
+		document.body.classList.remove('is-returning', 'is-flight-returning');
 		$seamless.set(null);
 	}
 	if ($seamless.get() === 'flight') {
@@ -599,7 +629,7 @@ const onBeforePreparation = (event: TransitionBeforePreparationEvent) => {
 		const load = event.loader;
 		event.loader = async () => {
 			await load();
-			await goFor(created, event);
+			if (way === asked) await goFor(created, event);
 		};
 		return;
 	}
@@ -649,13 +679,24 @@ const onBeforePreparation = (event: TransitionBeforePreparationEvent) => {
 		const gone = created.seeOff();
 		event.loader = async () => {
 			await load();
-			await goFor(created, event, gone);
+			if (way === asked) await goFor(created, event, gone);
 		};
 		return;
 	}
 	event.loader = async () => {
 		await Promise.all([created.leave(photo ? index : null), load()]);
 	};
+};
+
+/** A page is there : what the one asked for before it was to do, had it come, is called off */
+const onPageThere = () => {
+	const url = new URL(location.href);
+	if (!isHomeUrl(url)) document.body.classList.remove('is-returning', 'is-flight-returning');
+	if (!isProjectUrl(url)) document.body.classList.remove('is-flight-landing');
+	if (!isHomeUrl(url) && !isProjectUrl(url)) cancelFlight();
+	// (the same project again, its page kept : its lawn, leaving for the other page, comes back)
+	const { backdrop, opened, lawnHeld } = $garden.get();
+	if (isProjectUrl(url) && backdrop && visible.value && opened && !lawnHeld) instance.value?.restore();
 };
 
 onMounted(() => {
@@ -677,6 +718,7 @@ onMounted(() => {
 	addEventListener('click', onClick);
 	addEventListener('resize', onResize);
 	document.addEventListener('astro:before-preparation', onBeforePreparation);
+	document.addEventListener('astro:page-load', onPageThere);
 });
 
 onBeforeUnmount(() => {
@@ -690,6 +732,7 @@ onBeforeUnmount(() => {
 	removeEventListener('click', onClick);
 	removeEventListener('resize', onResize);
 	document.removeEventListener('astro:before-preparation', onBeforePreparation);
+	document.removeEventListener('astro:page-load', onPageThere);
 	clearTimeout(warming);
 	instance.value?.dispose();
 });

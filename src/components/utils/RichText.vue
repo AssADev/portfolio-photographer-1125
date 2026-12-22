@@ -6,6 +6,7 @@ import type { StoryblokRichtext } from '#types/component-types-sb.js';
 
 import { useRouter } from '#composables/useRouter.ts';
 import { $global } from '#stores/global.ts';
+import { typesetDoc } from '#utils/typeset.ts';
 
 /** A rich text of the CMS : its links followed within the site, those to a form opening it over the page */
 const { doc } = defineProps<{ doc: StoryblokRichtext }>();
@@ -98,6 +99,6 @@ const markResolvers = {
 
 <template>
 	<div class="partials-rich-text">
-		<StoryblokRichText v-if="Array.isArray(doc?.content)" :doc="doc" :resolvers="markResolvers" />
+		<StoryblokRichText v-if="Array.isArray(doc?.content)" :doc="typesetDoc(doc)" :resolvers="markResolvers" />
 	</div>
 </template>

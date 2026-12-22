@@ -5,7 +5,7 @@ import { onBeforeUnmount, useTemplateRef, watch } from 'vue';
 
 import { THROWN } from '#utils/afloat.ts';
 import { reducedMotion } from '#utils/device.ts';
-import { writeOn } from '#utils/pondWords.ts';
+import { prepareWriting, writeOn } from '#utils/pondWords.ts';
 
 import { useArrival } from '#composables/useArrival.ts';
 import { $waterLanding } from '#stores/pond.ts';
@@ -50,9 +50,13 @@ const GOING = 0.62;
 /** When what is written on it begins to come (a share of it) */
 const WRITTEN = 0.14;
 
+/** Its place on screen, read as it sets off, and how far the page was scrolled then (px) */
+let place = { left: 0, top: 0, width: 0, height: 0, scrolled: 0 };
+
 /** Past the edge it comes from : how far from its place (px), and how much it is turned (deg) */
 const beyond = (sheet: HTMLElement) => {
-	const { left, right, top, bottom } = sheet.getBoundingClientRect();
+	const { left, right, top, bottom, width, height } = sheet.getBoundingClientRect();
+	place = { left, top, width, height, scrolled: scrollY };
 	if (from === 'top') return { x: 0, y: -(bottom + 60), rotation: 7 };
 	if (from === 'bottom') return { x: 0, y: Math.max(innerHeight - top, 0) + 60, rotation: -7 };
 	// (in the middle, near no edge : the side its scene leans it to)
@@ -119,7 +123,9 @@ const land = () => {
 		.set(sheet, { clearProps: 'transform' })
 		.call(
 			() => {
-				const { left, top, width, height } = sheet.getBoundingClientRect();
+				// (told by the scroll since it set off : measured, the page would be laid out again in the middle of a frame)
+				const { left, width, height } = place;
+				const top = place.top + place.scrolled - scrollY;
 				if (top + height > 0 && top < innerHeight) $waterLanding.set({ left, top, width, height });
 			},
 			undefined,
@@ -131,10 +137,19 @@ const land = () => {
 	rootRef.value?.classList.remove('is-level');
 };
 
+/** What is written on it, told apart beforehand (held level, as it lands) */
+const prepare = (root: HTMLElement) => {
+	if (from === 'under' || !sheetRef.value) return;
+	root.classList.add('is-level');
+	prepareWriting(sheetRef.value);
+	root.classList.remove('is-level');
+};
+
 useArrival(
 	() => (rootRef.value ? [rootRef.value] : []),
 	() => ready && shown,
-	land
+	land,
+	prepare
 );
 watch(
 	() => shown,

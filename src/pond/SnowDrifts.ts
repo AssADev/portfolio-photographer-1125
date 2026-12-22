@@ -279,7 +279,7 @@ export class SnowDrifts {
 			// (as the garden's : the sun models it, its drifts and its tracks in relief ; the sky fills the shade, bluer)
 			const sun = pu.sunColor.mul(saturate(dot(n, pu.sunDirection).mul(0.85).add(0.15)).mul(sunlit).mul(0.36));
 			// (down in a track, a little less sky)
-			const sky = pu.skyZenith.mul(0.34).add(pu.skyHorizon.mul(0.22)).mul(n.y.mul(0.4).add(0.6)).mul(float(1).sub(track.mul(0.18)));
+			const sky = pu.skyZenith.mul(0.34).add(pu.skyHorizon.mul(0.22)).add(vec3(0.1, 0.13, 0.21).mul(pu.night)).mul(n.y.mul(0.4).add(0.6)).mul(float(1).sub(track.mul(0.18)));
 			const lit = albedo.mul(sun.add(sky).add(glowsAt(world).mul(0.3)));
 			// (glints where the sun catches its crystals)
 			const half = normalize(pu.sunDirection.add(view));

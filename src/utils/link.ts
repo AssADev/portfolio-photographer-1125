@@ -2,8 +2,6 @@ import { type AnchorHTMLAttributes } from 'vue';
 
 import { t } from '#utils/i18n.ts';
 
-import type { StoryblokMultilink } from '#types/component-types-sb.js';
-
 export const getLinkAttributes = (
 	link: { url?: string; target?: string; component?: string } | null | undefined,
 	moreAttributes?: Partial<AnchorHTMLAttributes>
@@ -21,10 +19,3 @@ export const getLinkAttributes = (
 };
 
 const isInternalLink = (url: string) => url.startsWith('/');
-
-/** The id of the form a link opens, if it opens one */
-export const formIdOf = (link?: StoryblokMultilink) => {
-	const story = link?.story;
-	const id = story && 'content' in story ? (story.content as { id?: unknown }).id : undefined;
-	return typeof id === 'string' ? id : undefined;
-};

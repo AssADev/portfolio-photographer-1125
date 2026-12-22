@@ -37,10 +37,16 @@ type Scene = {
 	top: number;
 	height: number;
 	title: WaterTitle | null;
-	/** Scrolling with the page : what it is written in, and how high that was as it was drawn */
+	/** Scrolling with the page : what it is written in, how high that was on screen as it was drawn, where it lies on the page */
 	within?: HTMLElement;
 	from: number;
+	place: number;
 };
+
+/** Its title drawn at once if it is this near the screen, else once the page is idle (screen heights) */
+const NEAR = 1.2;
+const whenIdle = (task: () => void) =>
+	window.requestIdleCallback ? window.requestIdleCallback(task, { timeout: 600 }) : setTimeout(task, 60);
 
 const isOnScreen = ({ left, top, right, bottom }: DOMRect) =>
 	right > 0 && left < innerWidth && bottom > 0 && top < innerHeight;
@@ -90,28 +96,54 @@ export function usePondPage(
 	/** The title there goes with the page's things (`depart`) */
 	const staying = { amount: 1 };
 
+	/** `drawn` : its words too (drawing them all as the page came in held it a frame or two) */
+	const sceneOf = (scene: HTMLElement, drawn: (top: number, height: number) => boolean): Scene => {
+		const heading = scene.querySelector<HTMLElement>('[data-title]');
+		const within = heading?.parentElement;
+		const { top, height } = scene.getBoundingClientRect();
+		const scrolls = scene.dataset.scene === 'scrolls';
+		const frame = within?.getBoundingClientRect();
+		const middle =
+			scrolls && frame
+				? { x: frame.left + frame.width / 2, y: frame.top + frame.height / 2 }
+				: { x: document.documentElement.clientWidth / 2, y: (frame?.height ?? innerHeight) / 2 };
+		return {
+			top: top + scrollY,
+			height,
+			title: heading && within && drawn(top, height) ? drawTitleInk(heading, within, middle) : null,
+			within: scrolls && within ? within : undefined,
+			from: frame?.top ?? 0,
+			place: (frame?.top ?? 0) + scrollY
+		};
+	};
+
+	let alive = true;
+	let measured = 0;
 	const measure = () => {
 		if (!root.value) return;
-		stage = scenes().map((scene) => {
-			const heading = scene.querySelector<HTMLElement>('[data-title]');
-			const within = heading?.parentElement;
-			const { top, height } = scene.getBoundingClientRect();
-			const scrolls = scene.dataset.scene === 'scrolls';
-			const frame = within?.getBoundingClientRect();
-			const middle =
-				scrolls && frame
-					? { x: frame.left + frame.width / 2, y: frame.top + frame.height / 2 }
-					: { x: document.documentElement.clientWidth / 2, y: (frame?.height ?? innerHeight) / 2 };
-			return {
-				top: top + scrollY,
-				height,
-				title: heading && within ? drawTitleInk(heading, within, middle) : null,
-				within: scrolls && within ? within : undefined,
-				from: frame?.top ?? 0
-			};
-		});
+		const all = scenes();
+		const isNear = (top: number, height: number) =>
+			top < innerHeight * NEAR && top + height > innerHeight * (1 - NEAR);
+		stage = all.map((scene) => sceneOf(scene, isNear));
 		write();
+		// (the others one at a time, between the page's frames)
+		const now = ++measured;
+		const left = all.map((_, index) => index).filter((index) => !stage[index].title);
+		const drawNext = () => {
+			const index = left.shift();
+			if (index === undefined || now !== measured || !alive || !all[index].isConnected) return;
+			stage[index] = sceneOf(all[index], () => true);
+			write();
+			whenIdle(drawNext);
+		};
+		whenIdle(drawNext);
 	};
+
+	/** Where those that scroll with the page lie on it, told again (something opened, or closed, over them) */
+	const locate = () =>
+		stage.forEach((scene) => {
+			if (scene.within) scene.place = scene.within.getBoundingClientRect().top + scrollY;
+		});
 
 	/** The title of the scene on screen, as far as it has come */
 	const write = () => {
@@ -124,8 +156,8 @@ export function usePondPage(
 			if (scene.within && scene.title) {
 				const { within, from } = scene;
 				const drawnAt = scene.title.top;
-				// (where it is now, whatever opened or closed over it)
-				const now = () => (within.isConnected ? drawnAt + within.getBoundingClientRect().top - from : null);
+				// (where it is now : told by the scroll, never measured on the page at each of its frames)
+				const now = () => (within.isConnected ? drawnAt + scene.place - scrollY - from : null);
 				const top = now();
 				if (top === null) return;
 				const middle = (top + scene.title.height / 2) / high;
@@ -164,7 +196,6 @@ export function usePondPage(
 		resizing = setTimeout(measure, 160);
 	};
 
-	let alive = true;
 	const unlisteners: (() => void)[] = [];
 
 	/** The pond there and the loader gone : the first title comes up, the first things come in */
@@ -293,8 +324,9 @@ export function usePondPage(
 			const moved = scenes().some(
 				(scene, index) => Math.abs(scene.offsetHeight - (stage[index]?.height ?? 0)) > 1
 			);
-			if (moved) measure();
-			else write();
+			if (moved) return measure();
+			locate();
+			write();
 		});
 		// (an answer opened : what is under it moves down)
 		if (root.value) observer.observe(root.value);

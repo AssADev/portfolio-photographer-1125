@@ -1,17 +1,23 @@
 import { mix, smoothstep, texture, vec2, vec3 } from 'three/tsl';
-import { Vector3 } from 'three/webgpu';
+import { Quaternion, Vector3 } from 'three/webgpu';
 
 import { between, ease } from '#utils/math.ts';
+import { asked, feast, lucky } from '#utils/secrets.ts';
 
 import type { Vec2 } from '../../garden/shared';
+import { cue } from '../../sound/cues';
 import { depthAt, iceAt } from '../field';
 import type { PondMaps } from '../water';
 
 import { Beast, type Section, type Tint, standing } from './Beast';
 import { DIVE, type Surroundings, sectionAt } from './common';
+import { modelHat } from './festive';
 
+const _turn = new Quaternion();
 const SIZE = 0.82;
 const UP = new Vector3(0, 1, 0);
+/** Its arm, its forearm, its hand on its chest : the back of its hand to the sky, its palm on its fur */
+const HANDS = [UP, UP, new Vector3(0, -1, 0)];
 const SPINE = 11;
 const STEP = 0.088;
 const NECK = 0.34;
@@ -38,6 +44,14 @@ const NOSE_DOWN = 1.5;
 /** Its coat : its back, its throat and its belly */
 const BROWN = [0.062, 0.036, 0.021];
 const CREAM = [0.27, 0.195, 0.13];
+/** Its camera, held on its belly : one crossing on its back in so many ; its flash, how long it lasts (s) */
+const CAMERA_ODDS = 7;
+const FLASH = 0.42;
+/** The bone it lies on, its middle ; where its hand (its right one) takes it by its end, which way its fingers go over it */
+const CHEST = 2;
+const CAMERA = [0, -0.075, 0.14] as const;
+const GRIP = new Vector3(0.056, -0.0835, 0.152);
+const FINGERS = new Vector3(-0.6, -0.26, -0.75);
 const coated = (pale: number, long: number): Tint => {
 	const tone = (k: number) => BROWN[k] + (CREAM[k] - BROWN[k]) * pale;
 	return [tone(0), tone(1), tone(2), long];
@@ -52,7 +66,9 @@ export class Otter {
 	public readonly body = new Beast();
 	private readonly legs: { bones: number[]; side: number; front: boolean }[] = [];
 	private crossing = false;
-	private wait = between(...LIFE.first);
+	/** At Christmas, it wears a red hat, and is out sooner */
+	private readonly festive = feast() === 'christmas';
+	private wait = this.pause();
 	private from: [number, number] = [0, 0];
 	private heading = 0;
 	private long = 1;
@@ -73,16 +89,28 @@ export class Otter {
 	private fleeing = false;
 	/** How fast it goes down (m/s) */
 	private sink = 0;
+	/** It was heard diving */
+	private plunged = false;
 	private heads = 0;
+	/** Its camera's bone ; this crossing, it has it */
+	private camera!: number;
+	private shoots = false;
+	private hat!: [hat: number, tip: number];
+	/** Its flash : how bright now (0..1), where its lens is */
+	private lit = 0;
+	private readonly lens = new Vector3();
 	/** Where it is, while it crosses */
 	public readonly at = { x: 0, z: 0, y: 0 };
 
-	constructor(maps: PondMaps) {
+	/** Shaped bit by bit : a pause between two, for the page to have its frame */
+	public *shape(maps: PondMaps) {
 		const { body } = this;
 		for (let i = 0; i < SPINE; i++) body.joint(i - 1, [0, 0, NECK - i * STEP]);
 		// (a broad flat head, a neck as thick as it, low shoulders, a long supple back, heavy haunches, a tail thick at its root)
 		const sections: [z: number, wide: number, up: number, down: number, y: number][] = [
-			[0.5, 0.01, 0.008, 0.01, 0.002],
+			// (closed at its very tip, rounded)
+			[0.5015, 0.0006, 0.0006, 0.0006, 0.002],
+			[0.4995, 0.013, 0.0095, 0.011, 0.002],
 			[0.494, 0.024, 0.016, 0.018, 0.002],
 			[0.478, 0.034, 0.022, 0.024, 0.002],
 			[0.455, 0.038, 0.027, 0.026, 0.003],
@@ -124,7 +152,11 @@ export class Otter {
 				const pale = Math.min(1, Math.max(throat, cheeks, belly, lips));
 				// (its hair short on its face, long on its back, sleek on its tail)
 				const long = 0.22 + 0.78 * step(0.42, 0.24, z) - 0.35 * step(-0.12, -0.35, z);
-				return coated(pale, z > 0.486 ? 0.03 : long);
+				// (its mouth, a dark line under its nose, drawn back along its cheeks ; down to its very lips, a short velvet)
+				const mouth = bump(up, -0.32, 0.07) * step(0.435, 0.455, z);
+				const [r, g, b] = coated(pale, long);
+				const dim = 1 - mouth * 0.72;
+				return [r * dim, g * dim, b * dim, z > 0.486 ? 0.13 : long * (1 - mouth * 0.5)];
 			},
 			(t, a) => {
 				const z = zAt(t);
@@ -143,12 +175,14 @@ export class Otter {
 			72
 		);
 		// (its nose : a broad dark leather pad, two nostrils)
-		body.ball([0, 0.012, 0.494], [0.017, 0.011, 0.01], 0, (n) => (n.z > 0.2 && Math.abs(Math.abs(n.x) - 0.5) < 0.2 ? [0.004, 0.003, 0.003, 0] : [0.03, 0.022, 0.02, 0]), 10);
+		body.ball([0, 0.0085, 0.4925], [0.0145, 0.0095, 0.0088], 0, (n) => (n.z > 0.2 && Math.abs(Math.abs(n.x) - 0.5) < 0.2 ? [0.004, 0.003, 0.003, 0] : [0.03, 0.022, 0.02, 0]), 10);
+		yield;
 		for (const side of [1, -1]) {
 			// (its ears small and round, close to its head, dark within)
-			body.ball([side * 0.047, 0.026, 0.372], [0.013, 0.012, 0.0075], 0, (n) => (n.z > 0.3 ? [0.03, 0.018, 0.012, 0] : [0.055, 0.032, 0.019, 0.16]), 10);
-			// (its eyes small, dark, wet, well forward)
-			body.ball([side * 0.0285, 0.0285, 0.452], [0.0066, 0.0064, 0.0078], 0, () => [0.006, 0.004, 0.003, 0], 10);
+			body.ball([side * 0.047, 0.026, 0.372], [0.013, 0.012, 0.0075], 0, (n) => (n.z > 0.55 ? [0.045, 0.028, 0.018, 0.08] : [0.062, 0.037, 0.022, 0.2]), 12);
+			// (its eyes small, dark, wet, set deep in its brow, well forward, looking ahead and aside ; a furred lid over them)
+			body.ball([side * 0.0232, 0.0212, 0.452], [0.0068, 0.0064, 0.0076], 0, () => [0.012, 0.007, 0.004, 0], 12);
+			body.ball([side * 0.0212, 0.0226, 0.4495], [0.0078, 0.0066, 0.0088], 0, () => [0.05, 0.03, 0.018, 0.1], 12);
 			// (its whiskers, stiff, swept back)
 			for (let k = 0; k < 7; k++) {
 				const out = 0.045 + (k % 3) * 0.013;
@@ -173,24 +207,50 @@ export class Otter {
 					(t, a) => {
 						const root = 1 - step(0, 0.75, t);
 						const within = step(0.25, -0.75, Math.sin(a));
-						return coated(within * 0.62 * (0.45 + root * 0.55) + root * 0.12, 0.2 + 0.72 * root);
+						return coated(within * 0.62 * (0.45 + root * 0.55) + root * 0.12, (front ? 0.13 : 0.2) + 0.72 * root);
 					},
 					26,
 					[22, 12]
 				);
 				const end: [number, number, number] = [at[0], at[1], at[2] - (front ? 0.093 : 0.115)];
-				const dark: Tint = [0.045, 0.028, 0.02, 0];
+				// (a wrist before : its hand lies flat on its chest, however its forearm comes to it)
+				if (front) bones.push(body.joint(bones[1], end));
 				const last = bones[bones.length - 1];
-				const long = front ? 0.034 : 0.062;
-				const fan = [-0.46, -0.23, 0, 0.23, 0.46].map((angle) => [angle, long * (1 - Math.abs(angle) * 0.3)] as [number, number]);
-				// (its palm, its short toes, the web between them, a pale claw at the end of each)
-				body.ball([end[0], end[1], end[2] - 0.006], [front ? 0.015 : 0.018, 0.009, front ? 0.016 : 0.021], last, () => [0.06, 0.036, 0.022, 0.08], 8);
-				body.toes(end, fan, front ? 0.0058 : 0.0072, 0.92, last, dark, [0.05, 0.034, 0.028, 0]);
-				for (const [angle, reach] of fan)
-					body.hair([end[0] + Math.sin(angle) * reach * 0.96, end[1] + 0.001, end[2] - Math.cos(angle) * reach * 0.96], [end[0] + Math.sin(angle) * (reach + 0.007), end[1] - 0.003, end[2] - Math.cos(angle) * (reach + 0.007)], 0.0016, last, [0.09, 0.065, 0.048, 0]);
+				const long = front ? 0.041 : 0.058;
+				// (the middle toes the longest)
+				const fan = (front ? [-0.72, -0.36, 0, 0.36, 0.72] : [-0.7, -0.35, 0, 0.35, 0.7]).map((angle, k) => [angle, long * [0.8, 0.95, 1, 0.95, 0.8][k]] as [number, number]);
+				// (broad webbed paddles behind, small round mitts before : furred down to the knuckles, the web paler
+				// between dark toes, the sole a warm leather ; its claws short and dull, hardly seen)
+				const paw: [number, number, number] = [end[0], end[1], end[2] + (front ? -0.001 : 0.006)];
+				body.paw(
+					paw,
+					fan,
+					front
+						? { wrist: 0.0125, toe: 0.0042, thick: 0.0092, web: 0.68, dip: 0.16, bow: 0.007 }
+						: { wrist: 0.0125, toe: 0.0047, thick: 0.0088, web: 0.93, dip: 0.17, bow: 0.006 },
+					last,
+					(out, onToe, top) => {
+						const fur = 1 - step(0.25, 0.7, out);
+						const skin = top ? [0.092 - onToe * 0.044, 0.06 - onToe * 0.031, 0.042 - onToe * 0.024] : [0.125 - onToe * 0.058, 0.086 - onToe * 0.044, 0.068 - onToe * 0.037];
+						const tone = (k: number) => skin[k] + (BROWN[k] * 1.05 - skin[k]) * fur * (top ? 1 : 0.4);
+						return [tone(0), tone(1), tone(2), 0.05 + (top ? 0.12 : 0.02) * fur];
+					}
+				);
+				const bow = front ? 0.007 : 0.006;
+				for (const [angle, reach] of fan) {
+					const [sx, sz] = [Math.sin(angle), -Math.cos(angle)];
+const claw = (k: number, r: number): Section => ({ at: [paw[0] + sx * (reach * 0.93 + 0.0062 * k), paw[1] + 0.0018 - bow - 0.0026 * k * k, paw[2] + sz * (reach * 0.93 + 0.0062 * k)], wide: r, up: r, bone: last });
+					body.loft([claw(0, 0.0014), claw(0.5, 0.0011), claw(1, 0.0003)], 3, 5, () => [0.03, 0.022, 0.017, 0.05]);
+				}
 				this.legs.push({ bones, side, front });
 			}
+			yield;
 		}
+		this.camera = this.modelCamera();
+		yield;
+		// (set between its ears, clear of its eyes)
+		this.hat = modelHat(body, 0, { at: [0, 0.0385, 0.38], r: 0.036, high: 0.098, lean: -0.12, falls: 0.7, mark: { cloth: 0.035, wool: 0.3 } });
+		yield;
 		body.build(
 			maps,
 			'Otter',
@@ -207,16 +267,124 @@ export class Otter {
 			0,
 			{ layers: 9, long: 0.0165, rows: 38 }
 		);
+		return this;
+	}
+
+	/**
+	 * An old film camera on its belly, its lens to the sky : a body in black leather between two plates of brushed metal,
+	 * its ends round, a deep lens, its small windows, its dials along its top.
+	 * Unseen (shrunk to nothing) but when it has it
+	 */
+	private modelCamera() {
+		const { body } = this;
+		const [, y, z] = CAMERA;
+		const bone = body.joint(CHEST, [0, -0.05, z]);
+		const HALF = 0.0445;
+		const DEEP = 0.0115;
+		const squared = (_: number, a: number) => 1 / (Math.abs(Math.cos(a)) ** 9 + Math.abs(Math.sin(a)) ** 9) ** (1 / 9);
+		/** Brushed metal : what it mirrors, lighter and darker round it */
+		const metal = (a: number, k = 1): Tint => {
+			const shine = (0.27 + 0.15 * Math.max(0, Math.sin(a * 2 + 0.7)) ** 2 + 0.035 * Math.sin(a * 5)) * k;
+			return [shine, shine * 0.92, shine * 0.8, 0];
+		};
+		// (a slice of the body, from end to end : how far up it lies, how high it is ; its ends round)
+		const slice = (up: number, high: number, deep: number, half: number, tint: (t: number, a: number) => Tint) => {
+			const ends = [0, 0.08, 0.3, 0.6, 1];
+			const round = (k: number) => Math.sqrt(1 - (1 - k) ** 2);
+			const sections = [
+				...ends.map((k): Section => ({ at: [-half + k * deep, y, z + up], wide: high, up: Math.max(0.0005, deep * round(k)), bone })),
+				...[...ends].reverse().map((k): Section => ({ at: [half - k * deep, y, z + up], wide: high, up: Math.max(0.0005, deep * round(k)), bone }))
+			];
+			body.loft(sections, 54, 36, tint, squared);
+		};
+		const grain = (): Tint => {
+			const k = 0.75 + Math.random() * 0.55;
+			return [0.017 * k, 0.0155 * k, 0.0145 * k, 0];
+		};
+		slice(-0.0025, 0.0165, DEEP, HALF, grain);
+		slice(0.0195, 0.0068, DEEP + 0.0007, HALF + 0.0004, (_t, a) => metal(a));
+		slice(-0.0208, 0.0024, DEEP + 0.0006, HALF + 0.0003, (_t, a) => metal(a, 0.9));
+		// (turned round the lens' own way, down toward the eye : `ribs`, for the fingers to grip)
+		const turned = (x: number, up: number, stops: [far: number, r: number][], tint: (t: number, a: number) => Tint, ribs = 0) =>
+			body.loft(
+				stops.map(([far, r], i) => ({ at: [x + i * 1e-5, y - far, z + up], wide: r, up: r, bone })),
+				stops.length * 3,
+				ribs ? ribs * 4 : 40,
+				tint,
+				ribs ? (t, a) => (t > 0.12 && t < 0.88 ? 1 + 0.022 * Math.sign(Math.sin(a * ribs)) : 1) : undefined
+			);
+		const black = (k = 1): Tint => [0.02 * k, 0.019 * k, 0.019 * k, 0];
+		const LENS = -0.003;
+		turned(0.002, LENS, [[0.0105, 0.0185], [0.0128, 0.0185], [0.0132, 0.018], [0.0134, 0.012]], (_t, a) => metal(a, 1.05));
+		turned(0.002, LENS, [[0.0125, 0.0155], [0.0142, 0.0157], [0.0186, 0.0157], [0.0192, 0.0148], [0.0194, 0.011]], (_t, a) => black(Math.sin(a * 24) > 0 ? 1.7 : 0.7), 24);
+		turned(0.002, LENS, [[0.019, 0.0142], [0.0208, 0.0143], [0.0213, 0.0138], [0.0214, 0.0124]], (_t, a) => metal(a, 1.1));
+		turned(0.002, LENS, [[0.021, 0.0133], [0.0234, 0.0133], [0.0239, 0.0128], [0.024, 0.0114]], () => black(1.1));
+		turned(0.002, LENS, [[0.0212, 0.0088], [0.0222, 0.0098], [0.0232, 0.0108], [0.024, 0.0116]], (_t, a) => black(Math.sin(a * 2 + 1) > 0.6 ? 2.4 : 0.8));
+		// (its glass, deep, coated : violet, a green gleam aside, the sky in one corner)
+		body.ball([0.002, y - 0.0208, z + LENS], [0.0098, 0.0021, 0.0098], bone, (n) => {
+			const sky = Math.hypot(n.x + 0.42, n.z - 0.4) < 0.17;
+			const gleam = Math.exp(-(((n.x - 0.4) / 0.2) ** 2) - ((n.z + 0.35) / 0.2) ** 2);
+			const rim = Math.min(1, Math.hypot(n.x, n.z)) ** 3;
+			return sky ? [0.72, 0.8, 0.9, 0] : [0.014 + rim * 0.05 + gleam * 0.02, 0.012 + gleam * 0.1, 0.034 + rim * 0.09 + gleam * 0.07, 0];
+		}, 20);
+		// (its windows, in the upper plate : the finder's, the small one beside, the frosted one the flash goes off in)
+		const pane = (x: number, wide: number, high: number, tint: Tint) => {
+			body.loft(
+				[
+					[-1, 0.0005],
+					[-1, 1],
+					[1, 1],
+					[1, 0.0005]
+				].map(([k, open]) => ({ at: [x + k * wide, y - DEEP - 0.0004, z + 0.0198], wide: high * open, up: 0.0009, bone })),
+				9,
+				16,
+				() => tint,
+				squared
+			);
+		};
+		pane(0.0305, 0.0062, 0.0042, black(0.8));
+		pane(0.0305, 0.0048, 0.0029, [0.05, 0.075, 0.1, 0]);
+		pane(0.011, 0.0066, 0.0034, black(0.9));
+		pane(0.011, 0.0056, 0.0025, [0.6, 0.58, 0.5, 0]);
+		pane(-0.0085, 0.0028, 0.0026, black(0.6));
+		// (along its top : the button, the dial of its speeds, the crank)
+		const knob = (x: number, from: number, to: number, r: number, k = 1) =>
+			body.loft(
+				[
+					[0, 1],
+					[0.75, 1],
+					[1, 0.86],
+					[1, 0.01]
+				].map(([t, open], i) => ({ at: [x, y, z + from + (to - from) * t + i * 1e-5], wide: r * open, up: r * open, bone })),
+				9,
+				44,
+				(_t, a) => metal(a, k),
+				(t, a) => (t < 0.6 ? 1 + 0.03 * Math.sign(Math.sin(a * 11)) : 1)
+			);
+		knob(-0.0335, 0.025, 0.0305, 0.0062);
+		knob(-0.0175, 0.025, 0.0298, 0.0055, 0.92);
+		knob(-0.0255, 0.025, 0.0292, 0.0023, 1.15);
+		knob(0.034, 0.025, 0.0305, 0.0058, 0.95);
+		return bone;
+	}
+
+	/** Its flash going off : how bright, and where */
+	public get flash() {
+		return this.lit > 0 ? { bright: this.lit, at: this.lens } : null;
 	}
 
 	public get present() {
 		return this.crossing;
 	}
 
+	private pause() {
+		return asked('otter') ? 5 : this.festive ? between(12, 20) : between(...LIFE.first);
+	}
+
 	/** Its first crossing a while from now */
 	public hold() {
 		this.hide();
-		this.wait = between(...LIFE.first);
+		this.wait = this.pause();
 	}
 
 	public hide() {
@@ -226,8 +394,10 @@ export class Otter {
 	}
 
 	/** Across, from one edge to the one facing it : the way with the most open water of a few */
-	public cross({ view, threshold, flora }: Surroundings, onBack = !this.back && Math.random() < 0.75) {
+	public cross({ view, threshold, flora }: Surroundings, onBack = asked('otter') || this.festive || (!this.back && Math.random() < 0.75)) {
 		this.back = onBack;
+		this.shoots = onBack && lucky('otter', CAMERA_ODDS);
+		this.lit = 0;
 		this.lying = onBack ? 'back' : 'belly';
 		this.turning = 0;
 		this.fleeing = false;
@@ -262,6 +432,35 @@ export class Otter {
 		this.crossing = true;
 	}
 
+	/**
+	 * Its arm bent so that its hand is on its camera, however its chest curls : its shoulder and its wrist known, its elbow
+	 * falls between them, out to its side
+	 */
+	private holding(bones: number[], side: number) {
+		const { joints } = this.body;
+		const [shoulder, elbow, wrist] = bones.map((bone) => joints[bone].at);
+		const chest = joints[CHEST];
+		_turn.setFromEuler(chest.turn);
+		const hand = GRIP.clone().setX(GRIP.x * side).sub(chest.at).applyQuaternion(_turn).add(chest.at);
+		hand.z += chest.slid;
+		const reach = hand.sub(shoulder);
+		const [upper, lower] = [shoulder.distanceTo(elbow), elbow.distanceTo(wrist)];
+		const far = Math.min(reach.length(), (upper + lower) * 0.995);
+		reach.setLength(far);
+		const along = (upper ** 2 - lower ** 2 + far ** 2) / (2 * far);
+		const way = reach.clone().normalize();
+		const out = new Vector3(side, -0.6, 0);
+		out.addScaledVector(way, -out.dot(way)).setLength(Math.sqrt(Math.max(0, upper ** 2 - along ** 2)));
+		const bend = way.multiplyScalar(along).add(out);
+		return [bend, reach.sub(bend), FINGERS.clone().setX(FINGERS.x * side).applyQuaternion(_turn)];
+	}
+
+	/** The room it takes on the water, its head to its tail (m) */
+	public get places() {
+		if (!this.crossing) return [];
+		return [0.3, 0, -0.3].map((along) => ({ x: this.at.x + Math.sin(this.heads) * along * SIZE, z: this.at.z + Math.cos(this.heads) * along * SIZE, reach: SIZE * 0.17 }));
+	}
+
 	/** (x, z) is on it, or `margin` (m) from it */
 	public under(x: number, z: number, margin = 0) {
 		if (!this.crossing) return false;
@@ -274,7 +473,13 @@ export class Otter {
 
 	/** Something fell at (x, z) : on it, it turns over and dives */
 	public startle(x: number, z: number) {
-		if (this.under(x, z, 0.03)) this.fleeing = true;
+		if (!this.under(x, z, 0.03)) return;
+		// (caught in the act : it takes your picture first)
+		if (this.shoots && !this.fleeing && this.lying === 'back') {
+			this.lit = 1;
+			cue('shutter');
+		}
+		this.fleeing = true;
 	}
 
 	public update(dt: number, around: Surroundings, free: boolean) {
@@ -293,6 +498,11 @@ export class Otter {
 		/** Midway through its roll (0 before and after) */
 		const rolling = lying === 'home' ? Math.sin(this.turning * Math.PI) : 0;
 		const diving = this.fleeing && lying === 'belly';
+		// (heard as it goes under, not when it already swam below)
+		if (diving && !this.plunged) {
+			this.plunged = true;
+			if (this.at.y > -0.12 && iceAt(this.at.x, this.at.z, threshold) < 0.3) cue('plunge', view.across(this.at.x, this.at.z));
+		} else if (!this.fleeing) this.plunged = false;
 		this.sink += ((diving ? DIVE.pace : 0) - this.sink) * (1 - Math.exp(-dt * 1.1));
 		// (on its back it lets itself drift, its feet paddling ; diving, it kicks off)
 		this.gone += LIFE.pace * (1 - over * 0.62) * (1 + this.sink * 1.6) * (1 + Math.sin(this.wave * 0.5) * 0.12) * dt;
@@ -344,7 +554,8 @@ export class Otter {
 		}
 		// (on its back, its head up on its chest : its whole face seen, looking about)
 		// (its neck and its chest curling up together, vertebra after vertebra : bent at one, it was a stick)
-		const look = over * over * (1.05 + Math.sin(around.time * 0.8) * 0.07);
+		// (and laid back down as it sinks under a pad, the ice : its face never through the water over it)
+		const look = ease((this.at.y + 0.15) / 0.09) * over * over * (1.05 + Math.sin(around.time * 0.8) * 0.07);
 		const about = Math.sin(around.time * 0.55) * 0.3 * over;
 		// (its neck drawn into its shoulders, the more so floating : never a long tube)
 		for (let i = 1; i <= 3; i++) body.joints[i].slid = 0.009 + over * 0.015;
@@ -360,6 +571,7 @@ export class Otter {
 			const out = front ? 0.3 + Math.sin(this.wave * 0.5 + side) * 0.22 : 0.5 + kick * 0.42;
 			body.joints[bones[0]].turn.set(front ? -0.1 : kick * 0.32, -side * out, 0);
 			body.joints[bones[1]].turn.set(front ? 0 : whip * 0.3, -side * (front ? -0.35 : -0.12 + whip * 0.46), 0);
+			if (front) body.joints[bones[2]].turn.set(0, 0, 0);
 			if (over < 0.01) continue;
 			// (on its back, its front paws gathered on its chest, busy ; its hind feet spread, paddling)
 			const busy = Math.sin(around.time * 3.1 + side * 0.6) * 0.12;
@@ -369,19 +581,33 @@ export class Otter {
 			const beat = around.time * 3.4 + side * 1.35;
 			const drawn = Math.sin(beat) * effort;
 			const push = Math.sin(beat - 1.1) * effort;
+			// (or holding its camera, a hand at each end of it, never over its lens)
+			if (front && this.shoots) {
+				body.aim(bones, this.holding(bones, side), HANDS, over);
+				continue;
+			}
 			const ways: [number, number, number][] = front
 				? [
-						[0.42, -0.5, -0.8],
-						[-0.5, -0.42 + busy, 0.85 + busy]
+						[0.42, -0.72, -0.7],
+						[-0.5, -0.4 + busy * 0.4, 0.85 + busy],
+						[-0.55, -0.16 + busy * 0.3, 0.7 + busy * 1.6]
 					]
 				: [
 						[0.72 + drawn * 0.14, -0.3 - drawn * 0.12, -0.42 + drawn * 0.5],
 						[0.3 - push * 0.55, -0.16 - push * 0.16, -0.9]
 					];
-			body.aim(bones, ways.map(([x, y, z]) => new Vector3(side * x, y, z)), UP, over);
+			body.aim(bones, ways.map(([x, y, z]) => new Vector3(side * x, y, z)), front ? HANDS : UP, over);
 		}
+		body.joints[this.camera].scale.setScalar(this.shoots ? 1 : 1e-4);
+		const [hat, tip] = this.hat;
+		body.joints[hat].scale.setScalar(this.festive ? 1 : 1e-4);
+		body.joints[tip].turn.set(Math.sin(this.wave * 0.5) * 0.1, Math.sin(around.time * 0.9) * 0.08, 0);
 		body.pose(standing(x, this.at.y, z, heading, Math.sin(this.wave) * 0.05 * supple - NOSE_DOWN * this.sink, this.rolled(HELD) + Math.sin(this.wave * 0.5) * 0.16 * supple, SIZE), HELD);
-		body.show(true, this.at.y > -0.09);
+		body.show(true, this.at.y > -0.17);
+		if (this.lit > 0) {
+			this.lit = Math.max(0, this.lit - dt / FLASH);
+			this.lens.set(0.011, -0.089, 0.16).sub(body.joints[this.camera].at).applyMatrix4(body.joints[this.camera].world);
+		}
 		shades.lay(x, z, Math.max(0.01, -this.at.y), heading, SIZE * 0.36, SIZE * 0.065, threshold);
 
 		// On the water over it : the swell it pushes ahead, rings along its wake (none where the ice lies)

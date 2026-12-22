@@ -160,8 +160,8 @@ export const FIELD = {
 	resolution: 448,
 	/** Radius (units), spring (Hz), damping ratio */
 	radius: 0.42,
-	frequency: 1.5,
-	damping: 0.42
+	frequency: 2.1,
+	damping: 0.62
 } as const;
 
 /** The 404 meadow's radius on screen (CSS px) : the same as the page's `--meadow`, `min(40vw, 27vh)` */

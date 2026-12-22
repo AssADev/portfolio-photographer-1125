@@ -36,17 +36,20 @@ import {
 import { fireflyGlow } from '../dusk';
 import {
 	AddEquation,
-	type Camera,
 	CustomBlending,
 	DoubleSide,
+	MaxEquation,
 	Mesh,
 	NodeMaterial,
 	OneFactor,
+	type PerspectiveCamera,
 	Vector2,
 	Vector3,
 	Vector4,
 	ZeroFactor
 } from 'three/webgpu';
+
+import { between, ease } from '#utils/math.ts';
 
 import { SPECIES, SPECIES_INDEX as S } from '../seasons';
 import {
@@ -63,7 +66,6 @@ import {
 	restingSpot,
 	u,
 	underHeld,
-	viewDistance
 } from '../shared';
 import type { GroundInputs } from './Grass';
 import { atlases, cellUV, insideCell } from './atlases';
@@ -71,6 +73,8 @@ import { createFan } from './fan';
 
 /** Across (camera-relative, its middle kept clear), the fall, along the path */
 const BOX = new Vector3(7.4, 3.4, 7);
+
+const _seen = new Vector3();
 
 /** A snow crystal at `p` : six branched arms around a hexagonal plate. Returns (inside 0/1, how near its rim) */
 const snowCrystal = (p: Vec2, variety: Float) => {
@@ -224,6 +228,9 @@ export class Air {
 		this.motes.renderOrder = 3;
 	}
 
+	/** The fireflies in the air, each about a place of its own on the lawn ; `lit` : its light coming and going (0..1) */
+	private readonly flies = Array.from({ length: MAX_GLOWS }, () => ({ home: new Vector3(), placed: false, leaving: false, lit: 0 }));
+
 	public setWeights(values: readonly number[]) {
 		values.forEach((value, index) => {
 			(this.weights.array as number[])[index] = value;
@@ -235,13 +242,16 @@ export class Air {
 		this.trailNode.value = this.inputs.trail();
 	}
 
-	/** CPU side : their light is read by every material */
-	public update(time: number, delta: number, calm: number, center: Vector3, camera: Camera) {
+	/**
+	 * CPU side : their light is read by every material. `standing` : how much of the lawn is there (none of them over the
+	 * loader's paper)
+	 */
+	public update(time: number, delta: number, calm: number, center: Vector3, camera: PerspectiveCamera, standing: number) {
 		this.airTime.value += delta * (1 - calm * 0.65);
 		this.center.value.copy(center);
 		this.viewRight.value.setFromMatrixColumn(camera.matrixWorld, 0);
 		this.viewUp.value.setFromMatrixColumn(camera.matrixWorld, 1);
-		const dusk = u.dusk.value;
+		const dusk = u.dusk.value * standing;
 		this.fireflies.visible = dusk > 0.02;
 		u.resting.value = dusk;
 		this.resting.visible = dusk > 0.02;
@@ -255,10 +265,21 @@ export class Air {
 			const seed = i * 7.31;
 			const t = time * (0.11 + (i % 3) * 0.03) + seed;
 			const glow = u.glows.array[i] as Vector4;
-			const x = center.x + Math.sin(t * 1.3 + seed) * 3.2 + Math.sin(t * 2.9) * 0.6;
-			const z = center.z + Math.cos(t * 0.9 + seed * 1.7) * 2.6 + Math.sin(t * 2.3 + 1) * 0.5;
-			const y = 0.5 + Math.sin(t * 1.7 + seed) * 0.14 + Math.sin(t * 4.1) * 0.05;
-			glow.set(x, y, z, dusk * fireflyGlow(time, i, seed));
+			// (its place is on the lawn, whatever the page scrolls ; gone from sight, it dims there, and only once dark does it
+			// light elsewhere : never one that vanishes, appears at once or follows the screen)
+			const fly = this.flies[i];
+			const { x: sx, y: sy } = _seen.copy(fly.home).project(camera);
+			if (fly.placed && (Math.abs(sx) > 1.35 || Math.abs(sy) > 1.35)) fly.leaving = true;
+			if (!fly.placed || (fly.leaving && fly.lit < 0.01)) {
+				_seen.set(between(-1, 1), between(-0.95, 0.95), 0.5).unproject(camera).sub(camera.position);
+				fly.home.copy(camera.position).addScaledVector(_seen, (0.5 - camera.position.y) / Math.min(_seen.y, -1e-3));
+				Object.assign(fly, { placed: true, leaving: false, lit: 0 });
+			}
+			fly.lit = Math.max(0, Math.min(1, fly.lit + (fly.leaving ? -delta / 0.8 : delta / 1.6)));
+			const x = fly.home.x + Math.sin(t * 1.3 + seed) * 0.62 + Math.sin(t * 2.9) * 0.24;
+			const z = fly.home.z + Math.cos(t * 0.9 + seed * 1.7) * 0.55 + Math.sin(t * 2.3 + 1) * 0.2;
+			const y = 0.5 + Math.sin(t * 1.7 + seed) * 0.1 + Math.sin(t * 4.1) * 0.04;
+			glow.set(x, y, z, dusk * fireflyGlow(time, i, seed) * ease(fly.lit));
 			this.glowPositions[i].set(x, y, z);
 		}
 	}
@@ -488,6 +509,12 @@ export class Air {
 	/** The dust of light at every depth, golden in the sun, cool at night ; in winter a fine snow */
 	private buildMotes() {
 		const material = new NodeMaterial();
+		// (the lighter of the two, it or what lies behind it : by night they came out as dark specks over the lit snow)
+		material.transparent = true;
+		material.depthWrite = false;
+		material.blending = CustomBlending;
+		material.blendEquation = material.blendEquationAlpha = MaxEquation;
+		material.blendSrc = material.blendDst = material.blendSrcAlpha = material.blendDstAlpha = OneFactor;
 		material.side = DoubleSide;
 		const angle = attribute('angle', 'float') as Float;
 		const ring = attribute('ring', 'float') as Float;
@@ -556,15 +583,8 @@ export class Air {
 		return smoothstep(this.sharpFrom.sub(0.7), this.sharpFrom.sub(0.1), distance);
 	}
 
-	private buildResting() {
-		const material = new NodeMaterial();
-		material.side = DoubleSide;
-		const angle = attribute('angle', 'float') as Float;
-		const ring = attribute('ring', 'float') as Float;
-		const index = instanceIndex.toFloat();
-		const row = floor(index.div(this.restingColumns));
-		const cell = this.restingOrigin.add(vec2(index.sub(row.mul(this.restingColumns)), row)) as Vec2;
-		const { ground, glow } = restingSpot(cell);
+	/** Light over what is there, whose alpha (how far it lies from the eye) stays as it is : no contact shade round it */
+	private added(material: NodeMaterial) {
 		material.transparent = true;
 		material.depthWrite = false;
 		material.blending = CustomBlending;
@@ -574,6 +594,18 @@ export class Air {
 		material.blendEquationAlpha = AddEquation;
 		material.blendSrcAlpha = ZeroFactor;
 		material.blendDstAlpha = OneFactor;
+	}
+
+	private buildResting() {
+		const material = new NodeMaterial();
+		material.side = DoubleSide;
+		const angle = attribute('angle', 'float') as Float;
+		const ring = attribute('ring', 'float') as Float;
+		const index = instanceIndex.toFloat();
+		const row = floor(index.div(this.restingColumns));
+		const cell = this.restingOrigin.add(vec2(index.sub(row.mul(this.restingColumns)), row)) as Vec2;
+		const { ground, glow } = restingSpot(cell);
+		this.added(material);
 		const size = glow.mul(0.09).add(0.03).mul(step(0.01, glow));
 		material.positionNode = vec3(ground.x, RESTING.height, ground.y)
 			.add(this.viewRight.mul(sin(angle).mul(ring).mul(size)))
@@ -597,15 +629,15 @@ export class Air {
 		const glow = u.glows.element(instanceIndex);
 		const viewRight = this.viewRight;
 		const viewUp = this.viewUp;
-		const size = glow.w.mul(0.014).add(0.004);
+		this.added(material);
+		const size = glow.w.mul(0.014).add(smoothstep(0, 0.2, glow.w).mul(0.004));
 		material.positionNode = glow.xyz
 			.add(viewRight.mul(sin(angle).mul(ring).mul(size)))
 			.add(viewUp.mul(cos(angle).mul(ring).mul(size)));
 		const vGlow = varying(glow.w);
 		material.fragmentNode = Fn(() => {
 			// (above 1 : the post's bloom finds it)
-			const core = vec3(2.6, 2.2, 0.9).mul(vGlow.mul(1.5).add(0.3));
-			return vec4(core, viewDistance());
+			return vec4(vec3(2.6, 2.2, 0.9).mul(vGlow.mul(1.5).add(smoothstep(0, 0.2, vGlow).mul(0.3))), 1);
 		})();
 		return material;
 	}

@@ -245,7 +245,8 @@ export class WaterTitle {
 			);
 		});
 		const come = this.coming(maps, p);
-		const soft = texture(this.map, uv.sub(vec2(0.006, 0.02))).bias(stirred.mul(2).add(3.2)).r;
+		// (the sun is up the screen to the right : the shade falls down to the left, as the plants')
+		const soft = texture(this.map, uv.sub(vec2(-0.0055, 0.026))).bias(stirred.mul(2).add(3.2)).r;
 		// (the shade goes in the same patches as the letters, a little ahead of them : none is left where no white is)
 		return { cover: letter.mul(come) as Float, shade: soft.mul(come).mul(come).mul(still) as Float };
 	}

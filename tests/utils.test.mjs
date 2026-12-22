@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { answerFor, offerLine } from '#utils/booking.ts';
+import { momentOf, sunHours } from '#utils/daylight.ts';
 import { escapeHtml } from '#utils/escapeHtml.ts';
 import { fieldDate, formatDateForSubmission, parseFieldDate } from '#utils/formatDate.ts';
 import { heldRuns, starredRuns } from '#utils/richTextRuns.ts';
+import { easterOf, feastOf } from '#utils/secrets.ts';
 import { assetSize } from '#utils/storyblokImage.ts';
 
 const ANSWERS = [
@@ -31,8 +33,24 @@ test('an offer is written on one line, what it lacks left out', () => {
 	assert.equal(offerLine({ title: 'Sérénité', duration: '', price: '130€' }), 'Sérénité, 130€');
 });
 
-test('words between asterisks are in italics', () => {
-	assert.deepEqual(starredRuns('Une *séance* ?'), [{ text: 'Une ' }, { text: 'séance', em: true }, { text: ' ?' }]);
+test('the light follows the hour : rosy, plain, golden, then night, later in summer than in winter', () => {
+	const at = (month, hour) => momentOf(new Date(2026, month - 1, 21, Math.floor(hour), (hour % 1) * 60));
+	assert.deepEqual(at(12, 13), { night: false, dawn: 0, golden: 0 });
+	assert.deepEqual(at(12, 22), { night: true, dawn: 0, golden: 0 });
+	assert.deepEqual(at(12, 4), { night: true, dawn: 0, golden: 0 });
+	const { rises, sets } = sunHours(new Date(2026, 11, 21));
+	assert.equal(at(12, rises + 0.2).dawn, 1);
+	assert.equal(at(12, sets - 0.2).golden, 1);
+	const summer = sunHours(new Date(2026, 5, 21));
+	assert.ok(summer.rises < rises - 2 && summer.sets > sets + 3);
+});
+
+test('words between asterisks are in italics, a question mark held to its word', () => {
+	assert.deepEqual(starredRuns('Une *séance* ?'), [
+		{ text: 'Une ' },
+		{ text: 'séance', em: true },
+		{ text: '\u00a0?' }
+	]);
 });
 
 test('a comma after a word in italics is held to it, no word lost', () => {
@@ -68,4 +86,25 @@ test("the size of a picture is read in its address, none when it isn't there", (
 	const size = assetSize('https://a2.storyblok.com/f/1/4000x6000/abc/photo.jpg');
 	assert.equal(size.width / size.height, 4000 / 6000);
 	assert.ok(!assetSize('https://example.com/photo.jpg'));
+});
+
+test('the feasts fall on their days : Easter from its Friday to its Monday', () => {
+	assert.deepEqual(easterOf(2026), [4, 5]);
+	assert.deepEqual(easterOf(2027), [3, 28]);
+	assert.deepEqual(easterOf(2038), [4, 25]);
+	assert.equal(feastOf(new Date(2027, 2, 26)), 'easter');
+	assert.equal(feastOf(new Date(2027, 2, 29)), 'easter');
+	assert.equal(feastOf(new Date(2027, 2, 30)), null);
+	assert.equal(feastOf(new Date(2026, 11, 17)), null);
+	assert.equal(feastOf(new Date(2026, 11, 18)), 'christmas');
+	assert.equal(feastOf(new Date(2026, 11, 24)), 'christmas');
+	assert.equal(feastOf(new Date(2026, 11, 25)), 'christmas');
+	assert.equal(feastOf(new Date(2026, 11, 26)), null);
+	assert.equal(feastOf(new Date(2027, 5, 21)), 'solstice');
+	assert.equal(feastOf(new Date(2027, 3, 1)), 'april');
+	// (Easter 2029 falls on the 1st of April : the paper fish that day, the eggs the days around it)
+	assert.deepEqual(easterOf(2029), [4, 1]);
+	assert.equal(feastOf(new Date(2029, 3, 1)), 'april');
+	assert.equal(feastOf(new Date(2029, 3, 2)), 'easter');
+	assert.equal(feastOf(new Date(2026, 6, 14)), null);
 });

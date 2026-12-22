@@ -5,6 +5,7 @@ import { starredRuns } from '#utils/richTextRuns.ts';
 
 import type { ServicePageData } from '#storyblok/helpers/servicePage.ts';
 import PondAfloat from '#storyblok/partials/pond/PondAfloat.vue';
+import PondCard from '#storyblok/partials/pond/PondCard.vue';
 import PondHeading from '#storyblok/partials/pond/PondHeading.vue';
 import PondNote from '#storyblok/partials/pond/PondNote.vue';
 import ServiceFAQSectionItem from '#storyblok/partials/service/ServiceFAQSectionItem.vue';
@@ -53,10 +54,10 @@ const place = (column: number, row: number) => ({
 					:delay="column * 0.06"
 					:ready
 				>
-					<section class="service-faq-card">
+					<PondCard is="section" class="service-faq-card">
 						<h3 class="service-faq-subject" data-unrolled>{{ section.title }}</h3>
 						<ServiceFAQSectionItem v-for="item in section.questions" :key="item._uid" :blok="item" />
-					</section>
+					</PondCard>
 				</PondAfloat>
 				<PondAfloat
 					v-if="column === 1 && faq.link"

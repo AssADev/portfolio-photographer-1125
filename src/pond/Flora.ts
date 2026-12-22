@@ -58,6 +58,7 @@ import type { Ripples } from './Ripples';
 import { type Shadows, casterMaterial, sunlightAt } from './Shadows';
 import type { WaterTitle } from './WaterTitle';
 import { depthAt } from './field';
+import { whirlPace } from './life/common';
 import { embossed, veiled } from './life/light';
 import { TRAIL, TRAIL_LIFE, pu } from './looks';
 import { type PondMaps, TITLE_REACH, glowsAt, grade, shadeAt } from './water';
@@ -388,7 +389,7 @@ type GrowNode = ReturnType<typeof growUniform>;
 class Generation {
 	public readonly grow = growUniform();
 	public readonly growth = { value: 0 };
-	public readonly layers: Layer[];
+	public readonly layers: Layer[] = [];
 	public perches: [number, number, number][] = [];
 	/** The floating pads : where, how wide, how high (those that overlap stacked one above the other) */
 	public pads: [number, number, number, number, number][] = [];
@@ -399,10 +400,6 @@ class Generation {
 	/** The leaves fallen on the water, the pointer sweeps them */
 	public loose: Loose[] = [];
 	public season: Season | null = null;
-
-	constructor(make: (grow: GrowNode) => Layer[]) {
-		this.layers = make(this.grow);
-	}
 
 	public setGrowth(value: number) {
 		this.growth.value = value;
@@ -422,10 +419,10 @@ class Generation {
 
 export class Flora {
 	public readonly group = new Group();
-	private readonly generations: [Generation, Generation];
+	private readonly generations: [Generation, Generation] = [new Generation(), new Generation()];
 	private current = 0;
 	/** The generation the parts go to, and when they were born (0 : with the season) */
-	private target: Generation;
+	private target = this.generations[0];
 	private born = 0;
 	/** The plant being built : its own random, so its parts grow and wither together ; the stalk its parts are set on */
 	private plantRandom = 0;
@@ -435,21 +432,26 @@ export class Flora {
 		private readonly ripples: Ripples,
 		private readonly maps: PondMaps,
 		private readonly shadows: Shadows,
-		under: Scene,
 		private readonly title: WaterTitle
-	) {
-		const make = (grow: GrowNode) => [
-			new Layer(createFan(56, [0.45, 1]), 2800, this.leafMaterial(grow), 'Leaves'),
-			new Layer(bladeGeometry(10), 9000, this.bladeMaterial(grow), 'Blades'),
+	) {}
+
+	/** Its layers made, one at each `yield` (all at once, they held a slow machine's page) ; the stems go to `under` */
+	public *shape(under: Scene) {
+		const kinds: ((grow: GrowNode) => Layer)[] = [
+			(grow) => new Layer(createFan(56, [0.45, 1]), 2800, this.leafMaterial(grow), 'Leaves'),
+			(grow) => new Layer(bladeGeometry(10), 9000, this.bladeMaterial(grow), 'Blades'),
 			// (summer's own flowers fill 16 500, its lotuses laid after its lilies : short of room they had no petals ; the rest
 			// for what the pointer grows)
-			new Layer(petalGeometry(4, 10), 22000, this.petalMaterial(grow), 'Petals'),
-			new Layer(dotGeometry(), 9000, this.dotMaterial(grow), 'Dots'),
-			new Layer(bladeGeometry(1), 9000, this.stemMaterial(grow), 'Stems'),
-			new Layer(createFan(48, [0.34, 0.68, 1]), FALLEN_MOST, this.leafMaterial(grow, true), 'Fallen')
+			(grow) => new Layer(petalGeometry(4, 10), 22000, this.petalMaterial(grow), 'Petals'),
+			(grow) => new Layer(dotGeometry(), 9000, this.dotMaterial(grow), 'Dots'),
+			(grow) => new Layer(bladeGeometry(1), 9000, this.stemMaterial(grow), 'Stems'),
+			(grow) => new Layer(createFan(48, [0.34, 0.68, 1]), FALLEN_MOST, this.leafMaterial(grow, true), 'Fallen')
 		];
-		this.generations = [new Generation(make), new Generation(make)];
-		this.target = this.generations[0];
+		for (const { layers, grow } of this.generations)
+			for (const kind of kinds) {
+				layers.push(kind(grow));
+				yield;
+			}
 		// (the stems under the water : drawn apart, the water shows them through itself)
 		this.generations.forEach((generation) =>
 			generation.layers.forEach((layer, i) => (i === STEMS ? under : this.group).add(layer.mesh))
@@ -962,7 +964,13 @@ export class Flora {
 			this.carried(ride.slope, centre.y, floating)
 		) as Vec2;
 		if (swayed) own = own.add(this.sway(centre.xz as Vec2, centre.y)) as Vec2;
-		return { centre: mix(centre, placed, on) as Vec3, moved: mix(own, onStalk, on) as Vec2, ride };
+		// (its stalk no longer for being bent : what it bears comes down as it goes aside)
+		const lower = dot(onStalk, onStalk).div(height.max(0.06).mul(2)).mul(on).min(height.mul(0.2));
+		return {
+			centre: (mix(centre, placed, on) as Vec3).sub(vec3(0, lower, 0)) as Vec3,
+			moved: mix(own, onStalk, on) as Vec2,
+			ride
+		};
 	}
 
 	private sway(base: Vec2, height: Float) {
@@ -989,9 +997,10 @@ export class Flora {
 			const near = smoothstep(0.22, 0, distance).pow(1.5);
 			// (eased in, slow, a soft swing back : the water's drag, never a jolt ; gone before its slot is taken again)
 			const response = float(1)
-				.sub(exp(age.mul(-5)))
-				.mul(exp(age.mul(-1.3)))
-				.mul(sin(age.mul(2.4).add(0.35)))
+				.sub(exp(age.mul(-7)))
+				.mul(exp(age.mul(-2.3)))
+				.mul(sin(age.mul(3.6).add(0.35)))
+				.mul(1.25)
 				.mul(smoothstep(TRAIL_LIFE, TRAIL_LIFE * 0.6, age));
 			const toward = way.mul(0.65).add(away.div(distance).mul(0.35));
 			total = total.add(toward.mul(near.mul(response).mul(mark.w))) as Vec2;
@@ -1004,11 +1013,14 @@ export class Flora {
 
 	/** On the water : its height and its slope where the part floats */
 	private ride(at: Vec2) {
+		// (however rough the water, a plant leans so far and no further : on a steep wave it stretched right across the screen)
+		const slope = this.ripples.slopeAt(at, true).toVar();
+		const steep = slope.length();
 		return {
 			height: this.ripples
 				.heightAt(at, true)
 				.add(sin(pu.time.mul(0.7).add(at.x.mul(1.3)).add(at.y)).mul(0.0012)) as Float,
-			slope: this.ripples.slopeAt(at, true)
+			slope: slope.mul(float(0.4).div(steep.max(0.4))) as Vec2
 		};
 	}
 
@@ -1192,7 +1204,7 @@ export class Flora {
 			.add(vec3(0.1, 0.13, 0.2).mul(pu.night))
 			.mul(n.y.mul(0.35).add(0.65))
 			.mul(open);
-		const behind = pu.sunColor.mul(saturate(dot(n.negate(), sun)).mul(through).mul(sunlit).mul(0.3));
+		const behind = pu.sunColor.mul(saturate(dot(n.negate(), sun)).mul(through).mul(sunlit).mul(0.45));
 		const shine = pow(saturate(dot(reflect(toEye.negate(), n), sun)), 140)
 			.mul(gloss)
 			.mul(sunlit)
@@ -1202,8 +1214,8 @@ export class Flora {
 		const mirror = reflect(toEye.negate(), n);
 		const satin = pow(saturate(dot(mirror, sun)), 9)
 			.mul(sunlit)
-			.mul(0.055);
-		const film = float(0.022).add(pow(float(1).sub(saturate(dot(n, toEye))), 5).mul(0.2));
+			.mul(0.05);
+		const film = float(0.018).add(pow(float(1).sub(saturate(dot(n, toEye))), 5).mul(0.2));
 		const waxed = mix(pu.skyHorizon, pu.skyZenith, saturate(mirror.y))
 			.mul(film)
 			.mul(open)
@@ -1421,6 +1433,8 @@ export class Flora {
 			color = mix(color, vec3(0.9, 0.93, 0.98), capped) as Vec3;
 			const gloss = mix(float(0.22), wet.mul(0.4).add(0.02), stone);
 			const n = embossed(normalize(vNormal as unknown as Vec3) as Vec3, height.add(flesh.mul(fleshy)) as Float);
+			// (richer than its dust would have it, bluer where the wax is thick)
+			color = mix(color, color.mul(vec3(0.46, 0.68, 0.5)), is(1).mul(0.85)) as Vec3;
 			// (waxed, the pads ; the others barely, the fallen not at all)
 			const waxed = float(1)
 				.sub(stone)
@@ -1472,7 +1486,10 @@ export class Flora {
 			.add(this.carried(ride.slope, height, floating).mul(bend));
 		const spine = vec3(
 			base.x.add(out.x).add(swayed.x),
-			base.y.add(y).add(ride.height.mul(floating)),
+			base.y
+				.add(y)
+				.sub(dot(swayed, swayed).div(height.max(0.06).mul(2)).min(y.mul(0.2)))
+				.add(ride.height.mul(floating)),
 			base.z.add(out.y).add(swayed.y)
 		);
 		// Its width along it : a sword's, a stem's, a blade of grass'
@@ -1844,6 +1861,21 @@ export class Flora {
 				leaf.vx += (vx - leaf.vx) * SWEEP.ease;
 				leaf.vz += (vz - leaf.vz) * SWEEP.ease;
 			}
+		}
+	}
+
+	/** The water turning on itself at (x, z) : the fallen leaves go round with it, drawn in a little */
+	public whirl({ x, z, way, power }: { x: number; z: number; way: number; power: number }, delta: number) {
+		const hold = 1 - Math.exp(-Math.min(delta, 1 / 20) * 2.4 * power);
+		for (const leaf of this.generations[this.current].loose) {
+			const dx = leaf.x - x;
+			const dz = leaf.z - z;
+			const far = Math.hypot(dx, dz);
+			if (far > 0.62 || far < 1e-3) continue;
+			const pace = whirlPace(far, power) * way * 0.8;
+			const inward = -(far - 0.08) * 0.3 * power;
+			leaf.vx += ((-dz / far) * pace + (dx / far) * inward - leaf.vx) * hold;
+			leaf.vz += ((dx / far) * pace + (dz / far) * inward - leaf.vz) * hold;
 		}
 	}
 

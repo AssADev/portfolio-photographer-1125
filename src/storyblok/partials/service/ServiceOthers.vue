@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Button from '#components/utils/Button.vue';
 import TextRuns from '#components/utils/TextRuns.vue';
 
 import type { ServicePageData } from '#storyblok/helpers/servicePage.ts';
@@ -6,7 +7,7 @@ import PondHeading from '#storyblok/partials/pond/PondHeading.vue';
 import PondLine from '#storyblok/partials/pond/PondLine.vue';
 import PondPrint from '#storyblok/partials/pond/PondPrint.vue';
 
-/** The other services : a print of each pegged on a line over the water, its name under it */
+/** The other services : a print of each pegged on a line over the water, its name under it, whom it is for on its tag */
 defineProps<{ others: ServicePageData['others']; ready: boolean }>();
 </script>
 
@@ -22,7 +23,9 @@ defineProps<{ others: ServicePageData['others']; ready: boolean }>();
 			>
 				<span class="service-others-words">
 					<span class="service-others-name" data-written><TextRuns :runs="item.name" /></span>
-					<span class="service-others-line" data-written>{{ item.line }}</span>
+				</span>
+				<span v-if="item.line" class="service-others-tag">
+					<Button is="span" theme="dot-dark" :text="item.line" />
 				</span>
 			</PondPrint>
 		</PondLine>
@@ -56,7 +59,13 @@ defineProps<{ others: ServicePageData['others']; ready: boolean }>();
 	}
 
 	:deep(.pond-print) {
-		padding-bottom: max(18px, 20 * var(--u));
+		padding-bottom: max(20px, 22 * var(--u));
+
+		@include hover {
+			.partials-button {
+				@include dot-button-hovered;
+			}
+		}
 	}
 }
 
@@ -79,12 +88,11 @@ defineProps<{ others: ServicePageData['others']; ready: boolean }>();
 	}
 }
 
-.service-others-line {
-	@include caps(12px, 0.06em);
+.service-others-tag {
+	@include label-tag(8%);
+	@include label-tag-sheet(76%);
 
-	display: block;
-	margin-top: 9px;
-	color: $mute;
+	display: flex;
 }
 
 // On a phone : each on its own line, on one side then on the other

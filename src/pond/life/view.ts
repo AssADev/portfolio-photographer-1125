@@ -32,6 +32,11 @@ export class PondView {
 		return !this.shows(x + (dx / away) * margin, z + (dz / away) * margin);
 	}
 
+	/** Where (x, z) is across the screen (CSS px) : a sound is heard from there */
+	public across(x: number, z: number) {
+		return (_p.set(x, 0, z).project(this.camera).x * 0.5 + 0.5) * window.innerWidth;
+	}
+
 	/** Taller than it is wide : a phone's */
 	public get narrow() {
 		return this.camera.aspect < 0.8;

@@ -60,10 +60,13 @@ export const settleForWebGL = () => {
 	probing = null;
 };
 
+/** The faster of two graphics cards. (Windows doesn't heed it yet, and says so in the console : not asked for there) */
+const wanted = (): GPURequestAdapterOptions => (/Windows/.test(navigator.userAgent) ? {} : { powerPreference: 'high-performance' });
+
 /** A WebGPU core device. Compatibility-only adapters (Android on GLES) and software ones are left to WebGL */
 async function probeWebGPU(): Promise<GPUProbe> {
 	if (webglOnly || !('gpu' in navigator) || !navigator.gpu) return { ok: false, reason: 'no-api' };
-	const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null);
+	const adapter = await navigator.gpu.requestAdapter(wanted()).catch(() => null);
 	if (!adapter) return { ok: false, reason: 'no-adapter' };
 	const info = adapter.info as (GPUAdapterInfo & { isFallbackAdapter?: boolean }) | undefined;
 	if (info?.isFallbackAdapter) return { ok: false, reason: 'software' };
@@ -74,7 +77,7 @@ async function probeWebGPU(): Promise<GPUProbe> {
 			.requestDevice({ requiredFeatures: [...adapter.features] as GPUFeatureName[] })
 			.catch(() => null)) ??
 		(await navigator.gpu
-			.requestAdapter({ powerPreference: 'high-performance' })
+			.requestAdapter(wanted())
 			.then((again) => again?.requestDevice() ?? null)
 			.catch(() => null));
 	return device

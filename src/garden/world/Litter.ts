@@ -1,7 +1,9 @@
 import {
+	Break,
 	Discard,
 	Fn,
 	If,
+	Loop,
 	attribute,
 	cameraPosition,
 	cameraProjectionMatrix,
@@ -32,7 +34,7 @@ import {
 } from 'three/tsl';
 import { DoubleSide, Mesh, NodeMaterial, Vector2 } from 'three/webgpu';
 
-import { OCCLUSION, WIND } from '../config';
+import { CAMERA, OCCLUSION, WIND } from '../config';
 import { SEASON_LOOKS, type Season } from '../seasons';
 import {
 	type Float,
@@ -41,12 +43,14 @@ import {
 	type Vec4,
 	bloomShare,
 	cellRandom,
+	cellRandomAt,
 	dapple,
 	fieldInside,
 	fieldUV,
 	foliageLight,
 	lawnAt,
 	multiplied,
+	noiseReader,
 	output,
 	sampleNoise,
 	seasonFall,
@@ -59,7 +63,7 @@ import {
 import type { GroundInputs } from './Grass';
 import { LITTER_GRID, MEADOW_GRID, atlases, cellUV, insideCell } from './atlases';
 import { createFan } from './fan';
-import { createStem, stemAt, stemColor } from './stem';
+import { bending, createStem, stemAt, stemColor } from './stem';
 
 type LitterKind = 'leaves' | 'flowers';
 
@@ -76,13 +80,13 @@ const FLOWERS = {
 	cherry: { size: 0.07, height: 0.34, cup: 0.12, petals: 5 },
 	daffodil: { size: 0.09, height: 0.46, cup: 0.1, petals: 3, inner: 0.4 },
 	peony: { size: 0.15, height: 0.5, cup: 0.25, petals: 8, inner: 0.7 },
-	wisteria: { size: 0.37, height: 0.4, cup: 0, stand: -1 },
+	wisteria: { size: 0.3, height: 0.4, cup: 0, stand: -1 },
 	hydrangea: { size: 0.18, height: 0.56, cup: -0.62 },
 	rose: { size: 0.105, height: 0.52, cup: 0.3, petals: 5, inner: 0.66 },
-	lavender: { size: 0.4, height: 0.5, cup: 0, stand: 1 },
+	lavender: { size: 0.3, height: 0.5, cup: 0, stand: 1 },
 	dahlia: { size: 0.145, height: 0.6, cup: 0.08, petals: 13, inner: 0.62 },
-	lotus: { size: 0.16, height: 0.36, cup: 0.35, petals: 8, inner: 0.6 },
-	sunflower: { size: 0.2, height: 0.72, cup: -0.05, inner: 0.5 },
+	poppy: { size: 0.105, height: 0.6, cup: 0.3, petals: 4, inner: 0.3 },
+	daisy: { size: 0.085, height: 0.56, cup: 0.02, inner: 0.28 },
 	chrysanthemum: { size: 0.115, height: 0.5, cup: -0.12, inner: 0.54 },
 	cosmos: { size: 0.105, height: 0.58, cup: -0.06, petals: 8 },
 	anemone: { size: 0.09, height: 0.56, cup: 0.08, petals: 5, inner: 0.25 },
@@ -108,6 +112,13 @@ export const MEADOW = {
 	inner: blooms.map((flower) => flower.inner ?? 0)
 };
 
+/**
+ * An upright flower's foot : down among the blades (higher, winter's shorter ones left it bare, as if laid on them) ; how
+ * much light reaches it `tall` up it (0..2) : little at its foot, all of it once out of them
+ */
+export const SPRIG_FOOT = 0.03;
+export const sprigShade = (tall: Float) => mix(float(0.22), float(1), smoothstep(0.06, 0.62, tall)) as Float;
+
 /** An upright flower : faces the eye across the lawn, leaning back a little so its height still shows from above */
 export const standing = (foot: Vec3, sheet: Vec2, size: Float, lean: Vec2) => {
 	const toEye = normalize(
@@ -119,15 +130,124 @@ export const standing = (foot: Vec3, sheet: Vec2, size: Float, lean: Vec2) => {
 	const right = vec3(toEye.z, 0, toEye.x.negate());
 	const up = normalize(vec3(0, 1, 0).sub(toEye.mul(0.6)));
 	const tall = sheet.y.add(1);
+	const { aside, up: high } = bending(lean, 0.6).at(size.mul(2).max(1e-4) as Float, tall.mul(0.5) as Float);
 	const position = foot
 		.add(right.mul(sheet.x.mul(size)))
-		.add(up.mul(tall.mul(size)))
-		.add(vec3(lean.x, 0, lean.y).mul(tall.mul(tall).mul(size).mul(0.32))) as Vec3;
+		.add(up.mul(high))
+		.add(vec3(aside.x, 0, aside.y)) as Vec3;
 	return { position, normal: normalize(toEye.add(vec3(0, 0.8, 0))) as Vec3 };
 };
 
 /** Where a meadow flower is drawn at all : the same for itself and for its neighbours keeping clear of it */
 const FLOWER_THRESHOLD = 0.1;
+/** Salt of the flowers' own randoms */
+const FLOWER_SALT = 900;
+
+/**
+ * How far the nearest flower of the lawn's own is from (x, z), 1 at most, as the shader sows them (`Litter.meadowHead`,
+ * in the season with the most) : one that never opened, crowded out, counts too. An upright sprig leans away from the
+ * eye : one standing in front counts for nearer than it is
+ */
+export const flowersAround = () => {
+	const read = noiseReader();
+	const { cell } = SETTINGS.flowers;
+	const most = Math.max(...Object.values(SEASON_LOOKS).map(({ flowers }) => flowers));
+	return (x: number, z: number) => {
+		let nearest = 1;
+		const [column, row] = [Math.floor(x / cell), Math.floor(z / cell)];
+		for (let i = column - 5; i <= column + 5; i++)
+			for (let j = row - 5; j <= row + 8; j++) {
+				const own = (n: number) => cellRandomAt(i, j, FLOWER_SALT + n);
+				const [fx, fz] = [(i + own(1)) * cell, (j + own(2)) * cell];
+				const patch = read ? Math.min(1, Math.max(0, (read(fx * 0.11 + 3.1, fz * 0.11 + 3.1, 0) - 0.4) / 0.3)) : 1;
+				const chance = most * (patch * patch * (3 - 2 * patch) * 0.7 + 0.07);
+				if (chance - own(3) * 0.85 < FLOWER_THRESHOLD - 0.02) continue;
+				nearest = Math.min(nearest, Math.hypot(fx - x, (fz - z) * (fz > z ? 0.6 : 1)));
+			}
+		return nearest;
+	};
+};
+
+/** How far up the lawn, on the screen, something stands for each unit it is above the ground */
+const SLANT = 1 / Math.tan((CAMERA.pitch * Math.PI) / 180);
+/**
+ * What a flower covers of the lawn as the eye sees it : a round where its head is, or, for a sprig leaning back from its
+ * foot, a band (from, to, half its width : shares of its size)
+ */
+const COVERS = { head: 1, from: 0.55, to: 1.55, wide: 0.6 } as const;
+/** (toward the screen's edges, the higher one goes further out : room kept for each unit between their heights) */
+const PARALLAX = 0.36;
+/** (domed florets fall lower than their heart, and show their side) */
+const DOME = { low: 0.5, wide: 0.16 } as const;
+/** Up the lawn from `from` to `to`, `wide` around, `high` above it */
+export type Span = { x: number; from: number; to: number; wide: number; high: number };
+export const spanOf = (sheet: number, x: number, z: number, size: number, height: number): Span => {
+	if (MEADOW.stand[sheet])
+		return { x, from: z - COVERS.to * size, to: z - COVERS.from * size, wide: COVERS.wide * size, high: size };
+	const dome = Math.max(0, -MEADOW.cup[sheet]);
+	const high = height - dome * DOME.low * size;
+	return { x, from: z - SLANT * high, to: z - SLANT * high, wide: (COVERS.head + dome * DOME.wide) * size, high };
+};
+/** Neither covers any of the other */
+export const apart = (a: Span, b: Span) =>
+	Math.hypot(a.x - b.x, Math.max(0, a.from - b.to, b.from - a.to)) >
+	a.wide + b.wide + Math.abs(a.high - b.high) * PARALLAX;
+
+/** What the lawn's own flowers cover, those that are drawn, around (x, z), as the shader sows them (`Litter.meadowHead`) */
+export const lawnFlowers = () => {
+	const side = 512;
+	const nearest = noiseReader(side);
+	const { cell } = SETTINGS.flowers;
+	// (between its texels, as the shader reads it)
+	const read = (x: number, y: number, channel: number) => {
+		if (!nearest) return 0.5;
+		const [px, py] = [x * side - 0.5, y * side - 0.5];
+		const [i, j] = [Math.floor(px), Math.floor(py)];
+		const at = (a: number, b: number) => nearest((i + a + 0.5) / side, (j + b + 0.5) / side, channel);
+		const row = (b: number) => at(0, b) + (at(1, b) - at(0, b)) * (px - i);
+		return row(0) + (row(1) - row(0)) * (py - j);
+	};
+	return (x: number, z: number, reach: number, season: Season) => {
+		const look = SEASON_LOOKS[season];
+		const sown = SEASON_MEADOW[season].map(cellOf);
+		const known = new Map<string, { sheet: number; span: Span; there: number; chance: number; order: number }>();
+		const at = (i: number, j: number) => {
+			const key = `${i},${j}`;
+			const before = known.get(key);
+			if (before) return before;
+			const own = (n: number) => cellRandomAt(i, j, FLOWER_SALT + n);
+			const [fx, fz] = [(i + own(1)) * cell, (j + own(2)) * cell];
+			const patch = Math.min(1, Math.max(0, (read(fx * 0.11 + 3.1, fz * 0.11 + 3.1, 0) - 0.42) / 0.3));
+			const chance = look.flowers * (patch * patch * (3 - 2 * patch) * 0.7 + 0.07);
+			const drift = read(fx * 0.05 + 7.7, fz * 0.05 + 7.7, 2) * 2.6 + own(11) * 0.4;
+			const sheet = sown[Math.floor((drift - Math.floor(drift)) * 7.999)];
+			const size = MEADOW.size[sheet] * (0.8 + own(4) * 0.4) * (1 + look.snow * (MEADOW.stand[sheet] ? 0.2 : 0.7));
+			const height = MEADOW.height[sheet] * (0.85 + own(9) * 0.3) * (0.6 + 0.4 * look.length * (u.grassHeight.value as number));
+			const one = { sheet, span: spanOf(sheet, fx, fz, size, height), there: own(3) * 0.85, chance, order: own(21) };
+			known.set(key, one);
+			return one;
+		};
+		const spans: Span[] = [];
+		const [column, row, far] = [Math.floor(x / cell), Math.floor(z / cell), Math.ceil(reach / cell)];
+		for (let i = column - far; i <= column + far; i++)
+			for (let j = row - far; j <= row + far; j++) {
+				const one = at(i, j);
+				if (one.chance - one.there < FLOWER_THRESHOLD) continue;
+				const sprig = !!MEADOW.stand[one.sheet];
+				let clear = true;
+				for (let di = -2; di <= 2 && clear; di++)
+					for (let dj = sprig ? -4 : -2; dj <= (sprig ? 4 : 2) && clear; dj++) {
+						if (!di && !dj) continue;
+						const other = at(i + di, j + dj);
+						const same = sprig === !!MEADOW.stand[other.sheet];
+						if (one.chance - other.there < FLOWER_THRESHOLD || (same ? other.order < one.order : !sprig)) continue;
+						clear = apart(one.span, other.span);
+					}
+				if (clear) spans.push(one.span);
+			}
+		return spans;
+	};
+};
 
 /** A flower's relief from above : its outer whorl a fluted bowl, its inner one lying in it (domed for florets) */
 export const flowerRelief = (ring: Float, angle: Float, layer: Float, cup: Float, petals: Float, inner: Float) => {
@@ -179,16 +299,25 @@ export const paintedFlower = (
 	const toEye = normalize(cameraPosition.sub(world));
 	const out = length(inCell.sub(0.5)).mul(2);
 	const occlusion = carved.b.mul(0.96);
-	const albedo = painted.rgb.mul(shade).mul(mix(float(0.72), float(1), carved.b)) as Vec3;
 	const thin = smoothstep(0.35, 0.95, out);
+	// (its colour full, deeper down in its heart where light goes from petal to petal ; never chalky)
+	const grey = dot(painted.rgb, vec3(0.3, 0.59, 0.11));
+	const rich = mix(vec3(grey), painted.rgb, 1.22).max(0) as Vec3;
+	const deep = mix(rich.mul(rich).mul(0.9).add(rich.mul(0.22)), rich, smoothstep(0, 0.55, out.mul(0.6).add(carved.b.mul(0.5)))) as Vec3;
+	const albedo = deep.mul(shade).mul(mix(float(0.62), float(1.04), carved.b)) as Vec3;
 	const lit = foliageLight(albedo, n, toEye, world, occlusion, sunlit, thin.mul(0.6).add(0.35));
-	const through = albedo.mul(albedo).mul(u.sunColor).mul(sunlit.mul(thin).mul(0.2));
+	// (the sun through its petals, warmer and stronger toward their thin edges)
+	const through = albedo.mul(albedo.add(0.25)).mul(u.sunColor).mul(sunlit.mul(thin).mul(0.34));
+	// (velvet : a pale down at what turns away)
+	const velvet = pow(float(1).sub(saturate(dot(n, toEye))), 3)
+		.mul(sunlit.mul(0.5).add(0.5))
+		.mul(0.5);
 	const half = normalize(u.sunDirection.add(toEye));
 	const sheen = pow(saturate(dot(n, half)), 9)
 		.mul(0.045)
 		.mul(thin.mul(0.7).add(0.3))
 		.mul(sunlit);
-	return lit.add(through).add(u.sunColor.mul(sheen)) as Vec3;
+	return lit.add(through).add(u.sunColor.mul(sheen)).add(albedo.add(0.08).mul(u.skyColor).mul(velvet)) as Vec3;
 };
 
 const cellOf = (name: Flower) => MEADOW.names.indexOf(name);
@@ -196,7 +325,7 @@ const cellOf = (name: Flower) => MEADOW.names.indexOf(name);
 /** Eight shares : a species named twice is twice as common */
 const SEASON_MEADOW: Record<Season, Flower[]> = {
 	spring: ['magnolia', 'tulip', 'cherry', 'daffodil', 'peony', 'wisteria', 'tulip', 'daffodil'],
-	summer: ['hydrangea', 'rose', 'lavender', 'dahlia', 'lotus', 'sunflower', 'lavender', 'rose'],
+	summer: ['hydrangea', 'rose', 'lavender', 'dahlia', 'poppy', 'daisy', 'lavender', 'daisy'],
 	autumn: ['chrysanthemum', 'cosmos', 'anemone', 'aster', 'dahlia', 'nerine', 'aster', 'cosmos'],
 	winter: ['hellebore', 'camellia', 'snowdrop', 'cyclamen', 'jasmine', 'heather', 'snowdrop', 'heather']
 };
@@ -332,13 +461,9 @@ export class Litter {
 			this.shadows = new Mesh(this.geometry, shade);
 			this.shadows.frustumCulled = false;
 			this.shadows.name = kind === 'leaves' ? 'LeafShadows' : 'FlowerShadows';
-			this.shadows.renderOrder = 2;
-			if (kind === 'flowers') {
-				// (drawn with the lawn, before the flower, not after everything as see-through things are)
-				shade.transparent = false;
-				this.shadows.renderOrder = 1.1;
-				this.mesh.renderOrder = 1.2;
-			}
+			// (drawn with the lawn, before what casts it, not after everything as see-through things are)
+			shade.transparent = false;
+			this.shadows.renderOrder = 1.1;
 		}
 	}
 
@@ -381,8 +506,8 @@ export class Litter {
 		const trail = this.trailNode.sample(fieldUV(seed)) as unknown as Vec4;
 		// (never pushed by the prints : nothing jumps as they move)
 		const swept = (this.trackNode.sample(fieldUV(seed)) as unknown as Vec4).yz as Vec2;
-		const root = // (a leaf has no spring in it : it lies where the gust left it)
-			(this.kind === 'leaves' ? seed.add(swept) : seed.add(trail.xy.mul(0.18))) as Vec2;
+		// (a leaf lies where the gust left it ; a flower's foot never moves)
+		const root = (this.kind === 'leaves' ? seed.add(swept) : seed) as Vec2;
 		// (what it is and whether it is there come from its fixed place, not where the pointer pushed it)
 		const inside = fieldInside(fieldUV(seed));
 		const share = seasonShare(seed);
@@ -449,17 +574,18 @@ export class Litter {
 		const above = float(1).sub(fallen).pow(1.35);
 		const rocking = sin(fallen.mul(11).add(random(14).mul(6.28))).mul(above);
 		const gust = gustAt(seed);
+		// (held by the blades it lies in : it quivers, it never slides over them)
 		const breeze = u.windDirection
-			.mul(gust.mul(0.13))
+			.mul(gust.mul(0.02))
 			.add(
 				vec2(
 					sin(u.time.mul(0.43).add(random(16).mul(6.28))),
 					cos(u.time.mul(0.31).add(random(17).mul(6.28)))
-				).mul(0.02)
+				).mul(0.004)
 			)
 			.mul(u.windStrength.add(0.3))
 			.mul(fallen);
-		const tiltX = random(9).sub(0.5).mul(0.5).add(rocking.mul(0.9)).add(gust.mul(0.3).mul(fallen));
+		const tiltX = random(9).sub(0.5).mul(0.5).add(rocking.mul(0.9)).add(gust.mul(0.12).mul(fallen));
 		const tiltZ = random(10)
 			.sub(0.5)
 			.mul(0.5)
@@ -496,7 +622,8 @@ export class Litter {
 			.add(edgeward.mul(stirred.mul(0.18)))
 			.add(flexed)
 			.mul(size);
-		const height = mix(float(0.3), float(0.46), random(11))
+		// (down among the blades, some of them over it : laid on their very tips, it floated)
+		const height = mix(float(0.2), float(0.31), random(11))
 			.add(lifted)
 			.mul(mix(float(0.3), float(1), seasonValue('length', share) as Float))
 			.add(cup.add(curl).mul(size))
@@ -522,11 +649,16 @@ export class Litter {
 		);
 		if (shadow) {
 			// Its shadow : away from the sun by as much as it is above the blades, far and faint while it falls
-			const up = above.mul(drop).add(0.024);
+			const up = above.mul(drop).add(0.05);
 			const cast = u.shadowCast.mul(up).negate();
-			const under = vec3(world.x.add(cast.x), height.sub(up), world.z.add(cast.y)) as Vec3;
+			// (a little wider than it : the blades it lies in close round it, dark)
+			const under = vec3(
+				world.x.add(cast.x).add(turned.x.mul(0.16)),
+				height.sub(up),
+				world.z.add(cast.y).add(turned.y.mul(0.16))
+			) as Vec3;
 			material.positionNode = under;
-			material.vertexNode = restingOn(under, 0.2);
+			material.vertexNode = restingOn(under, 0.16);
 			const vCell = varying(flat.mul(0.5).add(0.5));
 			const vLeaf = varying(sheet);
 			const vDark = varying(
@@ -537,12 +669,12 @@ export class Litter {
 					.mul(float(1).sub(u.dusk.mul(0.5)))
 			);
 			material.fragmentNode = Fn(() =>
-				shadowOf(atlases.litter, floor(vLeaf.add(0.5)), vCell as Vec2, LITTER_GRID, vDark.mul(0.42))
+				shadowOf(atlases.litter, floor(vLeaf.add(0.5)), vCell as Vec2, LITTER_GRID, vDark.mul(0.62))
 			)();
 			return;
 		}
 		material.positionNode = world;
-		material.vertexNode = restingOn(world, 0.3);
+		material.vertexNode = restingOn(world, mix(float(0.05), float(0.3), above.mul(4).min(1)) as Float);
 
 		const normal = normalize(vec3(tiltX.negate().sub(turned.x.mul(2)), 1, tiltZ.negate()));
 		const vInCell = varying(flat.mul(0.5).add(0.5));
@@ -638,10 +770,10 @@ export class Litter {
 
 	/**
 	 * A meadow flower's head : which, how large (0 : none here), where its heart is (`root`, `swayed`, `lift` above
-	 * the ground), how it nods. Shared by the flower and its stem
+	 * the ground), how its face is turned (`face`). Shared by the flower and its stem
 	 */
 	private meadowHead() {
-		const { random, root, seed, cell, press, trail, inside, share } = this.place(900);
+		const { random, root, seed, cell, press, trail, inside, share } = this.place(FLOWER_SALT);
 
 		const patches = smoothstep(0.42, 0.72, sampleNoise(seed.mul(0.11).add(3.1)).r);
 		// (the last season's flowers, or the new one's, never a mix : the one switches to the other while both are closed,
@@ -672,46 +804,72 @@ export class Litter {
 				after
 			);
 			const which = int(species.add(0.5));
+			const sprig = (meadowStand.element(which) as unknown as Float).abs() as Float;
 			const full = (meadowSize.element(which) as unknown as Float)
 				.mul(mix(float(0.8), float(1.2), grown))
-				.mul(winter.mul(0.7).add(1));
-			return { species, which, full };
+				.mul(winter.mul(mix(float(0.7), float(0.2), sprig)).add(1));
+			return { species, which, full, sprig };
 		};
-		const { species, which, full } = flowerAt(seed, random(11), random(4));
-		// No flower stands in another : of two neighbours within reach, the one drawn first keeps its place. A sprig
-		// always gives way
-		const sprig = (meadowStand.element(which) as unknown as Float).abs();
-		// (as far apart as both their sizes need : a small one never sits under a large one)
-		const roomWith = (other: Float) =>
-			full
-				.add(other)
-				.mul(0.5)
-				.mul(mix(float(1.15), float(0.45), sprig))
-				.add(mix(float(0.085), float(0.2), sprig));
-		const mine = random(21);
-		const steady = chance;
-		let crowded: Float = float(0);
-		for (const [dx, dz] of [
-			[-1, -1],
-			[0, -1],
-			[1, -1],
-			[-1, 0],
-			[1, 0],
-			[-1, 1],
-			[0, 1],
-			[1, 1]
-		]) {
-			const other = cell.add(vec2(dx, dz));
-			const otherRandom = (n: number) => cellRandom(other, 900 + n);
-			const otherSeed = other.add(vec2(otherRandom(1), otherRandom(2))).mul(this.cell);
-			const there = step(FLOWER_THRESHOLD, steady.sub(otherRandom(3).mul(0.85)));
-			const near = step(
-				otherSeed.sub(seed).length(),
-				roomWith(flowerAt(otherSeed, otherRandom(11), otherRandom(4)).full)
-			);
-			const first = step(mine, otherRandom(21)).max(sprig);
-			crowded = crowded.max(there.mul(near).mul(first)) as Float;
-		}
+		const { species, which, full, sprig } = flowerAt(seed, random(11), random(4));
+		const tall = (at: typeof which, own: Float) =>
+			(meadowHeight.element(at) as unknown as Float)
+				.mul(mix(float(0.85), float(1.15), own))
+				.mul(mix(float(0.6), float(1), seasonValue('length', share) as Float)) as Float;
+		// No flower stands in another, as the eye sees them (`spanOf`) : of two whose heads would touch, the one drawn first
+		// keeps its place ; a sprig always gives way to a flower. Looked for only where one is
+		const crowded = Fn(() => {
+			const hit = float(0).toVar();
+			const [place, own, mine, reach, slender] = [
+				seed.toVar(),
+				cell.toVar(),
+				random(21).toVar(),
+				full.toVar(),
+				sprig.toVar()
+			];
+			const [lawn, high] = [chance.toVar(), tall(which, random(9)).toVar()];
+			const spans = (z: Float, size: Float, height: Float, leans: Float, sheet: typeof which) => {
+				const dome = (meadowCup.element(sheet) as unknown as Float).negate().max(0) as Float;
+				const rise = height.sub(dome.mul(size).mul(DOME.low)) as Float;
+				return {
+					from: z.sub(mix(rise.mul(SLANT), size.mul(COVERS.to), leans)).toVar(),
+					to: z.sub(mix(rise.mul(SLANT), size.mul(COVERS.from), leans)).toVar(),
+					wide: size.mul(mix(dome.mul(DOME.wide).add(COVERS.head), float(COVERS.wide), leans)) as Float,
+					high: mix(rise, size, leans) as Float
+				};
+			};
+			const here = spans(place.y as Float, reach as Float, high as Float, slender as Float, which);
+			const [wide, level] = [here.wide.toVar(), here.high.toVar()];
+			const rows = int(mix(float(2), float(4), slender)).toVar();
+			If(present.greaterThan(0), () => {
+				Loop({ start: rows.negate(), end: rows, type: 'int', condition: '<=' }, ({ i: down }) => {
+					// (kept : the loop within has the same name for its own)
+					const dj = float(down).toVar();
+					Loop({ start: int(-2), end: int(2), type: 'int', condition: '<=' }, ({ i: across }) => {
+						const away = vec2(float(across), dj).toVar();
+						const other = own.add(away) as Vec2;
+						const otherRandom = (n: number) => cellRandom(other, FLOWER_SALT + n);
+						const itself = away.x.abs().add(away.y.abs()).lessThan(0.5);
+						If(itself.not().and(lawn.sub(otherRandom(3).mul(0.85)).greaterThanEqual(FLOWER_THRESHOLD)), () => {
+							const at = other.add(vec2(otherRandom(1), otherRandom(2))).mul(this.cell).toVar() as Vec2;
+							const its = flowerAt(at, otherRandom(11), otherRandom(4));
+							const there = spans(at.y as Float, its.full, tall(its.which, otherRandom(9)), its.sprig, its.which);
+							const same = its.sprig.sub(slender).abs().lessThan(0.5);
+							const first = same.select(step(mine, otherRandom(21)), slender);
+							const gap = here.from.sub(there.to).max(there.from.sub(here.to)).max(0);
+							const near = step(length(vec2(at.x.sub(place.x), gap)), wide.add(there.wide).add(level.sub(there.high).abs().mul(PARALLAX)));
+							hit.assign(hit.max(first.mul(near)));
+						});
+						If(hit.greaterThan(0.5), () => {
+							Break();
+						});
+					});
+					If(hit.greaterThan(0.5), () => {
+						Break();
+					});
+				});
+			});
+			return hit;
+		})() as unknown as Float;
 		const size = full.mul(present).mul(float(1).sub(crowded));
 		const stand = meadowStand.element(which) as unknown as Float;
 		const upright = stand.abs();
@@ -725,18 +883,16 @@ export class Litter {
 					.mul(u.windStrength)
 			)
 		) as Vec2;
-		const nod = wind.add(trail.xy.mul(0.9)).add(vec2(random(7).sub(0.5), random(8).sub(0.5)).mul(0.6)) as Vec2;
-		const lift = (meadowHeight.element(which) as unknown as Float)
-			.mul(mix(float(0.85), float(1.15), random(9)))
-			.mul(mix(float(0.6), float(1), seasonValue('length', share) as Float));
-		// (its head carried aside as its stem bends the way it nods : the stem and the flower lean together)
-		const swayed = nod.mul(lift).mul(0.28) as Vec2;
+		// (a stem is stiffer than a blade : the pointer bends it less, and it stands back up)
+		const bend = wind.add(trail.xy.mul(0.5)) as Vec2;
+		const face = bending(bend.mul(1.2).add(vec2(random(7).sub(0.5), random(8).sub(0.5)).mul(0.6)) as Vec2, 0.7);
+		const long = tall(which, random(9));
+		const { aside: swayed, up: lift } = bending(bend, 0.55).at(long as Float);
 		return {
 			random,
 			root,
 			seed,
 			press,
-			trail,
 			share,
 			species,
 			which,
@@ -744,9 +900,9 @@ export class Litter {
 			stand,
 			upright,
 			layer,
-			wind,
+			bend,
 			swayed,
-			nod,
+			face,
 			lift
 		};
 	}
@@ -783,7 +939,6 @@ export class Litter {
 			random,
 			root,
 			press,
-			trail,
 			share,
 			species,
 			which,
@@ -791,9 +946,9 @@ export class Litter {
 			stand,
 			upright,
 			layer,
-			wind,
+			bend,
 			swayed,
-			nod,
+			face,
 			lift
 		} = this.meadowHead();
 		const cup = meadowCup.element(which) as unknown as Float;
@@ -810,17 +965,18 @@ export class Litter {
 		const spin = random(5).mul(Math.PI * 2);
 		const dir = vec2(sin(angle.add(spin)), cos(angle.add(spin)));
 		const flat = dir.mul(ring).mul(reach) as Vec2;
-		const local = flat.mul(size);
+		const turned = face.turn(vec3(flat.x.mul(size), rise.mul(size), flat.y.mul(size)) as Vec3);
+		const local = turned.xz as Vec2;
 
-		const height = lift.add(local.x.mul(nod.x)).add(local.y.mul(nod.y)).add(rise.mul(size));
+		const height = lift.add(turned.y);
 		const unturned = vec2(sin(angle), cos(angle))
 			.mul(ring)
 			.mul(mix(float(1), reach, float(1).sub(upright))) as Vec2;
 		const stood = standing(
-			vec3(root.x, 0.24, root.y) as Vec3,
+			vec3(root.x, SPRIG_FOOT, root.y) as Vec3,
 			vec2(sin(angle), cos(angle)).mul(ring) as Vec2,
 			size.mul(float(1).sub(layer)),
-			wind.add(trail.xy.mul(0.9)) as Vec2
+			bend
 		);
 		const world = mix(
 			vec3(root.x.add(swayed.x).add(local.x), height, root.y.add(swayed.y).add(local.y)),
@@ -858,13 +1014,7 @@ export class Litter {
 			layer
 		);
 		const normal = mix(
-			normalize(
-				vec3(
-					nod.x.negate().sub(dir.x.mul(radius).mul(slope)),
-					1,
-					nod.y.negate().sub(dir.y.mul(radius).mul(slope))
-				)
-			),
+			face.turn(normalize(vec3(dir.x.mul(radius).mul(slope).negate(), 1, dir.y.mul(radius).mul(slope).negate())) as Vec3),
 			stood.normal,
 			upright
 		);
@@ -873,9 +1023,9 @@ export class Litter {
 		const vSheet = varying(species);
 		const vNormal = varying(normal);
 		const vSunlit = varying(press.g);
-		const vShade = varying(shade);
-		const vAcross = varying(mix(vec3(cos(spin), 0, sin(spin).negate()), vec3(1, 0, 0), upright));
-		const vAlong = varying(mix(vec3(sin(spin), 0, cos(spin)), vec3(0, 1, 0), upright));
+		const vShade = varying(mix(shade, sprigShade(cos(angle).mul(ring).add(1) as Float), upright));
+		const vAcross = varying(mix(face.turn(vec3(cos(spin), 0, sin(spin).negate()) as Vec3), vec3(1, 0, 0), upright));
+		const vAlong = varying(mix(face.turn(vec3(sin(spin), 0, cos(spin)) as Vec3), vec3(0, 1, 0), upright));
 
 		// (its distance given as well under the lawn, which the contact shade leaves out : it took the flower for a tall
 		// tuft, and spread a grey, blotched ring three times as wide around it. Its own shadow is enough)

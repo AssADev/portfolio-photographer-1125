@@ -23,6 +23,8 @@ import { lawnWriting } from '../lawnWriting';
 const blank = () => {
 	const canvas = document.createElement('canvas');
 	canvas.width = canvas.height = 1;
+	// (without its context, there is nothing to send to the GPU, which warns)
+	canvas.getContext('2d');
 	return canvas;
 };
 

@@ -40,7 +40,7 @@ const initials = computed(() => {
 const MAX_LOADING_DURATION = 7000;
 const MAX_GARDEN_DURATION = 25_000;
 /** The bar is seen filling for at least this long once it has set off (ms) */
-const MINIMUM = 1700;
+const MINIMUM = 1000;
 /** How far past the print's edge its initials are cut out (px) : they go under it a frame early, never show over it */
 const MARGIN = 10;
 

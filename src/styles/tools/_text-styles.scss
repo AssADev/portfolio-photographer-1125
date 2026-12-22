@@ -100,7 +100,7 @@
 
 //// Romie :
 @mixin romie-36 {
-	@include romie(500);
+	@include romie(400);
 
 	font-size: fluidFontSize(36px, 28px);
 	line-height: 1.25;
@@ -113,7 +113,7 @@
 }
 
 @mixin romie-28 {
-	@include romie(500);
+	@include romie(400);
 
 	font-size: fluidFontSize(28px, 24px);
 	line-height: 1.25;
@@ -126,7 +126,7 @@
 }
 
 @mixin romie-20 {
-	@include romie(500);
+	@include romie(400);
 
 	font-size: fluidFontSize(20px, 18px);
 	line-height: 1.25;

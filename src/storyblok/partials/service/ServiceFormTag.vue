@@ -1,9 +1,6 @@
 <script setup lang="ts">
 import { inject } from 'vue';
 
-import { formIdOf } from '#utils/link.ts';
-import { trackFormOpenClick } from '#utils/tracking.ts';
-
 import Button from '#components/utils/Button.vue';
 
 import type { StoryblokLabelLink } from '#types/component-types-sb.js';
@@ -15,9 +12,8 @@ const { link } = defineProps<{ link: StoryblokLabelLink; text: string }>();
 
 const service = inject('serviceName', '');
 
-const onClick = (event: MouseEvent) => {
+const onClick = () => {
 	$global.setKey('booking', service ? { service } : undefined);
-	trackFormOpenClick(event, { formId: formIdOf(link.link) });
 };
 </script>
 

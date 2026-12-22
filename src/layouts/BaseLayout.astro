@@ -10,8 +10,8 @@ import { richTextToPlainText } from '#utils/richTextToPlainText.ts';
 
 import Lenis from '#components/providers/Lenis.vue';
 import ScriptUtilities from '#components/scripts/ScriptUtilities.astro';
-import TrackingScripts from '#components/scripts/TrackingScripts.astro';
 import Cursor from '#components/widgets/Cursor.vue';
+import Find from '#components/widgets/Find.vue';
 import Garden from '#components/widgets/Garden.vue';
 import Head from '#components/widgets/Head/Head.astro';
 import SEO from '#components/widgets/Head/SEO.astro';
@@ -92,6 +92,9 @@ const headerSiteConfig = {
 // State :
 setState('language', language);
 setState('url', Astro.url);
+
+// (Vercel's own scripts are laid at the end of the body : their custom elements, in the head, close it there. The styles
+// after them then fall in the body, where the router leaves them : each page kept those of the first one visited)
 ---
 
 <html lang={lang}>
@@ -164,14 +167,12 @@ setState('url', Astro.url);
 				}
 			</style>
 		</noscript>
-		<Analytics />
-		<SpeedInsights />
-		<TrackingScripts />
 		<slot name="head" />
 	</Head>
 	<body>
 		<Garden client:only="vue" />
 		<Pond client:only="vue" />
+		<Find client:only="vue" />
 		<Loader client:only="vue" identity={siteConfig.identity} />
 		<div id="app">
 			<a class="skip-link sr-only-focusable" href="#main">
@@ -191,6 +192,8 @@ setState('url', Astro.url);
 				<slot />
 			</main>
 		</div>
+		<Analytics />
+		<SpeedInsights />
 	</body>
 </html>
 

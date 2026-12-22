@@ -4,8 +4,7 @@ import {
 	NoColorSpace,
 	RepeatWrapping,
 	SRGBColorSpace,
-	Texture,
-	TextureLoader
+	Texture
 } from 'three/webgpu';
 
 /**
@@ -30,7 +29,13 @@ export const loadTiled = (url: string, anisotropy = 1) => {
 	const key = `${url}|tiled|${anisotropy}`;
 	let made = cache.get(key);
 	if (!made) {
-		made = new TextureLoader().loadAsync(url).then((map) => {
+		// (decoded off the main thread : an `<img>` is only decoded as it is sent to the GPU, the page held meanwhile)
+		const loader = new ImageBitmapLoader();
+		loader.setOptions({ imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+		made = loader.loadAsync(url).then((bitmap) => {
+			const map = new Texture(bitmap as unknown as HTMLImageElement);
+			map.flipY = false;
+			map.needsUpdate = true;
 			map.wrapS = map.wrapT = RepeatWrapping;
 			map.colorSpace = NoColorSpace;
 			map.minFilter = LinearMipmapLinearFilter;

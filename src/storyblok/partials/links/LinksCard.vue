@@ -6,7 +6,6 @@ import { onBeforeUnmount, useTemplateRef } from 'vue';
 import { animations } from '#utils/Animations.ts';
 import { reducedMotion } from '#utils/device.ts';
 import { CARD_LEAN, useLean } from '#utils/lean.ts';
-import { trackNavigationClick } from '#utils/tracking.ts';
 
 import Button from '#components/utils/Button.vue';
 
@@ -84,7 +83,6 @@ defineExpose({ enter, leave });
 						:href="href"
 						:target="id === 'email' ? undefined : '_blank'"
 						:rel="id === 'email' ? undefined : 'noopener noreferrer'"
-						@click="trackNavigationClick"
 					>
 						<span class="links-card-label">{{ id === 'email' ? $t('linksMail') : label }}</span>
 						<span class="links-card-detail">{{ detail }}</span>
@@ -92,7 +90,7 @@ defineExpose({ enter, leave });
 				</li>
 			</ul>
 			<div class="links-card-tag">
-				<Button :to="biography" theme="dot-dark" :text="$t('linksAbout')" @click="trackNavigationClick" />
+				<Button :to="biography" theme="dot-dark" :text="$t('linksAbout')" />
 			</div>
 		</div>
 	</div>

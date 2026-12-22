@@ -1,4 +1,4 @@
-import { Fn, Loop, exp, float, floor, int, ivec2, max, mod, screenCoordinate, smoothstep, texture, textureLoad, uniform, uniformArray, vec2, vec4 } from 'three/tsl';
+import { Fn, Loop, clamp, exp, float, floor, int, ivec2, max, mod, screenCoordinate, smoothstep, step, texture, textureLoad, uniform, uniformArray, vec2, vec4 } from 'three/tsl';
 import { HalfFloatType, LinearFilter, NodeMaterial, QuadMesh, RGFormat, RenderTarget, RepeatWrapping, Vector2, Vector4 } from 'three/webgpu';
 
 import { drawnInBackground } from '../garden/background';
@@ -11,17 +11,21 @@ const MAX_STEPS = 4;
 /** Speed of the ripples (m/s) and how long they last (per step) */
 const SPEED = 0.32;
 const DAMPING = 0.9935;
+/** No wave higher (m), whatever stirs the water : a drop makes one of half a centimetre, the frog's dive the highest */
+const HIGHEST = 0.016;
 
 /**
  * The ripples : the damped wave equation on a square of the pond that follows the camera (R the height, G the step
  * before). The square tiles the plane (each texel is a fixed place, modulo the square) : moving it copies nothing, the
- * waves die out before its edges so the texels coming in are at rest. Where the pond is frozen nothing moves.
+ * waves die out before its edges so the texels coming in are at rest (and are put at rest, should the camera leap). Where the pond is frozen nothing moves.
  *
  * Drawn, each step a pass over the square, as the garden's own fields are : no compute pass in the pond but winter's
  */
 export class Ripples {
 	public readonly size: number;
 	public readonly center = uniform(new Vector2());
+	/** Where the square was at the last step : what comes into it since is still water */
+	private readonly was = uniform(new Vector2());
 	public readonly cellSize = uniform(0.02);
 	private readonly targets: [RenderTarget, RenderTarget];
 	private readonly quad: QuadMesh;
@@ -112,6 +116,7 @@ export class Ripples {
 		this.quad.render(renderer);
 		renderer.setRenderTarget(target);
 		this.flip = 1 - this.flip;
+		this.was.value.copy(this.center.value);
 		this.readNode.value = this.targets[this.flip].texture;
 	}
 
@@ -162,7 +167,10 @@ export class Ripples {
 			const edge = offset.sub(size / 2).abs().div(size / 2);
 			next.mulAssign(float(1).sub(smoothstep(0.86, 0.97, max(edge.x, edge.y))));
 			next.mulAssign(float(1).sub(frozen(world as unknown as Vec2)));
-			return vec4(next, now.r, 0, 1);
+			// (a leap down the page : its texels hold the waves of where they were, elsewhere on the pond, cut straight across)
+			const from = world.sub(this.was).abs().div(cell.mul(size / 2));
+			const known = step(max(from.x, from.y), 1).toVar();
+			return vec4(clamp(next, -HIGHEST, HIGHEST).mul(known), now.r.mul(known), 0, 1);
 		})();
 	}
 

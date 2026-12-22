@@ -1,15 +1,15 @@
-import { abs, atan, float, floor, fract, length, max, min, mix, select, sin, smoothstep, texture, vec2, vec3 } from 'three/tsl';
+import { abs, atan, float, floor, fract, length, max, min, mix, select, sin, smoothstep, step, texture, vec2, vec3 } from 'three/tsl';
 
 import { between, ease } from '#utils/math.ts';
 import { type Spring, spring } from '#utils/spring.ts';
 
-import type { Vec2 } from '../../garden/shared';
+import type { Float, Vec2 } from '../../garden/shared';
 import { depthAt } from '../field';
 import { type PondMaps, hash2 } from '../water';
 
 import { Beast, type Tint, standing } from './Beast';
 import { DIVE, type Surroundings, apart, backIn, deepWay, wrapAngle } from './common';
-import { dabs } from './light';
+import { plated } from './light';
 
 const SIZE = 0.168;
 /** Its pace, unhurried (m/s), leaving, frightened ; how deep it swims (m), how often it comes up, how long it stays (s) */
@@ -29,15 +29,15 @@ const PLATES: [x: number, z: number, pull: number][] = [
 ];
 
 /**
- * A European pond turtle, in summer : its dark shell flecked with yellow rays, rowing slowly under the pads. It comes up
+ * A European pond turtle, in summer : its dark shell flecked with straw, rowing slowly under the pads. It comes up
  * now and then, the top of its shell and its head out, looks around, and sinks again.
  */
 export class Turtle {
 	public readonly body = new Beast();
 	private readonly legs: { bones: number[]; side: number; front: boolean }[] = [];
-	private readonly neck: number;
-	private readonly head: number;
-	private readonly tail: number;
+	private neck!: number;
+	private head!: number;
+	private tail!: number;
 	private state: 'away' | 'here' | 'leaving' = 'away';
 	private x = 0;
 	private z = 0;
@@ -60,7 +60,8 @@ export class Turtle {
 	private readonly lift: Spring = { value: 0, velocity: 0 };
 	private readonly tuck: Spring = { value: 0, velocity: 0 };
 
-	constructor(maps: PondMaps) {
+	/** Shaped bit by bit : a pause between two, for the page to have its frame */
+	public *shape(maps: PondMaps) {
 		const { body } = this;
 		const trunk = body.joint(-1, [0, 0, 0]);
 		// (a low smooth dome, widest behind its middle, its rim flared all round)
@@ -106,9 +107,12 @@ export class Turtle {
 			skin,
 			(t) => 1 + (t < 0.42 ? 0.03 * Math.sin(t * 95) : 0)
 		);
+		yield;
 		for (const side of [1, -1]) {
-			body.ball([side * 0.06, 0.04, 0.755], [0.017, 0.018, 0.02], this.head, () => [0.034, 0.036, 0.022, 0.4], 10);
-			body.ball([side * 0.067, 0.042, 0.758], [0.013, 0.0135, 0.0145], this.head, (n) => (Math.hypot(n.y - 0.35, n.z - 0.15) < 0.42 ? [0.006, 0.006, 0.004, 0] : [0.5, 0.3, 0.05, 0]), 12);
+			// (its eyes on its flanks, small, under a heavy lid : a dark pupil, a dull gold ring)
+			body.ball([side * 0.05, 0.037, 0.753], [0.0165, 0.0155, 0.02], this.head, () => [0.034, 0.036, 0.022, 0.4], 12);
+			body.ball([side * 0.0585, 0.0355, 0.76], [0.0135, 0.0125, 0.0145], this.head, (n) => (Math.hypot(n.y - 0.42, n.z - 0.1) < 0.36 ? [0.005, 0.005, 0.004, 0] : Math.hypot(n.y - 0.42, n.z - 0.1) < 0.6 ? [0.42, 0.27, 0.05, 0] : [0.02, 0.02, 0.014, 0]), 16);
+			yield;
 		}
 		[this.tail] = body.muscled(trunk, [0, -0.012, -0.43], [{ long: 0.32, wide: [0.04, 0.026, 0.006] }], skin);
 		for (const side of [1, -1])
@@ -159,37 +163,53 @@ export class Turtle {
 				const rim = smoothstep(0.845, 0.855, oval);
 				const turn = atan(rest.x, rest.z).mul(3.98).add(0.5);
 				const within = fract(turn).sub(0.5);
-				const inner = smoothstep(0.016, 0.005, second.sub(first.x));
-				const seam = mix(inner, smoothstep(0.44, 0.475, abs(within)), rim).max(smoothstep(0.014, 0.005, abs(oval.sub(0.85))));
-				// (fine straight yellow strokes raying from the middle of each, some short, some missing, no two plates alike)
+				// (how far it is from the crease round its plate)
+				const gap = mix(second.sub(first.x), abs(within).oneMinus().sub(0.5).mul(0.11), rim).min(abs(oval.sub(0.85)).mul(0.62)).max(0);
+				const seam = smoothstep(0.009, 0.002, gap);
+				const plate = mix(p.y.sub(first.z).mul(40).add(0.5).floor().add(rest.x.greaterThan(0).select(float(0), float(100))), floor(turn).add(300), rim);
+				const own = hash2(vec2(plate, 3) as Vec2, 47);
+				// Its horn : each plate grown ring by ring round its first one, the oldest in its middle, worn smooth ; no two of
+				// one brown, a breath of green where the pond has settled on it
+				const worn = texture(maps.noise, rest.xz.mul(1.3) as Vec2);
+				const drift = worn.r.sub(0.5).mul(0.012);
+				const ring = sin(gap.add(drift).mul(300)).mul(0.5).add(0.5);
+				const ringed = smoothstep(0.004, 0.014, gap).mul(smoothstep(0.075, 0.04, gap));
+				const grain = texture(maps.noise, rest.xz.mul(vec2(9, 7)) as Vec2).b;
+				const horn = mix(vec3(0.058, 0.034, 0.013), vec3(0.14, 0.088, 0.03), worn.g.mul(0.6).add(own.mul(0.4)))
+					.mul(ring.mul(ringed).mul(-0.16).add(1))
+					.mul(grain.mul(0.3).add(0.85))
+					.mul(smoothstep(0, 0.05, gap).mul(0.35).add(0.75));
+				const mossy = mix(horn, vec3(0.05, 0.075, 0.025), smoothstep(0.5, 0.75, worn.b).mul(0.4));
+				// (a few short straw flecks, faint, scattered as it grew ; none in its middle)
 				const way = atan(first.y, first.z);
 				const far = length(first.yz);
-				const spoke = way.mul(30 / (Math.PI * 2));
+				const spoke = way.mul(44 / (Math.PI * 2)).add(own.mul(7));
 				const which = floor(spoke);
-				const plate = p.y.sub(first.z).mul(40).add(0.5).floor().add(rest.x.greaterThan(0).select(float(0), float(100)));
 				const chance = hash2(vec2(which, plate) as Vec2, 41);
-				const runs = chance.mul(0.1).add(0.045);
-				const aside = abs(fract(spoke).sub(0.5)).mul((Math.PI * 2) / 30).mul(far);
-				const fine = float(0.0046).mul(float(1).sub(far.div(runs).mul(0.65))).max(0.0008);
-				const rays = smoothstep(fine, fine.mul(0.45), aside).mul(smoothstep(0.018, 0.03, far)).mul(smoothstep(runs, runs.mul(0.85), far)).mul(smoothstep(0.2, 0.24, hash2(vec2(which, plate) as Vec2, 43)));
-				const marks = smoothstep(0.2, 0.06, abs(within)).mul(smoothstep(0.9, 0.95, oval)).mul(0.55);
-				// (each grown ring by ring, the horn worn smooth, darker to its edges)
-				const rings = smoothstep(0.3, 1, sin(far.mul(210))).mul(0.1).mul(smoothstep(0.02, 0.06, far));
-				const worn = texture(maps.noise, rest.xz.mul(1.3) as Vec2).g;
-				const horn = mix(vec3(0.05, 0.042, 0.02), vec3(0.085, 0.07, 0.03), worn).mul(float(1).sub(rings));
-				const yellow = vec3(0.46, 0.33, 0.07);
-				const shellColor = mix(mix(horn, yellow, mix(rays, marks, rim).mul(0.72)), vec3(0.012, 0.01, 0.007), seam.mul(0.85));
-				// Its skin : dark and scaly, small round yellow dots, finer on its head
-				const hide = vec2(rest.x.add(rest.y.mul(0.7)), rest.z) as Vec2;
-				const scales = dabs(hide.mul(52) as Vec2, 1, 11);
-				const dots = dabs(hide.mul(mix(float(24), float(34), smoothstep(0.5, 0.62, rest.z))) as Vec2, 0.34, 31);
-				const skinColor = mix(tint.rgb.mul(scales.mul(0.55).add(0.7)), vec3(0.5, 0.37, 0.07), smoothstep(0.4, 0.8, dots).mul(smoothstep(0.2, 0.4, tint.a)).mul(0.85));
-				return mix(skinColor, shellColor, onShell) as typeof rest;
+				const beat = far.mul(46).add(chance.mul(9));
+				const dash = smoothstep(0.5, 0.34, abs(fract(beat).sub(0.5))).mul(step(0.76, hash2(vec2(which.add(floor(beat).mul(57)), plate) as Vec2, 43)));
+				const aside = abs(fract(spoke).sub(0.5).add(chance.sub(0.5).mul(0.5))).mul((Math.PI * 2) / 44).mul(far);
+				const thin = chance.mul(0.0012).add(0.0011);
+				const flecks = smoothstep(thin, thin.mul(0.35), aside).mul(dash).mul(smoothstep(0.03, 0.055, far)).mul(smoothstep(0.008, 0.02, gap));
+				const marks = smoothstep(0.1, 0.03, abs(within.add(own.sub(0.5).mul(0.3)))).mul(smoothstep(0.88, 0.93, oval)).mul(smoothstep(0.995, 0.96, oval)).mul(0.8);
+				const straw = mix(vec3(0.5, 0.36, 0.09), vec3(0.62, 0.5, 0.2), chance);
+				const shellColor = mix(mix(mossy, straw, mix(flecks.mul(0.5), marks.mul(0.7), rim)), vec3(0.012, 0.009, 0.006), seam.mul(0.9));
+				const shellHigh = smoothstep(0, 0.035, gap).mul(0.75).add(ring.mul(ringed).mul(-0.03));
+				// Its skin : black, in small plates (marked on its limbs, all but smooth on its head), here and there a yellow dot on one
+				const lies = vec2(rest.x.add(rest.y.mul(0.7)), rest.z) as Vec2;
+				const small = smoothstep(0.5, 0.6, rest.z);
+				const hide = plated(lies.mul(46) as Vec2);
+				const lit = hash2(hide.own, 53);
+				const yellow = smoothstep(0.87, 0.91, lit).mul(smoothstep(0.42, 0.26, hide.near));
+				const plateTone = smoothstep(0, 0.35, hide.gap).mul(mix(float(0.34), float(0.16), small)).add(0.8).mul(hash2(hide.own, 54).mul(0.2).add(0.9));
+				const skinColor = mix(tint.rgb.mul(vec3(1.25, 1.1, 0.95)).mul(plateTone), vec3(0.55, 0.41, 0.09).mul(plateTone.mul(0.4).add(0.6)), yellow.mul(smoothstep(0.42, 0.48, tint.a)).mul(0.9));
+				return [mix(skinColor, shellColor, onShell) as typeof rest, mix(smoothstep(0, 0.4, hide.gap).mul(mix(float(0.16), float(0.05), small)).mul(smoothstep(0.3, 0.45, tint.a)), shellHigh, onShell) as Float];
 			},
-			0.4,
+			0.45,
 			true,
-			0.0024
+			0.0016
 		);
+		return this;
 	}
 
 	/** Where it is, where it is off to */

@@ -22,21 +22,34 @@ import {
 	Vector4
 } from 'three/webgpu';
 
-import type { WaterTitle as Title } from '#stores/pond.ts';
+import { between, ease as eased } from '#utils/math.ts';
+import { asked, feast, isChristmas, lucky } from '#utils/secrets.ts';
 
+import type { WaterTitle as Title } from '#stores/pond.ts';
+import { $find } from '#stores/secrets.ts';
+
+import { type Around, Dance } from '../garden/Dance';
+import { Glows } from '../garden/Glows';
+import { Midsummer } from '../garden/Midsummer';
 import { Renderer } from '../garden/Renderer';
-import { drawnInBackground } from '../garden/background';
+import { Slices, drawnInBackground, writtenInSlices } from '../garden/background';
 import { finestRatio, leastRatio } from '../garden/config';
 import { DUSK_TIME } from '../garden/dusk';
+import { eclipse } from '../garden/eclipse';
 import { isSmallGPU } from '../garden/gpu';
 import { Pace, remembered } from '../garden/pace';
 import type { Season } from '../garden/seasons';
 import type { Vec2 } from '../garden/shared';
+import { sky } from '../garden/sky';
 import { gardenImage, loadTiled } from '../garden/textures';
+import { cue } from '../sound/cues';
 import { type DebugInfo, debugScenes } from '../utils/debug';
 import { isHandheld } from '../utils/device';
 import { sleep } from '../utils/sleep';
+import { Fireworks } from './Fireworks';
 import { Flora } from './Flora';
+import { PadEggs } from './PadEggs';
+import { PaperBoat } from './PaperBoat';
 import { PondAir } from './PondAir';
 import { PondFauna } from './PondFauna';
 import { PondPost } from './PondPost';
@@ -45,19 +58,26 @@ import { Shadows } from './Shadows';
 import { SnowDrifts } from './SnowDrifts';
 import { WaterDepths } from './WaterDepths';
 import { WaterTitle } from './WaterTitle';
+import { Weeds } from './Weeds';
+import { Whirl } from './Whirl';
 import { depthNode, driftAt, iceAt, iceNode, iceThreshold } from './field';
-import { PondLife } from './life/PondLife';
+import { type Creatures, PondLife, shapeCreatures } from './life/PondLife';
 import {
 	MAX_HOLES,
 	POND_LOOKS,
 	type PondLook,
+	STARS,
 	TRAIL,
 	TRAIL_LIFE,
 	WATER,
 	applyLook,
+	dawnOf,
+	eclipsedOf,
+	goldenOf,
 	mixLook,
 	nightOf,
 	pu,
+	reddenedOf,
 	styled
 } from './looks';
 import { type PondMaps, createWaterMaterial, frayedIceField } from './water';
@@ -86,8 +106,31 @@ const POND_VIEW = { pitch: 60, fov: 30 };
 /** The least share of its finest it is drawn at, when the GPU can't keep up */
 const LEAST_SHARPNESS = 0.5;
 
+/** Where the moon is mirrored in the water, on the screen (-1..1) */
+const MOON = [0.56, 0.52] as const;
+
+/**
+ * A shooting star, by night : how long it takes across the screen (s), how much of its way its trail holds, how long
+ * before the first, between two (s)
+ */
+const STAR = { lasts: [1.5, 2.1], trail: 0.42, first: [25, 60], next: [70, 160] } as const;
+/** A whole shower of them, one night visit in so many, once : when (s), for how long (s), how far apart at its height (s) */
+const SHOWER = { odds: 4, after: [40, 90], lasts: 16, apart: [0.1, 0.55] } as const;
+
+/** The northern lights, some winter nights (one visit in so many) : how long they take to come, last, stay away (s) */
+const AURORA = { odds: 3, first: [5, 14], fades: 9, lasts: [55, 95], away: [40, 90] } as const;
+/** A paper boat, one visit in so many */
+const BOAT_ODDS = 4;
+
 /** A held click : after how long a plant sprouts (s), then how often, how far apart */
-const HOLD = { delay: 0.2, every: 0.22, jitter: 0.07, step: 0.12 };
+const HOLD = { jitter: 0.07, step: 0.12 };
+/**
+ * Held where it is this long (s), it throws food to the fish instead : a pinch every so often (s), so many grains in
+ * each, this far around (m), so many at most. Moved farther than this (CSS px, by then or since), it is no longer held still
+ */
+const FEED = { after: 0.45, every: 0.62, pinch: [6, 11], around: 0.1, most: 84, still: 9, since: 20 } as const;
+/** Its page asked for and waited for : its shaders written for longer at a time (ms) */
+const HURRIED_SLICE = 10;
 /** Digging the snow : how much a kick widens a hole (m), the widest it gets (a click each : held down, nothing) */
 const DIG = { step: 0.022, widest: 0.2 };
 /** As in the garden : a click, or the pointer resting `delay` (s) within `still` (m), and a few plants sprout around it */
@@ -103,7 +146,51 @@ const _ndc = new Vector2();
 const _hit = new Vector3();
 const _plane = new Plane(new Vector3(0, 1, 0), 0);
 const _focus = new Vector3();
+const _light = new Color();
 const _clear = new Color();
+
+/** What it is made of, a piece at a time : all its materials in one go would hold a slow machine's page */
+function* shapeParts(maps: PondMaps, shadows: Shadows) {
+	const title = new WaterTitle();
+	const underScene = new Scene();
+	const ripples = new Ripples((world: Vec2) =>
+		iceNode(frayedIceField(maps, world, depthNode(world)), pu.iceThreshold)
+	);
+	yield;
+	const drifts = new SnowDrifts(maps, shadows, title);
+	yield;
+	const flora = new Flora(ripples, maps, shadows, title);
+	yield* flora.shape(underScene);
+	yield;
+	const weeds = new Weeds();
+	underScene.add(weeds.mesh);
+	return { title, underScene, ripples, drifts, flora, weeds };
+}
+type Parts = ReturnType<typeof shapeParts> extends Generator<unknown, infer Made> ? Made : never;
+
+/** The sheet in the middle of the screen, if one is wholly there and leaves room around it */
+const middleSheet = (): Around | null => {
+	const [w, h] = [innerWidth, innerHeight];
+	let nearest: DOMRect | null = null;
+	let least = h * 0.42;
+	for (const element of document.querySelectorAll('[data-sheet]')) {
+		const box = element.getBoundingClientRect();
+		if (box.top < 0 || box.bottom > h || box.height < h * 0.18 || box.width > w * 0.85) continue;
+		// (a pile of them : the largest, on top)
+		const away = Math.hypot(box.x + box.width / 2 - w / 2, box.y + box.height / 2 - h / 2) - box.height * 0.2;
+		if (away >= least) continue;
+		least = away;
+		nearest = box;
+	}
+	if (!nearest) return null;
+	const { left, top, right, bottom } = nearest;
+	return [
+		[left, top],
+		[right, top],
+		[right, bottom],
+		[left, bottom]
+	];
+};
 
 /**
  * A pond seen from above, its banks never in sight : its water (the sky and the trees in it, its bottom through it),
@@ -114,24 +201,61 @@ export class Pond {
 	public readonly scene = new Scene();
 	private readonly view = { ...POND_VIEW };
 	public readonly camera = new PerspectiveCamera(this.view.fov, 1, 0.05, 60);
-	private readonly shadows: Shadows;
 	private readonly ripples: Ripples;
 	private readonly water: Mesh;
 	private readonly depths?: WaterDepths;
 	/** The page's title, written in the water */
-	private readonly title = new WaterTitle();
+	private readonly title: WaterTitle;
 	/** What lies under the water's face (the stems), drawn first from the same eye : the water shows it through itself */
-	private readonly underScene = new Scene();
+	private readonly underScene: Scene;
 	/** All that lives in the water, under its face */
 	private readonly life: PondLife;
 	private readonly under = new RenderTarget(1, 1, { type: HalfFloatType, depthTexture: new DepthTexture(1, 1) });
 	private readonly drifts: SnowDrifts;
 	private readonly flora: Flora;
+	/** Rooted in its bed */
+	private readonly weeds: Weeds;
 	private readonly fauna: PondFauna;
 	/** The frost on the lens, in winter */
 	private readonly post: PondPost;
 	/** What the air carries, by season */
 	private readonly air: PondAir;
+	/** By night, left alone, its fireflies dance */
+	private readonly dance: Dance;
+	/** The otter's flash */
+	private readonly flash = new Glows(1, 0.46, [1, 0.97, 0.9], 0.9, 0.16);
+	/** At Easter */
+	private readonly eggs: PadEggs | null = null;
+	private readonly whirl: Whirl;
+	/** (a trial : only by its address, for now) */
+	private readonly fireworks = asked('fireworks') ? new Fireworks() : null;
+	private readonly boat: PaperBoat | null = null;
+	private readonly midsummer: Midsummer | null = null;
+	private readonly aurora = {
+		may: isChristmas() || lucky('aurora', AURORA.odds),
+		on: false,
+		left: asked('aurora') ? 1 : between(...AURORA.first),
+		much: 0
+	};
+	/** The shooting stars : until the next (s), until the shower, how far into it (s ; below 0, none), the way they all fall in it */
+	private readonly heavens = {
+		wait: asked('star') ? 4 : between(...STAR.first),
+		shower: asked('shower') ? 4 : lucky('shower', SHOWER.odds) ? between(...SHOWER.after) : Infinity,
+		raining: -1,
+		side: 1
+	};
+	/** Each of them : how far along it is (0..1 ; below 0, none), how long it takes (s), how bright, its way on the screen */
+	private readonly stars = Array.from({ length: STARS }, () => ({
+		at: -1,
+		lasts: 1,
+		bright: 1,
+		from: new Vector2(),
+		to: new Vector2()
+	}));
+	/** The hour's light, as it shows now : each easing toward `sky` */
+	private readonly weather = { dawn: 0, golden: 0 };
+	/** Its first frame drawn : from then on, the light turns slowly */
+	private lit = false;
 	private width = 1;
 	private height = 1;
 	private distance = 4.5;
@@ -167,7 +291,22 @@ export class Pond {
 	private readonly leanVelocity = new Vector2();
 	private readonly leanTarget = new Vector2();
 	/** A click held down : where (screen), the next sprout */
-	private held: { x: number; y: number; next: number; sownX: number; sownZ: number } | null = null;
+	private held: {
+		x: number;
+		y: number;
+		fromX: number;
+		fromY: number;
+		/** When it began, when the next crumb falls (s), how many did */
+		since: number;
+		next: number;
+		fed: number;
+		sownX: number;
+		sownZ: number;
+		/** Not known yet ; moved : plants on its way ; still : crumbs */
+		does: 'wait' | 'sow' | 'feed';
+		/** It fell on open water */
+		wet: boolean;
+	} | null = null;
 	/** 0 day, 1 night ; the value last applied */
 	private readonly dusk = { value: 0 };
 	private applied = -1;
@@ -184,8 +323,19 @@ export class Pond {
 	private constructor(
 		private readonly renderer: Renderer,
 		maps: PondMaps,
-		modest: boolean
+		modest: boolean,
+		private readonly shadows: Shadows,
+		parts: Parts,
+		creatures: Creatures
 	) {
+		({
+			title: this.title,
+			underScene: this.underScene,
+			ripples: this.ripples,
+			drifts: this.drifts,
+			flora: this.flora,
+			weeds: this.weeds
+		} = parts);
 		renderer.toneMapping = NoToneMapping;
 		renderer.outputColorSpace = SRGBColorSpace;
 		renderer.onLost = () => this.fail();
@@ -204,12 +354,6 @@ export class Pond {
 		// forty frames a second, scrolled, its first seconds stuttering until its pace brings it down. It refines from there)
 		const coarse = (this.handheld = isHandheld());
 		this.sharpness = MathUtils.clamp(remembered('pond')?.level ?? (coarse ? 0.6 : 1), LEAST_SHARPNESS, 1);
-		// (first : the materials built after it read its map)
-		this.shadows = new Shadows();
-		this.ripples = new Ripples((world: Vec2) =>
-			iceNode(frayedIceField(maps, world, depthNode(world)), pu.iceThreshold)
-		);
-		this.drifts = new SnowDrifts(maps, this.shadows, this.title);
 		this.water = new Mesh(new PlaneGeometry(80, 80));
 		this.water.rotation.x = -Math.PI / 2;
 		this.water.frustumCulled = false;
@@ -224,7 +368,6 @@ export class Pond {
 			this.title,
 			this.depths?.target.textures
 		);
-		this.flora = new Flora(this.ripples, maps, this.shadows, this.underScene, this.title);
 		this.flora.castShadows();
 		this.fauna = new PondFauna(this.ripples, maps, this.flora, this.shadows);
 		const world = new Group();
@@ -239,8 +382,39 @@ export class Pond {
 			this.ripples,
 			this.flora,
 			this.shadows,
-			maps
+			creatures
 		);
+		this.dance = new Dance(
+			0.16,
+			0,
+			() =>
+				[...document.querySelectorAll('[data-sheet], .pond-line')].map((element) =>
+					element.getBoundingClientRect()
+				),
+			middleSheet
+		);
+		this.whirl = new Whirl(maps);
+		this.scene.add(this.whirl.mesh);
+		this.shadows.cast(this.whirl.mesh, null);
+		this.flash.mesh.visible = false;
+		this.scene.add(this.dance.mesh, this.flash.mesh);
+		this.shadows.cast(this.dance.mesh, null);
+		this.shadows.cast(this.flash.mesh, null);
+		if (feast() === 'easter') {
+			this.eggs = new PadEggs(maps);
+			this.scene.add(this.eggs.mesh);
+			this.shadows.cast(this.eggs.mesh, this.eggs.caster);
+		}
+		if (lucky('boat', BOAT_ODDS)) {
+			this.boat = new PaperBoat(maps);
+			this.scene.add(this.boat.mesh);
+			this.shadows.cast(this.boat.mesh, this.boat.caster);
+		}
+		if (feast() === 'solstice') {
+			this.midsummer = new Midsummer(0.2, 2.6, true);
+			this.scene.add(this.midsummer.mesh);
+			this.shadows.cast(this.midsummer.mesh, null);
+		}
 		this.post = new PondPost(renderer, this.scene, this.camera, maps);
 		// (they cast no shadow : too small and too quick to be seen in it)
 		this.shadows.cast(this.air.mesh, null);
@@ -283,10 +457,22 @@ export class Pond {
 			loadTiled(gardenImage('noise'), 4),
 			loadTiled(gardenImage('canopy'), 8)
 		]);
-		const pond = new Pond(renderer, { noise, canopy }, isSmallGPU(gpu.vendor));
-		pond.reducedMotion = options.reducedMotion ?? false;
-		// (its plants grown kind after kind, a task each : on a slow machine, a long task would hold the page)
+		// (its creatures shaped one after the other, its plants grown kind after kind, a task each : on a slow machine, a
+		// long task would hold the page)
 		const later = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+		const maps = { noise, canopy };
+		// (first : the materials made after it read its map)
+		const shadows = new Shadows();
+		const inTurn = async <T>(work: Generator<unknown, T>) => {
+			let made = work.next();
+			for (; !made.done; made = work.next()) await later();
+			await later();
+			return made.value;
+		};
+		const creatures = await inTurn(shapeCreatures(maps));
+		const parts = await inTurn(shapeParts(maps, shadows));
+		const pond = new Pond(renderer, maps, isSmallGPU(gpu.vendor), shadows, parts, creatures);
+		pond.reducedMotion = options.reducedMotion ?? false;
 		await later();
 		const sowing = pond.flora.sowing(season);
 		while (!sowing.next().done) await later();
@@ -342,7 +528,24 @@ export class Pond {
 		if (animate && !this.reducedMotion)
 			gsap.to(this.dusk, { value: night ? 1 : 0, duration: DUSK_TIME, ease: 'sine.inOut' });
 		else this.dusk.value = night ? 1 : 0;
-		this.fauna.setNight(night);
+		this.fauna.setNight(night || this.darkened);
+	}
+
+	/** An eclipse passing over it, a frame ago ; so dark by day that it is night to what lives there */
+	private eclipsed = false;
+	private darkened = false;
+	/** The eclipse in the water, as it goes. Whether anything of it moved */
+	private followEclipse() {
+		const { on, moon, at, dark, seen } = eclipse;
+		if (!on && !this.eclipsed) return false;
+		this.eclipsed = on;
+		pu.eclipse.value.set(at, moon ? 0 : seen, dark, moon ? seen : 0);
+		const darkened = !moon && dark > 0.55;
+		if (darkened !== this.darkened) {
+			this.darkened = darkened;
+			this.fauna.setNight(this.isNight || darkened);
+		}
+		return true;
 	}
 
 	/** The page's scroll, in screen heights */
@@ -446,6 +649,10 @@ export class Pond {
 		this.camera.rotateX(y * POND_CAMERA.parallaxTilt * 0.6);
 		this.camera.updateMatrixWorld();
 		this.water.position.set(this.camera.position.x, 0, z);
+		// (the moon, as far as it is : it keeps its place on the screen as the page scrolls)
+		_ray.setFromCamera(_ndc.set(...MOON), this.camera);
+		const { x: mx, y: my, z: mz } = _ray.ray.direction;
+		pu.moon.value.set(mx, -my, mz);
 	}
 
 	private groundAt(x: number, y: number) {
@@ -457,10 +664,12 @@ export class Pond {
 		this.pointer.set(x, y);
 		this.pointerOn = true;
 		this.leanTarget.set((x / this.width) * 2 - 1, -((y / this.height) * 2 - 1));
-		if (this.held) {
-			this.held.x = x;
-			this.held.y = y;
-		}
+		const { held } = this;
+		if (!held) return;
+		held.x = x;
+		held.y = y;
+		if (Math.hypot(x - held.fromX, y - held.fromY) > (held.does === 'feed' ? FEED.since : FEED.still))
+			held.does = 'sow';
 	}
 
 	public pointerLeave() {
@@ -473,27 +682,45 @@ export class Pond {
 
 	/**
 	 * A click : on the water a drop ; on the thin snow a kick that pushes it aside (once in a place : the ice is bare
-	 * there already) ; the drifts only take the print. Held down, plants sprout on the water ; over the ice, nothing (it
-	 * never digs on).
+	 * there already) ; the drifts only take the print. Held and moved, plants sprout on its way over the water ; held still, it feeds
+	 * the fish (`still` : it was held already) ; over the ice, nothing (it never digs on).
 	 */
-	public press(x: number, y: number) {
+	public press(x: number, y: number, still = false) {
 		if (this.reducedMotion) return;
 		const hit = this.groundAt(x, y);
-		this.held = { x, y, next: this.time + HOLD.delay, sownX: hit?.x ?? 0, sownZ: hit?.z ?? 0 };
+		this.held = {
+			x,
+			y,
+			fromX: x,
+			fromY: y,
+			since: still ? -Infinity : this.time,
+			next: 0,
+			fed: 0,
+			sownX: hit?.x ?? 0,
+			sownZ: hit?.z ?? 0,
+			does: 'wait',
+			wet: false
+		};
 		if (!hit) return;
 		const threshold = pu.iceThreshold.value;
 		if (iceAt(hit.x, hit.z, threshold) > 0.5) {
-			if (this.diggable(hit.x, hit.z)) this.dig(hit.x, hit.z);
+			const snowy = this.diggable(hit.x, hit.z);
+			cue(snowy || pu.snow.value > 0.5 ? 'snow' : 'ice', x);
+			if (snowy) this.dig(hit.x, hit.z);
 			return;
 		}
+		cue('drop', x);
 		this.ripples.push(hit.x, hit.z, 0.028, -0.0045);
 		this.fauna.startle(hit.x, hit.z);
-		this.life.startle(hit.x, hit.z);
-		this.bloom(hit.x, hit.z);
+		if (this.life.startle(hit.x, hit.z)) $find.set({ what: 'fish', x, y });
+		this.held.wet = true;
 	}
 
+	/** Let go : a mere click, a few plants grow there */
 	public release() {
+		const { held } = this;
 		this.held = null;
+		if (held?.does === 'wait' && held.wet) this.bloom(held.sownX, held.sownZ);
 	}
 
 	/** On the thin snow over the ice (the drifts only take the print) */
@@ -542,16 +769,41 @@ export class Pond {
 		this.fauna.burst(x, z, this.time);
 	}
 
-	/** Held down : a plant sprouts under the pointer now and then, on the open water (over the ice, nothing) */
-	private sprouting() {
-		const held = this.held;
-		if (!held) return;
+	/** Held still : a pinch of crumbs, then another, on the open water, between the pads */
+	private feeding() {
+		const { held } = this;
+		if (!held || held.does === 'sow' || !held.wet || this.time - held.since < FEED.after) return;
+		held.does = 'feed';
+		// (nothing sprouts there once it is let go)
+		this.rested = true;
+		if (held.fed >= FEED.most || this.time < held.next) return;
+		held.next = this.time + FEED.every * MathUtils.randFloat(0.7, 1.4);
 		const hit = this.groundAt(held.x, held.y);
 		if (!hit) return;
-		// (as in the garden : drawn along, a plant every step ; held still, one now and then)
-		const moved = Math.hypot(hit.x - held.sownX, hit.z - held.sownZ) > HOLD.step;
-		if (!moved && this.time < held.next) return;
-		held.next = this.time + HOLD.every;
+		const [hx, hz] = [hit.x, hit.z];
+		// (each pinch falls a little aside of the last, close together at its heart, a few grains farther)
+		const [px, pz] = [hx + MathUtils.randFloatSpread(0.07), hz + MathUtils.randFloatSpread(0.07)];
+		const pinch = MathUtils.randInt(...FEED.pinch);
+		for (let i = 0, thrown = 0; i < pinch * 4 && thrown < pinch; i++) {
+			const angle = Math.random() * Math.PI * 2;
+			const reach = Math.random() ** 1.3 * FEED.around * (1 + i * 0.03);
+			const x = px + Math.sin(angle) * reach;
+			const z = pz + Math.cos(angle) * reach;
+			if (iceAt(x, z, pu.iceThreshold.value) > 0.2 || this.life.taken(x, z)) continue;
+			if (this.flora.pads.some(([ax, az, size]) => Math.hypot(ax - x, az - z) < size * 1.05)) continue;
+			held.fed++;
+			thrown++;
+			this.life.feed(x, z, px, pz);
+		}
+	}
+
+	/** Held and moved : plants sprout on its way, a step apart, on the open water (over the ice, nothing) */
+	private sprouting() {
+		const held = this.held;
+		if (held?.does !== 'sow') return;
+		const hit = this.groundAt(held.x, held.y);
+		if (!hit) return;
+		if (Math.hypot(hit.x - held.sownX, hit.z - held.sownZ) < HOLD.step) return;
 		held.sownX = hit.x;
 		held.sownZ = hit.z;
 		const angle = Math.random() * Math.PI * 2;
@@ -626,6 +878,7 @@ export class Pond {
 
 	/** The pond coming to be (before it shows) : the water alone, nothing in it yet */
 	public hold() {
+		this.unfolding = null;
 		this.flora.hold();
 		this.life.hold();
 		this.fauna.hold();
@@ -636,6 +889,10 @@ export class Pond {
 	 * skaters coming in from past the edges
 	 */
 	public unfold() {
+		if (this.waiting) {
+			this.unfolding = () => this.unfold();
+			return;
+		}
 		const quick = this.reducedMotion;
 		this.flora.unfold(quick ? 0 : 0.8);
 		this.life.enter(quick ? 0 : 2.6);
@@ -644,45 +901,77 @@ export class Pond {
 
 	/**
 	 * Its shaders made beforehand, while the page is quiet : each object drawn alone where it is drawn (the scene's
-	 * target, the water's underside), then the sun's pass, the ripples, the drifts and the pass to the screen, one at a
-	 * time. Their pipelines are made off the GPU's own thread (`drawnInBackground`) : made on it, a shader compiling would
-	 * hold every frame of the garden up. The pond's first frame then makes nothing
+	 * target, the water's underside), then its shadow, one at a time. Their pipelines are made off the GPU's own thread
+	 * (`drawnInBackground`) : made on it, a shader compiling would hold every frame of the garden up.
+	 *
+	 * The water first (its face, its snow, its ripples, the pass to the screen : `afloat`), enough for the pond to open :
+	 * all of it waited for, a slow machine kept the visitor on the bare lawn for eight seconds. What lives in it is then
+	 * made as it runs, kept out of its frames until it is all there (`waiting`), and only comes up then.
+	 * `pause` : between two of them, given how long the last one held the page (ms)
 	 */
-	public async warm(whenQuiet?: () => Promise<void>) {
-		if (this.warming) return this.warming;
-		this.warming = (async () => {
-			const device = (this.renderer.backend as unknown as { device?: GPUDevice }).device;
-			const making: Promise<unknown>[] = [];
-			const make = (draw: () => void) => void making.push(drawnInBackground(this.renderer, draw));
-			const settle = async () => {
-				// (hurried : all of them being made at once, a task each, waited for together at the end)
-				if (this.hurried) return sleep(0);
-				await Promise.all(making.splice(0));
-				await device?.queue.onSubmittedWorkDone();
-				// (only while the visitor is still : a stutter as they move would be felt)
-				await whenQuiet?.();
-				await new Promise<void>((resolve) => {
-					if (window.requestIdleCallback) window.requestIdleCallback(() => resolve(), { timeout: 250 });
-					else setTimeout(resolve, 16);
-				});
+	public warm(pause?: (held: number) => Promise<void>) {
+		return (this.warming ??= this.makeAll(pause).catch((error) => {
+			console.error('[Pond] Its shaders could not be made', error);
+			this.fail();
+		}));
+	}
+
+	private async makeAll(pause?: (held: number) => Promise<void>) {
+		const device = (this.renderer.backend as unknown as { device?: GPUDevice }).device;
+		const making: Promise<unknown>[] = [];
+		let held = 0;
+		const calm = new Slices();
+		const hasty = new Slices(HURRIED_SLICE, 1);
+		// (`alone` : draws one object only, the others hidden, itself one kept out of the frames maybe. Its shaders are
+		// written a slice at a time, then it is drawn)
+		const make = async (draw: () => void, alone = true) => {
+			const drawn = () => {
+				if (alone) this.keepOut(false);
+				draw();
+				this.keepOut(true);
 			};
-			const drawn = (root: Object3D) => {
-				const list: Object3D[] = [];
-				root.traverse((object) => {
-					if ((object as Mesh).isMesh || (object as Points).isPoints || (object as Line).isLine)
-						list.push(object);
-				});
-				return list;
-			};
-			const places: [Scene, RenderTarget][] = [
-				[this.scene, this.post.target],
-				[this.underScene, this.under]
-			];
-			if (this.depths) places.push([this.depths.scene, this.depths.target]);
-			for (const [scene, target] of places) {
-				const all = drawn(scene);
-				for (const object of all) {
-					if (this.running) return;
+			if (alone) await writtenInSlices(this.renderer, drawn, this.hurried && !this.running ? hasty : calm);
+			if (this.lost) return;
+			const from = performance.now();
+			making.push(drawnInBackground(this.renderer, drawn));
+			held = performance.now() - from;
+		};
+		const settle = async () => {
+			// (hurried : all of them being made at once, a task each, waited for together at the end)
+			if (this.hurried && !this.running) return sleep(0);
+			await Promise.all(making.splice(0));
+			// (the pond there already : its frames in between)
+			if (this.running) return sleep(Math.max(16, held));
+			await device?.queue.onSubmittedWorkDone();
+			await pause?.(held);
+			await new Promise<void>((resolve) => {
+				if (window.requestIdleCallback) window.requestIdleCallback(() => resolve(), { timeout: 250 });
+				else setTimeout(resolve, 16);
+			});
+		};
+		const drawn = (root: Object3D) => {
+			const list: Object3D[] = [];
+			root.traverse((object) => {
+				if ((object as Mesh).isMesh || (object as Points).isPoints || (object as Line).isLine)
+					list.push(object);
+			});
+			return list;
+		};
+		const first = new Set<Object3D>([this.water, this.drifts.mesh, this.air.mesh]);
+		const places: [Scene, RenderTarget][] = [
+			[this.scene, this.post.target],
+			[this.underScene, this.under]
+		];
+		this.waiting = places.flatMap(([scene]) => drawn(scene)).filter((object) => !first.has(object));
+		this.keepOut(true);
+
+		const objects = async (scene: Scene, target: RenderTarget, wanted: (object: Object3D) => boolean) => {
+			const all = drawn(scene);
+			for (const object of all) {
+				if (!wanted(object)) continue;
+				if (this.lost) return;
+				// (as it draws it, then all of them as they were : its frames come in between)
+				const alone = () => {
 					const states = all.map((other) => [other, other.visible, other.frustumCulled] as const);
 					const lifted: Object3D[] = [];
 					for (let up = object.parent; up && up !== scene; up = up.parent)
@@ -692,68 +981,87 @@ export class Pond {
 						}
 					all.forEach((other) => (other.visible = other === object));
 					object.frustumCulled = false;
-					make(() => {
-						const before = this.renderer.getRenderTarget();
-						this.renderer.setRenderTarget(target);
-						this.renderer.render(scene, this.camera);
-						this.renderer.setRenderTarget(before);
-					});
+					const before = this.renderer.getRenderTarget();
+					this.renderer.setRenderTarget(target);
+					this.renderer.render(scene, this.camera);
+					this.renderer.setRenderTarget(before);
 					states.forEach(([other, visible, culled]) => {
 						other.visible = visible;
 						other.frustumCulled = culled;
 					});
 					lifted.forEach((up) => (up.visible = false));
-					await settle();
-				}
-			}
-			const priming = this.shadows.prime(this.renderer, this.scene, [this.water]);
-			for (let done = false; !done;) {
-				if (this.running) return;
-				make(() => (done = !!priming.next().done));
+				};
+				await make(alone);
 				await settle();
 			}
-			const view = this.footprint();
-			_focus.set(view.x, 0, view.z);
-			const steps = [
-				() =>
-					make(() =>
-						this.shadows.update(
-							this.renderer,
-							this.scene,
-							_focus,
-							view.extent * 1.3,
-							pu.sunDirection.value,
-							[this.water]
-						)
-					),
-				() => this.ripples.compile(this.renderer),
-				() => this.drifts.compile(this.renderer),
-				() => make(() => this.post.render())
-			];
-			for (const step of steps) {
-				if (this.running) return;
-				await step();
+		};
+		const shadowsOf = async (wanted: (object: Object3D) => boolean) => {
+			for (const draw of this.shadows.primers(this.renderer, this.scene, [this.water], wanted)) {
+				if (this.lost) return;
+				await make(draw);
 				await settle();
 			}
-			await Promise.all(making);
-		})().catch((error) => {
-			console.error('[Pond] Its shaders could not be made', error);
-			this.fail();
-		});
-		return this.warming;
+		};
+		const isFirst = (object: Object3D) => first.has(object);
+		const isAfter = (object: Object3D) => !first.has(object);
+
+		await objects(this.scene, this.post.target, isFirst);
+		if (this.depths) await objects(this.depths.scene, this.depths.target, () => true);
+		await shadowsOf(isFirst);
+		const view = this.footprint();
+		const steps = [
+			() => this.ripples.compile(this.renderer),
+			() => this.drifts.compile(this.renderer),
+			() => make(() => this.post.render(), false),
+			() => {
+				_focus.set(view.x, 0, view.z);
+				const sun = pu.sunDirection.value;
+				make(
+					() => this.shadows.update(this.renderer, this.scene, _focus, view.extent * 1.3, sun, [this.water]),
+					false
+				);
+			}
+		];
+		for (const step of steps) {
+			// (opened before all that, so long was it : its first frame has made them)
+			if (this.lost || this.running) break;
+			await step();
+			await settle();
+		}
+		await Promise.all(making.splice(0));
+		this.setAfloat();
+
+		for (const [scene, target] of places) await objects(scene, target, isAfter);
+		await shadowsOf(isAfter);
+		await Promise.all(making);
+		this.keepOut(false);
+		this.waiting = null;
+		this.unfolding?.();
+		this.unfolding = null;
+	}
+
+	/** What is not made yet, out of its frames (a frame would make it all at once, the page frozen meanwhile) */
+	private waiting: Object3D[] | null = null;
+	private keepOut(out: boolean) {
+		this.waiting?.forEach((object) => (object.layers.mask = out ? 0 : 1));
 	}
 
 	private warming: Promise<void> | null = null;
 	private hurried = false;
+	/** Its life asked for before it was made : it comes up as soon as it is */
+	private unfolding: (() => void) | null = null;
+	private setAfloat!: () => void;
+	private readonly afloat = new Promise<void>((resolve) => (this.setAfloat = resolve));
 
 	/**
-	 * Its page asked for before all its shaders were made : the rest of them without waiting for quiet, for `most` (ms)
-	 * at the longest, what was there before still moving. Started at once, its first frame made them all, the page frozen
+	 * Its page asked for before its shaders were made : those of its water without waiting for quiet, for `most` (ms) at
+	 * the longest, what was there before still moving. Started at once, its first frame made them all, the page frozen
 	 * (six seconds on an Android phone, whose half-minute of quiet had not gone by)
 	 */
 	public async hurry(most: number) {
 		this.hurried = true;
-		await Promise.race([this.warm(), sleep(most)]);
+		void this.warm();
+		await Promise.race([this.afloat, sleep(most)]);
 	}
 
 	public start() {
@@ -790,18 +1098,18 @@ export class Pond {
 		this.onLost?.();
 	}
 
-	private readonly draw = () => {
+	private readonly draw = (now?: number) => {
 		try {
-			this.frame();
+			this.frame(now);
 		} catch (error) {
 			console.error('[Pond]', error);
 			this.fail();
 		}
 	};
 
-	private frame() {
-		const now = performance.now();
-		const elapsed = (now - this.last) / 1000;
+	/** `now` : when the screen shows it, not when it is reached (that wavers by a few ms : so did all that moves) */
+	private frame(now = performance.now()) {
+		const elapsed = Math.max(0, now - this.last) / 1000;
 		if (this.halved && elapsed < 1 / 40 && !this.resized) return;
 		this.resized = false;
 		const delta = Math.min(elapsed, 0.1);
@@ -812,15 +1120,31 @@ export class Pond {
 		pu.time.value = this.time;
 
 		// The season changing, the night falling : its look, the ice setting or thawing
-		if (this.change.t < 1 || this.look !== POND_LOOKS[this.season] || this.dusk.value !== this.applied) {
+		const hidden = this.followEclipse();
+		const lit = this.fireworks?.update(delta, this.camera, this.isNight && !this.reducedMotion);
+		const turned = this.followSky(delta) || hidden || lit;
+		if (turned || this.change.t < 1 || this.look !== POND_LOOKS[this.season] || this.dusk.value !== this.applied) {
 			this.look =
 				this.change.t >= 1
 					? POND_LOOKS[this.season]
 					: mixLook(this.from, POND_LOOKS[this.season], this.change.t);
 			this.applied = this.dusk.value;
-			pu.night.value = this.dusk.value;
-			const look = styled(this.look, WATER);
-			applyLook(this.dusk.value > 0 ? mixLook(look, nightOf(look), this.dusk.value) : look);
+			const { dark, moon } = eclipse;
+			pu.moonlit.value = this.dusk.value;
+			pu.night.value = Math.max(this.dusk.value, moon ? 0 : dark * 0.86);
+			let look = styled(this.look, WATER);
+			const { dawn, golden } = this.weather;
+			if (dawn > 0) look = mixLook(look, dawnOf(look), dawn);
+			if (golden > 0) look = mixLook(look, goldenOf(look), golden);
+			if (this.dusk.value > 0) look = mixLook(look, nightOf(look), this.dusk.value);
+			if (dark > 0) look = mixLook(look, moon ? reddenedOf(look) : eclipsedOf(look), dark);
+			applyLook(look);
+			if (lit && this.fireworks) {
+				const { glow } = this.fireworks;
+				pu.skyZenith.value.add(_light.copy(glow).multiplyScalar(0.16));
+				pu.skyHorizon.value.add(_light.copy(glow).multiplyScalar(0.3));
+				pu.sunColor.value.add(_light.copy(glow).multiplyScalar(0.75));
+			}
 		}
 		pu.iceThreshold.value = this.change.freeze > 0.001 ? iceThreshold(this.change.freeze) : 2;
 		pu.snow.value = this.change.snow;
@@ -845,7 +1169,9 @@ export class Pond {
 					const speed = length / Math.max(delta, 1e-3);
 					if (length > 0.002) {
 						const steps = Math.min(10, Math.ceil(length / 0.014));
-						const strength = -0.0009 * MathUtils.clamp(speed / 1.1, 0.12, 1.5);
+						// (as much in a second whatever the screen : one of 240 images a second stirred it four times as much)
+						const share = Math.min(1, delta * 60);
+						const strength = -0.0009 * MathUtils.clamp(speed / 1.1, 0.12, 1.5) * share;
 						for (let i = 1; i <= steps; i++) {
 							const t = i / steps;
 							const x = MathUtils.lerp(this.previous.x, hit.x, t);
@@ -873,6 +1199,7 @@ export class Pond {
 			}
 		}
 		this.sprouting();
+		this.feeding();
 		// (the holes broken in the snow stay as it melts away, forgotten only once it is gone : never filled in at once)
 		if (this.holes && this.season !== 'winter' && this.change.snow < 0.001) this.clearHoles();
 		// (the holes widen to their size, smoothly)
@@ -881,17 +1208,59 @@ export class Pond {
 		for (let i = 0; i < Math.min(this.holes, MAX_HOLES); i++) slots[i].z += (this.holeSizes[i] - slots[i].z) * ease;
 
 		const view = this.footprint();
-		this.air.update(delta, view.x, view.z, this.season);
+		this.air.update(delta, view.x, view.z, this.season, this.life.afloat);
+		this.weeds.update(
+			delta,
+			this.season,
+			view,
+			this.pointerOn && this.hadPrevious && !this.reducedMotion ? this.previous : null
+		);
 		this.fauna.update(delta, this.time, this.camera);
+		const { whirl } = this;
+		whirl.update(
+			delta,
+			this.time,
+			this.pointerOn && this.hadPrevious && !this.reducedMotion ? this.previous : null,
+			this.season,
+			this.camera.aspect < 0.8
+		);
+		const { turning } = whirl;
+		turning.forEach((spin) => this.flora.whirl(spin, delta));
+		// (nothing sprouts where the pointer rests after it)
+		if (turning.length) this.rested = true;
 		this.life.update(
 			delta,
 			this.time,
 			view,
 			this.pointerOn && this.hadPrevious ? this.previous : null,
+			turning,
 			this.reducedMotion
 		);
+		this.dance.update(delta, this.camera, this.isNight && !this.reducedMotion);
+		this.eggs?.update(delta, this.flora.pads);
+		this.midsummer?.update({
+			delta,
+			time: this.time,
+			camera: this.camera,
+			night: this.isNight && !this.reducedMotion
+		});
+		// (never among the ice)
+		this.boat?.update(
+			delta,
+			this.life.surroundings,
+			this.life.afloat,
+			!this.reducedMotion && this.season !== 'winter' && pu.iceThreshold.value > 1.5
+		);
+		const { flash } = this.life;
+		this.flash.mesh.visible = !!flash;
+		if (flash) this.flash.set(0, flash.at.x, flash.at.y, flash.at.z, flash.bright ** 2 * 2.2);
+		this.fallStars(delta);
+		this.lightNorth(delta);
 		const otter = this.life.passing;
-		if (otter) this.fauna.makeWay(otter.x, otter.z);
+		if (otter) this.fauna.makeWay(otter.x, otter.z, 0.5);
+		else for (const { x, z, reach } of this.life.afloat) this.fauna.makeWay(x, z, reach + 0.16);
+		const boat = this.boat?.at;
+		if (boat) this.fauna.makeWay(boat.x, boat.z, 0.26);
 		this.flora.update(delta, this.time);
 		this.flora.look(view);
 		this.ripples.update(this.renderer, delta, view.x, view.z);
@@ -909,6 +1278,99 @@ export class Pond {
 		);
 		// (always through its pass : one set of shaders, made beforehand, whether the frost or the shore's round is on or not)
 		this.post.render();
+	}
+
+	/** Some winter nights, the northern lights come and go in the water */
+	private lightNorth(delta: number) {
+		const { aurora } = this;
+		const night = aurora.may && this.isNight && this.season === 'winter';
+		if (night && (aurora.left -= delta) < 0) {
+			aurora.on = !aurora.on;
+			const [least, most] = aurora.on ? AURORA.lasts : AURORA.away;
+			aurora.left = between(least, most);
+		}
+		const toward = night && aurora.on ? 1 : 0;
+		// (gone with the night, faster)
+		const step = delta / (night ? AURORA.fades : 1.6);
+		aurora.much = MathUtils.clamp(aurora.much + MathUtils.clamp(toward - aurora.much, -step, step), 0, 1);
+		pu.aurora.value = eased(aurora.much) * (0.86 + Math.sin(this.time * 0.23) * 0.14);
+	}
+
+	/** By night, now and then, a shooting star crosses the sky in the water ; some nights, a whole shower */
+	private fallStars(delta: number) {
+		const { heavens, stars } = this;
+		if (this.isNight && !this.reducedMotion) {
+			if (heavens.raining < 0 && (heavens.shower -= delta) < 0) {
+				heavens.shower = asked('shower') ? 8 : Infinity;
+				heavens.raining = 0;
+				heavens.wait = 0;
+				heavens.side = Math.random() < 0.5 ? -1 : 1;
+			}
+			const raining = heavens.raining >= 0;
+			if (raining && (heavens.raining += delta) > SHOWER.lasts) {
+				heavens.raining = -1;
+				heavens.wait = between(...STAR.next);
+			}
+			if ((heavens.wait -= delta) < 0) {
+				this.throwStar(raining);
+				// (a few at first, then many, then a few)
+				const height = Math.sin((Math.max(0, heavens.raining) / SHOWER.lasts) * Math.PI);
+				heavens.wait = raining
+					? between(...SHOWER.apart) * (2.4 - height * 1.6)
+					: asked('star')
+						? 5
+						: between(...STAR.next);
+			}
+		} else heavens.raining = -1;
+
+		let brightest = 0;
+		stars.forEach((star, i) => {
+			const [head, tail] = [pu.stars.array[i] as Vector4, pu.starTails.array[i] as Vector4];
+			if (star.at >= 0 && (star.at += delta / star.lasts) >= 1) star.at = -1;
+			head.w = 0;
+			if (star.at < 0 || !this.isNight) return;
+			const toward = (k: number, out: Vector4) => {
+				_ray.setFromCamera(_ndc.copy(star.from).lerp(star.to, k), this.camera);
+				const { x, y, z } = _ray.ray.direction;
+				out.set(x, -y, z, 0);
+			};
+			toward(star.at, head);
+			toward(Math.max(0, star.at - STAR.trail), tail);
+			head.w = star.bright * eased(star.at / 0.12) * eased((1 - star.at) / 0.3);
+			brightest = Math.max(brightest, head.w);
+		});
+		pu.starLight.value = brightest;
+	}
+
+	/** One more : from beyond an edge of the screen to beyond the other ; in a shower, all the same way, some burning out early */
+	private throwStar(raining: boolean) {
+		const star = this.stars.find(({ at }) => at < 0);
+		if (!star) return;
+		const side = raining ? this.heavens.side : Math.random() < 0.5 ? -1 : 1;
+		const long = raining ? between(0.5, 1) : 1;
+		const start = raining ? between(-1.5, 0.5) : -1.25;
+		star.from.set(side * start, raining ? between(0.55, 1.25) : between(0.45, 1.05));
+		star.to.set(
+			star.from.x + side * 2.7 * long,
+			star.from.y - (raining ? between(1.25, 1.45) : between(0.8, 1.5)) * long
+		);
+		star.lasts = between(...STAR.lasts) * (raining ? long * 0.85 : 1);
+		star.bright = raining ? between(0.4, 1) : 1;
+		star.at = 0;
+	}
+
+	/** The hour turning : slowly, or at once the first time. Whether anything of it moved */
+	private followSky(delta: number) {
+		let moved = false;
+		for (const key of ['dawn', 'golden'] as const) {
+			const before = this.weather[key];
+			if (before === sky[key]) continue;
+			const next = this.lit ? MathUtils.damp(before, sky[key], 1.2, delta) : sky[key];
+			this.weather[key] = Math.abs(next - sky[key]) < 1e-3 ? sky[key] : next;
+			moved = true;
+		}
+		this.lit = true;
+		return moved;
 	}
 
 	private sharpen(sharpness: number) {
@@ -945,8 +1407,12 @@ export class Pond {
 		this.drifts.dispose();
 		this.shadows.dispose();
 		this.flora.dispose();
+		this.weeds.dispose();
+		this.whirl.dispose();
 		this.fauna.dispose();
 		this.life.dispose();
+		this.boat?.dispose();
+		this.midsummer?.dispose();
 		this.water.geometry.dispose();
 		this.depths?.dispose();
 		this.renderer.dispose();

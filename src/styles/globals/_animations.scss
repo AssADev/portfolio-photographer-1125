@@ -18,3 +18,11 @@
 	overflow: visible !important;
 	clip-path: inset(-0.14em -0.1em -0.2em);
 }
+
+// How far a thin line is drawn (`drawn-rule`). Its own only : inherited, as any other, each frame of it had all that
+// the line belongs to styled anew (ten times as long)
+@property --drawn {
+	syntax: '<number>';
+	inherits: false;
+	initial-value: 1;
+}

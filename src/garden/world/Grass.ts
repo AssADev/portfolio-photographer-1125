@@ -438,7 +438,7 @@ export class Grass {
 			.mul(WIND.waveBend * 1.1)
 			.add(u.windDirection.mul(quiver.add(float(0.03).mul(u.windStrength)))) as Vec2;
 		const windBend = length(windVector);
-		const bend2 = lean.add(windVector).add(trail.xy.mul(1.7)).add(press.ba.mul(0.9));
+		const bend2 = lean.add(windVector).add(trail.xy.mul(2)).add(press.ba.mul(0.9));
 		// Never leaning over a print's edge : what bends toward it turns away ; between two (their pushes cancel), it
 		// stands up
 		const between = float(1)
@@ -516,9 +516,14 @@ export class Grass {
 		const shown = mix(mix(t, t.mul(0.5).add(0.5), opened), t.mul(0.55), under);
 		const along3 = mix(mix(root3, mid3, smoothstep(0, 0.5, shown)), tip3, smoothstep(0.45, 1.05, shown));
 		const tint = mix(float(0.78), float(1.18), tuft.r).mul(mix(float(0.9), float(1.08), clump.b));
+		// (its green never the same : bluer here, yellower there, by wide patches and from one blade to the next)
+		const hue = saturate(
+			sampleNoise(root.mul(0.023).add(0.41)).r.sub(0.32).mul(2.4).add(random(24).sub(0.5).mul(0.5))
+		);
+		const hued = mix(vec3(0.84, 1.0, 1.2), vec3(1.16, 1.03, 0.72), hue);
 		const isDry = smoothstep(0.02, 0, random(11).sub(seasonValue('dryShare', share) as Float));
 		const dried = mix(
-			along3.mul(tint),
+			along3.mul(tint).mul(hued),
 			dry3.mul(mix(float(0.75), float(1.1), random(12))),
 			isDry.mul(t.add(0.35).min(1))
 		);
@@ -526,7 +531,7 @@ export class Grass {
 			.mul(smoothstep(0.35, 1, t))
 			.mul(random(13).mul(0.6).add(0.4));
 		// (no frost or snow under a sheet : white tips bristling in its shadow read as a flicker)
-		const albedo = mix(dried, vec3(0.78, 0.84, 0.9), frost.max(snow.mul(0.75)).mul(float(1).sub(under))).mul(
+		const albedo = mix(dried, vec3(0.8, 0.9, 1.02), frost.max(snow.mul(0.75)).mul(float(1).sub(under))).mul(
 			float(1).sub(under.mul(0.3))
 		);
 
@@ -553,6 +558,7 @@ export class Grass {
 			t: Float;
 			through: Float;
 			shade: Float;
+			gust: Float;
 		};
 		const litBlade = ({
 			color,
@@ -563,14 +569,16 @@ export class Grass {
 			tangent: along,
 			t: up,
 			through,
-			shade
+			shade,
+			gust
 		}: Blade) => {
 			const toEye = normalize(cameraPosition.sub(at));
 			const lit = foliageLight(color, n, toEye, at, hidden, sun, through);
 			// Kajiya-Kay highlight : combed grass catches the light in bands
 			const half = normalize(u.sunDirection.add(toEye));
 			const strand = pow(sqrt(saturate(float(1).sub(pow(dot(along, half), 2)))), 48);
-			const sheen = u.sunColor.mul(strand.mul(0.3).mul(sun).mul(up));
+			// (and the more as a gust lays it over : the wind seen running across the lawn)
+			const sheen = u.sunColor.mul(strand.mul(gust.mul(0.55).add(0.32)).mul(sun).mul(up));
 			const grazing = pow(float(1).sub(saturate(abs(dot(n, toEye)))), 4);
 			// (not in a print's shadow : the pressed blades there would shine pale under it)
 			const silver = u.skyColor.mul(
@@ -606,7 +614,8 @@ export class Grass {
 					tangent,
 					t,
 					through: t.mul(0.55).add(0.05) as Float,
-					shade: press.g
+					shade: press.g,
+					gust: gustAmount.min(1) as Float
 				})
 			);
 			material.fragmentNode = Fn(() => output(vLit.mul(drawnAcross().drawn) as Vec3))();
@@ -620,6 +629,7 @@ export class Grass {
 		const vSunlit = varying(sunlit);
 		const vTangent = varying(tangent);
 		const vShade = varying(press.g);
+		const vGust = varying(gustAmount.min(1));
 		material.fragmentNode = Fn(() => {
 			const { rim, drawn } = drawnAcross();
 			return output(
@@ -632,7 +642,8 @@ export class Grass {
 					tangent: normalize(vTangent),
 					t: vT,
 					through: vT.mul(0.55).add(rim) as Float,
-					shade: vShade
+					shade: vShade,
+					gust: vGust
 				})
 			);
 		})();

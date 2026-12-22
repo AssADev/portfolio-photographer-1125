@@ -1,4 +1,4 @@
-import { If, agxToneMapping, clamp, dot, float, luminance, mix, smoothstep, vec3 } from 'three/tsl';
+import { If, agxToneMapping, clamp, dot, float, luminance, mix, smoothstep, sqrt, vec3 } from 'three/tsl';
 
 import { smoothstep as smoothly } from '#utils/math.ts';
 
@@ -48,10 +48,15 @@ export const glowsOf = (glows: Glows, count: number, world: Vec3, scale: number,
 			.mul(smoothstep(2.2, 0.4, squared));
 		return vec3(...FIREFLY_LIGHT).mul(glow.w.mul(falloff).mul(strength));
 	};
+	// (many gathered over one place light it little more than one : added up, they burnt the snow and the prints white)
+	const held = (total: Vec3) => {
+		const most = total.r.div(strength * 1.1);
+		return total.div(sqrt(most.mul(most).add(1))) as Vec3;
+	};
 	if (!gated) {
 		let total: Vec3 = vec3(0);
 		for (let i = 0; i < count; i++) total = total.add(one(glows.element(i) as Vec4)) as Vec3;
-		return total;
+		return held(total);
 	}
 	const total = vec3(0).toVar();
 	for (let i = 0; i < count; i++) {
@@ -60,7 +65,7 @@ export const glowsOf = (glows: Glows, count: number, world: Vec3, scale: number,
 			total.addAssign(one(glow));
 		});
 	}
-	return total as unknown as Vec3;
+	return held(total as unknown as Vec3);
 };
 
 /**
@@ -82,6 +87,9 @@ export const graded = (
 			) as Vec3)
 		: saturated;
 	const curved = mix(split, split.mul(split).mul(float(3).sub(split.mul(2))), look.curve) as Vec3;
-	const night = mix(vec3(luminance(curved)), curved, 0.82).mul(vec3(0.94, 0.98, 1.06));
+	// (the eye sees little colour by the moon : greyer and bluer, the more so in the dark ; what a firefly warms keeps its own)
+	const warm = smoothstep(0.02, 0.22, curved.r.sub(curved.b));
+	const moonlit = mix(vec3(luminance(curved)), curved, 0.62).mul(vec3(0.8, 0.95, 1.2));
+	const night = mix(moonlit, curved, warm.mul(0.75));
 	return clamp(mix(curved, night, look.night), 0, 1) as unknown as Vec3;
 };

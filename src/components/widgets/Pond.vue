@@ -17,6 +17,7 @@ import { $seamless } from '#stores/transit.ts';
 import { awaitGPU, probeGPU, recoverGPU, settleForWebGL } from '../../garden/gpu';
 import { holdPaces, releasePaces } from '../../garden/paceHold';
 import type { Season } from '../../garden/seasons';
+import { startSky } from '../../garden/sky';
 import type { Pond } from '../../pond/Pond';
 import { SHORE } from '../../pond/shore';
 
@@ -34,6 +35,7 @@ const canvasKey = ref(0);
  * shrinking never resizes it (the scene jumped by half the difference, as a page came in)
  */
 const stageHeight = () => canvas.value?.clientHeight || window.innerHeight;
+startSky();
 const garden = useStore($garden);
 const season = ref<Season>($garden.get().season);
 const night = ref($garden.get().dusk);
@@ -58,6 +60,9 @@ let giveUp: ReturnType<typeof setTimeout> | undefined;
 let shoreSeen = false;
 /** Leaving : the lawn seen spreading again from the middle (short of the corners itself, not only the pond's round) */
 let spreadSeen = false;
+/** Leaving : since when the lawn is seen whole, never having spread anew (it had not left yet : a page asked for in haste) */
+let wholeSince = 0;
+const WHOLE_LONG = 700;
 /** The round's last front and when (ms) : it is drawn a little ahead, as far as it goes until the screen shows it */
 let lastFront: { at: number; front: number } | null = null;
 
@@ -79,10 +84,34 @@ const onScroll = () => active() && (phase.value !== 'leaving' || wanted()) && fo
 const INTERACTIVE = 'button, a, input, textarea, select, label, [data-afloat]';
 /** The last press was a finger's : it answers once it is a tap (a click), never as it starts a scroll */
 let touched = false;
+/** A finger held still on the water this long (ms), moving no farther than this (CSS px) : it feeds the fish */
+const LONG_PRESS = 460;
+const LONG_PRESS_STILL = 9;
+let pressing: { timeout: ReturnType<typeof setTimeout>; x: number; y: number } | null = null;
+const letGo = () => {
+	if (pressing) clearTimeout(pressing.timeout);
+	pressing = null;
+};
+const onDrag = (event: PointerEvent) => {
+	if (!pressing || event.pointerType !== 'touch') return;
+	if (Math.hypot(event.clientX - pressing.x, event.clientY - pressing.y) > LONG_PRESS_STILL) letGo();
+};
 const onDown = (event: PointerEvent) => {
 	touched = event.pointerType === 'touch';
-	if (touched || !active()) return;
+	letGo();
+	if (!active()) return;
 	if (event.target instanceof Element && event.target.closest(INTERACTIVE)) return;
+	if (touched) {
+		const { clientX: x, clientY: y } = event;
+		const feed = () => {
+			// (no longer a tap)
+			touched = false;
+			pressing = null;
+			if (active()) pond?.press(x, y, true);
+		};
+		pressing = { timeout: setTimeout(feed, LONG_PRESS), x, y };
+		return;
+	}
 	pond?.press(event.clientX, event.clientY);
 };
 const onTap = (event: MouseEvent) => {
@@ -92,7 +121,10 @@ const onTap = (event: MouseEvent) => {
 	pond?.press(event.clientX, event.clientY);
 	pond?.release();
 };
-const onUp = () => pond?.release();
+const onUp = () => {
+	letGo();
+	pond?.release();
+};
 
 watch(
 	() => garden.value.season,
@@ -145,6 +177,7 @@ const ensure = (): Promise<Pond | null> =>
 		$pondStatus.set('ready');
 		window.addEventListener('resize', onResize);
 		window.addEventListener('pointermove', onMove, { passive: true });
+		window.addEventListener('pointermove', onDrag, { passive: true });
 		window.addEventListener('pointerdown', onDown);
 		window.addEventListener('click', onTap);
 		window.addEventListener('pointerup', onUp);
@@ -236,6 +269,8 @@ const clip = (circle: LawnCircle | null) => {
 	if (phase.value === 'leaving') {
 		if (circle.outer < corner * height) spreadSeen = true;
 		else if (spreadSeen && circle.whole) return settle('off');
+		if (!circle.whole) wholeSince = 0;
+		else if (now - (wholeSince ||= now) > WHOLE_LONG && !wanted()) return settle('off');
 	}
 	if (phase.value === 'leaving' && !shoreSeen) {
 		if (front - reach > corner) return;
@@ -245,6 +280,7 @@ const clip = (circle: LawnCircle | null) => {
 	pond.shore(mode, circle.x, circle.y, front);
 };
 
+let missing: ReturnType<typeof setTimeout> | undefined;
 const settle = (next: typeof phase.value) => {
 	clearTimeout(giveUp);
 	// (one of the two scenes alone again : their paces judge their frames again)
@@ -258,6 +294,9 @@ const settle = (next: typeof phase.value) => {
 		if ($seamless.get() === 'shore') $seamless.set(null);
 		$lawnCircle.set(null);
 		if (garden.value.pond) $garden.setKey('pond', false);
+		// (gone while a page of its own had come back meanwhile : it is there for it all the same)
+		clearTimeout(missing);
+		missing = setTimeout(() => phase.value === 'off' && wanted() && void onPage(), 500);
 	} else if (!garden.value.pond) $garden.setKey('pond', true);
 };
 
@@ -291,7 +330,11 @@ const recede = () => {
 	clearTimeout(giveUp);
 	phase.value = 'receding';
 	$garden.setKey('pond', false);
-	drawRound(pond, -1, { duration: RECEDE_DURATION, ease: 'sine.inOut', onComplete: () => settle('off') });
+	drawRound(pond, -1, {
+		duration: RECEDE_DURATION,
+		ease: 'sine.inOut',
+		onComplete: () => phase.value === 'receding' && settle('off')
+	});
 };
 
 /**
@@ -334,6 +377,9 @@ const onPage = async () => {
 	}
 	// (another of its pages came meanwhile, and opened it)
 	if (isThere()) return;
+	// (it may have been going, for a page given up for this one)
+	clearTimeout(giveUp);
+	gsap.killTweensOf(opening);
 	gsap.killTweensOf(along);
 	along.kept = along.slid = 0;
 	follow();
@@ -375,6 +421,8 @@ const onSwap = () => {
 
 /** Leaving for the home, or for a project : it stays, and withdraws from the middle as the lawn spreads there */
 const onLeaving = (event: TransitionBeforePreparationEvent) => {
+	// (to it : made ready from the click on, as the page loads, not only once it is there)
+	if (!active() && isOnPond(event.to)) void ensure().then((created) => created?.hurry(LONGEST_WAIT));
 	if (!isThere()) return;
 	if (isOnPond(event.to)) return runOn();
 	if (!isOnLawn(event.to) || reducedMotion() || garden.value.status === 'unsupported') return;
@@ -382,6 +430,7 @@ const onLeaving = (event: TransitionBeforePreparationEvent) => {
 	$lawnCircle.set(null);
 	gsap.killTweensOf(opening);
 	shoreSeen = spreadSeen = false;
+	wholeSince = 0;
 	// (the lawn spreading over it : both drawn, for a while)
 	holdPaces(10000);
 	phase.value = 'leaving';
@@ -395,12 +444,18 @@ const onLeaving = (event: TransitionBeforePreparationEvent) => {
  * Made and its shaders compiled once the lawn has grown, while nothing happens : going to its page then holds nothing
  * up (made only then, its first frames would)
  */
+/**
+ * It waits for quiet, but not for ever : before it is made (ms), then between two of its shaders (twice as long as the
+ * last one held the page : a fast machine is soon done, a slow one keeps its frames)
+ */
+const WARM_WAIT = 1500;
+const WARM_REST = 2;
 const warmUp = () => {
 	if (creating) return;
 	onceQuiet(async () => {
 		const created = await ensure();
-		if (created && phase.value === 'off') await created.warm(whenQuiet);
-	});
+		if (created && phase.value === 'off') await created.warm((held) => whenQuiet(held * WARM_REST));
+	}, WARM_WAIT);
 };
 
 watch(
@@ -431,6 +486,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
 	$garden.setKey('pond', false);
 	clearTimeout(giveUp);
+	clearTimeout(missing);
 	unwaitLoaded?.();
 	unlisten?.();
 	unlistenSeamless?.();
@@ -442,7 +498,9 @@ onBeforeUnmount(() => {
 	gsap.killTweensOf(along);
 	window.removeEventListener('scroll', onScroll);
 	window.removeEventListener('resize', onResize);
+	letGo();
 	window.removeEventListener('pointermove', onMove);
+	window.removeEventListener('pointermove', onDrag);
 	window.removeEventListener('pointerdown', onDown);
 	window.removeEventListener('click', onTap);
 	window.removeEventListener('pointerup', onUp);

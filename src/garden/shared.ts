@@ -1,6 +1,7 @@
 import {
 	Fn,
 	If,
+	cameraPosition,
 	cos,
 	dot,
 	float,
@@ -170,6 +171,20 @@ export const noise = { texture: null as unknown as Texture };
 
 export const sampleNoise = (coord: Vec2) => texture(noise.texture, coord);
 
+/** The same on the CPU, its channel `channel` (0..1), read `side` across (512 : its own texels). Null if the image can't be read */
+export const noiseReader = (side = 256) => {
+	const drawn = document.createElement('canvas');
+	drawn.width = drawn.height = side;
+	const context = drawn.getContext('2d');
+	if (!context) return null;
+	context.drawImage(noise.texture.image as ImageBitmap, 0, 0, side, side);
+	const { data } = context.getImageData(0, 0, side, side);
+	return (x: number, y: number, channel: number) => {
+		const [column, row] = [x, y].map((v) => Math.floor((v - Math.floor(v)) * side) % side);
+		return data[(row * side + column) * 4 + channel] / 255;
+	};
+};
+
 /** R crisp shadow, G soft shadow, B bare boughs (scripts/garden/canopy.mjs) */
 export const canopy = { texture: null as unknown as Texture };
 
@@ -232,6 +247,12 @@ export const lawnAt = (ground: Vec2) => {
 	);
 };
 
+/** How much of the lawn is there where the eye sees `at`, a point over it : what stands on it ends where it ends */
+export const lawnBehind = (at: Vec3) => {
+	const beyond = cameraPosition.y.div(cameraPosition.y.sub(at.y).max(0.1));
+	return lawnAt(mix(cameraPosition.xz, at.xz, beyond) as unknown as Vec2);
+};
+
 export const cellRandom = (cell: Vec2, salt: number) => {
 	const ix = uint(int(cell.x).add(65536));
 	const iz = uint(int(cell.y).add(65536));
@@ -241,6 +262,14 @@ export const cellRandom = (cell: Vec2, salt: number) => {
 			.bitXor(iz.mul(uint(19349663)))
 			.add(uint(Math.imul(salt, 83492791) >>> 0))
 	);
+};
+
+/** The same on the CPU */
+export const cellRandomAt = (x: number, z: number, salt: number) => {
+	const seed = ((Math.imul(x + 65536, 73856093) ^ Math.imul(z + 65536, 19349663)) + Math.imul(salt, 83492791)) >>> 0;
+	const state = (Math.imul(seed, 747796405) + 2891336453) >>> 0;
+	const word = Math.imul((state >>> ((state >>> 28) + 4)) ^ state, 277803737);
+	return (((word >>> 22) ^ word) >>> 0) / 2 ** 32;
 };
 
 export const RESTING = { cell: 1.9, height: 0.36 } as const;
@@ -299,8 +328,12 @@ export const dapple = (world: Vec3) => {
 	const boughs = low.b.mul(0.7).add(0.3).mul(high.b.mul(0.35).add(0.65));
 	const light = mix(leaves, boughs, u.canopyBare);
 	const drift = u.windDirection.mul(u.time.mul(0.012));
-	const clouds = smoothstep(0.3, 0.72, sampleNoise(ground.mul(0.016).add(drift.mul(1.4))).g);
-	return mix(u.canopyShade, float(1), light).mul(mix(float(0.9), float(1), clouds));
+	// (clouds passing far above, carried by the wind : the light a little lower for a while, wider than the screen, never a
+	// patch with an edge ; fainter still by moonlight and on the snow)
+	const cover = sampleNoise(ground.mul(0.022).add(drift.mul(0.8))).g;
+	const clouds = smoothstep(0.3, 0.68, cover);
+	const depth = mix(mix(float(0.78), float(0.88), u.dusk), float(0.92), u.canopyBare);
+	return mix(u.canopyShade, float(1), light).mul(mix(depth, float(1), clouds));
 };
 
 export const foliageLight = Fn(
@@ -331,7 +364,7 @@ export const foliageLight = Fn(
 		const transmitted = albedo
 			.mul(vec3(1.08, 1.15, 0.5))
 			.mul(u.sunColor)
-			.mul(forward.mul(through).mul(sunlit).mul(1.3));
+			.mul(forward.mul(through).mul(sunlit).mul(1.65));
 		return diffuse.add(transmitted);
 	}
 );
@@ -344,7 +377,7 @@ const lampAt = (world: Vec3, n: Vec3) => {
 	return vec3(1, 0.78, 0.52).mul(u.lamp.w.mul(pool).mul(facing));
 };
 
-export const glowsAt = (world: Vec3) => glowsOf(u.glows, MAX_GLOWS, world, 1, 2.6);
+export const glowsAt = (world: Vec3) => glowsOf(u.glows, MAX_GLOWS, world, 1, 3.4);
 
 export const grade = (color: Vec3) =>
 	graded(color, {

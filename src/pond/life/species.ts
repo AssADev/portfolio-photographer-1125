@@ -17,7 +17,9 @@ export const SKIN = {
 	perch: 7,
 	/** Pearl white, its fins veils */
 	pearl: 8,
-	sterlet: 9
+	sterlet: 9,
+	/** Pure gold : the one to catch */
+	golden: 10
 } as const;
 type Skin = (typeof SKIN)[keyof typeof SKIN];
 
@@ -127,6 +129,19 @@ export const SPECIES = {
 		body: [0.072, 0.44, 1.15, 0.8],
 		fins: [0.2, 0.09, 0.13, 0.12],
 		shy: 0.3
+	},
+	/** The golden fish, a single one : quick, wary, off as soon as the pointer comes near */
+	golden: {
+		length: [0.125, 0.135],
+		cruise: [0.07, 0.12],
+		depth: [0.06, 0.1],
+		shallow: 0.22,
+		turn: 2.4,
+		nimble: 3,
+		beat: [4.5, 36],
+		body: [0.125, 0.3, 0.6, 1],
+		fins: [0.44, 0.16, 0.16, 0.12],
+		shy: 1
 	}
 } satisfies Record<string, Species>;
 export type SpeciesName = keyof typeof SPECIES;

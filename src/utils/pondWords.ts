@@ -31,6 +31,10 @@ const splitLines = (words: ArrayLike<Element>) => {
 	return new SplitText(words, { type: 'lines', mask: 'lines', linesClass: 'pond-words' });
 };
 
+/** Read all at once before any is written to : one read after each written had the page laid out again for each */
+const know = (elements: ArrayLike<Element>) =>
+	Array.from(elements).forEach((element) => gsap.getProperty(element, 'x'));
+
 /**
  * Words coming on the pond : their lines rise one after the other, each from under its own foot, added to `timeline` at `at` (s) ; hidden until then
  */
@@ -42,6 +46,7 @@ export const writeWords = (
 ) => {
 	const split = splitLines(words);
 	const { lines } = split;
+	know(lines);
 	gsap.set(lines, { yPercent: AWAY, rotation: TURNED, transformOrigin });
 	timeline.to(lines, { yPercent: 0, rotation: 0, ...motion, onComplete: () => split.revert() }, at);
 	return split;
@@ -55,13 +60,13 @@ const TAG = '.partials-button';
 /** However much is written, its last line leaves this long after the first at most (s) */
 const WITHIN = 0.5;
 
-/**
- * All that is written on `root` comes, from its top to its foot : the lines of its words rise, its thin lines are drawn,
- * its tags and its buttons unroll ; added to `timeline` at `at` (s), hidden until then
- */
-export const writeOn = (timeline: gsap.core.Timeline, root: HTMLElement, at: number) => {
+/** All of it, hidden, ready to come : the lines of its words, its thin lines, its tags and its buttons */
+const compose = (timeline: gsap.core.Timeline, root: HTMLElement) => {
+	const at = 0;
 	const split = splitLines(root.querySelectorAll(WRITTEN));
 	const { lines } = split;
+	know(lines);
+	know(root.querySelectorAll(`${TAG}, ${TAG} svg, ${TAG} span`));
 	const apart = Math.min(LINE_APART, WITHIN / Math.max(lines.length, 1));
 	/** Once the lines over it have left */
 	const after = (element: Element) => {
@@ -89,9 +94,43 @@ export const writeOn = (timeline: gsap.core.Timeline, root: HTMLElement, at: num
 	return split;
 };
 
+/** What is written on each `root`, made ready before it comes in sight, for a screen this wide */
+type Written = { timeline: gsap.core.Timeline; split: SplitText; context: gsap.Context; width: number };
+const written = new WeakMap<HTMLElement, Written>();
+
+/**
+ * All that is written on `root` made ready (hidden, held still), while the page is idle : telling its lines apart takes
+ * it a few milliseconds, too much as it is scrolled. It lies level, as it is read
+ */
+export const prepareWriting = (root: HTMLElement) => {
+	if (written.has(root)) return;
+	const timeline = gsap.timeline({ paused: true });
+	let split!: SplitText;
+	const context = gsap.context(() => (split = compose(timeline, root)));
+	written.set(root, { timeline, split, context, width: innerWidth });
+};
+
+/**
+ * All that is written on `root` comes, from its top to its foot : the lines of its words rise, its thin lines are drawn,
+ * its tags and its buttons unroll ; added to `timeline` at `at` (s), hidden until then
+ */
+export const writeOn = (timeline: gsap.core.Timeline, root: HTMLElement, at: number) => {
+	// (the screen turned, or resized, since : its lines are others)
+	if (written.get(root)?.width !== innerWidth) {
+		written.get(root)?.context.revert();
+		written.delete(root);
+		prepareWriting(root);
+	}
+	const ready = written.get(root)!;
+	written.delete(root);
+	timeline.add(ready.timeline.paused(false), at);
+	return ready.split;
+};
+
 /** The same words going : their lines go on rising, each behind its own head */
 export const clearWords = (timeline: gsap.core.Timeline, words: ArrayLike<Element>, at: number) => {
 	const split = splitLines(words);
+	know(split.lines);
 	gsap.set(split.lines, { transformOrigin });
 	timeline.to(split.lines, { yPercent: -AWAY, rotation: -TURNED, ...TURNING }, at);
 	return split;

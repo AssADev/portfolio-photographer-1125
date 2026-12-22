@@ -64,12 +64,12 @@ import {
 	u
 } from '../shared';
 import { SOWN } from '../sowing';
-import { MEADOW, flowerRelief, meadowOf, paintedFlower, restingOn, standing } from './Litter';
+import { MEADOW, SPRIG_FOOT, type Span, apart, flowerRelief, lawnFlowers, meadowOf, paintedFlower, restingOn, spanOf, sprigShade, standing } from './Litter';
 import type { Prints } from './Prints';
 import type { Wind } from './Wind';
 import { atlases, cellUV, insideCell } from './atlases';
 import { createFan } from './fan';
-import { createStem, stemAt, stemColor } from './stem';
+import { bending, createStem, stemAt, stemColor } from './stem';
 
 const MAX_POLLEN = 8;
 
@@ -645,7 +645,11 @@ class Insect {
 		const glint = pow(saturate(dot(n, half)), 12)
 			.mul(sheen)
 			.mul(sunlit);
-		return light.add(albedo.mul(u.sunColor).mul(glint)) as Vec3;
+		// (scales on a wing : its colour turning a little with the eye)
+		const aside = float(1).sub(saturate(dot(n, toEye)));
+		const shift = vec3(aside.mul(9), aside.mul(9).add(2.1), aside.mul(9).add(4.2)).cos().mul(0.5).add(0.5);
+		const scales = shift.mul(u.skyColor).mul(sheen * 0.16).mul(aside.mul(1.4).add(0.15)).mul(sunlit.mul(0.7).add(0.3));
+		return light.add(albedo.mul(u.sunColor).mul(glint)).add(scales) as Vec3;
 	}
 
 	private wingMaterial() {
@@ -689,7 +693,8 @@ class Insect {
 	}
 }
 
-const offSheets = (x: number, z: number, margin: number) => {
+/** Clear of every sheet laid on the lawn, by `margin` */
+export const offSheets = (x: number, z: number, margin: number) => {
 	const rects = u.rects.array as Vector4[];
 	const more = u.rectsMore.array as Vector4[];
 	for (let i = 0; i < rects.length; i++) {
@@ -705,6 +710,9 @@ const offSheets = (x: number, z: number, margin: number) => {
 };
 
 const MAX_BLOOMS = 240;
+
+/** Kept clear of flowers sown or planted : where the clovers grow */
+const CLOVERS = 0.36;
 
 type Bloom = {
 	x: number;
@@ -722,6 +730,9 @@ type Bloom = {
 class Beds {
 	public readonly mesh: Mesh;
 	private readonly blooms: Bloom[] = [];
+	private lawn: ReturnType<typeof lawnFlowers> | null = null;
+	/** Where the clovers grow, if they do : no flower over them */
+	public clovers: { x: number; z: number } | null = null;
 	private readonly data = new Float32Array(MAX_BLOOMS * 4);
 	private readonly more = new Float32Array(MAX_BLOOMS * 4);
 	private readonly dataAttribute = new InstancedBufferAttribute(this.data, 4);
@@ -760,18 +771,37 @@ class Beds {
 		this.mesh.add(stems);
 	}
 
+	/** How far the nearest of them is from (x, z), petals and all */
+	public around(x: number, z: number) {
+		return this.blooms.reduce((nearest, bloom) => Math.min(nearest, Math.hypot(bloom.x - x, bloom.z - z) - bloom.size), 9);
+	}
+
+	/** Whether nothing of it, as the eye sees it, covers a flower sown before it nor one of the lawn's own (`lawn`) */
+	private clear(span: Span, lawn: Span[]) {
+		return (
+			lawn.every((other) => apart(span, other)) &&
+			this.blooms.every(
+				({ x, y, z, size, sheet, age, life }) => age > life - SOWN.closing || apart(span, spanOf(sheet, x, z, size, y))
+			)
+		);
+	}
+
+	private overClovers(x: number, z: number, size: number) {
+		return !!this.clovers && Math.hypot(this.clovers.x - x, this.clovers.z - z) < CLOVERS + size;
+	}
+
 	/** Five to eight flowers, each where there is room (planting again on a full bed adds nothing). `few` : three or four, sown along the pointer's way */
 	public plant(x: number, z: number, season: Season, few = false) {
 		const species = meadowOf(season);
 		const chosen = [0, 1, 2].map(() => species[Math.floor(Math.random() * species.length)]);
 		const count = few ? 3 + Math.floor(Math.random() * 2) : 5 + Math.floor(Math.random() * 4);
 		const reach = few ? 0.24 : 0.34;
-		const free = (px: number, pz: number, size: number) =>
-			this.blooms.every(
-				(bloom) =>
-					bloom.age > bloom.life - SOWN.closing ||
-					Math.hypot(bloom.x - px, bloom.z - pz) > (bloom.size + size) * 0.92
-			) && offSheets(px, pz, size + 0.2);
+		this.lawn ??= lawnFlowers();
+		const grown = this.lawn(x, z, 1.5, season);
+		const free = (px: number, pz: number, size: number, sheet: number, height: number) =>
+			this.clear(spanOf(sheet, px, pz, size, height), grown) &&
+			offSheets(px, pz, size + 0.2) &&
+			!this.overClovers(px, pz, size);
 		let planted = 0;
 		for (let i = 0; i < count; i++) {
 			// (the lawn full : the oldest closes sooner, none vanishes)
@@ -784,18 +814,19 @@ class Beds {
 			if (this.blooms.length >= MAX_BLOOMS) break;
 			const sheet = chosen[Math.floor(Math.random() ** 1.6 * chosen.length)];
 			const size = MEADOW.size[sheet] * between(0.8, 1.25);
+			const height = MEADOW.height[sheet] * between(0.7, 1);
 			let place: { x: number; z: number } | null = null;
 			for (let attempt = 0; attempt < 7 && !place; attempt++) {
 				const radius = 0.05 + Math.sqrt(i / count) * reach + attempt * 0.035;
 				const angle = i * 2.4 + Math.random() * 0.8 + attempt * 1.9;
 				const px = x + Math.cos(angle) * radius;
 				const pz = z + Math.sin(angle) * radius;
-				if (free(px, pz, size)) place = { x: px, z: pz };
+				if (free(px, pz, size, sheet, height)) place = { x: px, z: pz };
 			}
 			if (!place) continue;
 			this.blooms.push({
 				x: place.x,
-				y: MEADOW.height[sheet] * between(0.7, 1),
+				y: height,
 				z: place.z,
 				size,
 				sheet,
@@ -814,11 +845,12 @@ class Beds {
 		if (!species.length || this.blooms.length >= MAX_BLOOMS) return null;
 		const sheet = species[Math.floor(Math.random() * species.length)];
 		const size = Math.max(MEADOW.size[sheet] * between(1, 1.3), 0.11);
-		const crowded = this.blooms.some((bloom) => Math.hypot(bloom.x - x, bloom.z - z) < (bloom.size + size) * 1.1);
-		if (crowded || !offSheets(x, z, size + 0.35)) return null;
+		const height = MEADOW.height[sheet] * between(0.85, 1);
+		this.lawn ??= lawnFlowers();
+		if (!this.clear(spanOf(sheet, x, z, size, height), this.lawn(x, z, 1.5, season)) || !offSheets(x, z, size + 0.35) || this.overClovers(x, z, size)) return null;
 		const bloom: Bloom = {
 			x,
-			y: MEADOW.height[sheet] * between(0.85, 1),
+			y: height,
 			z,
 			size,
 			sheet,
@@ -885,14 +917,14 @@ class Beds {
 	}
 
 	/**
-	 * How a sown flower leans : its own tilt, the lawn's gusts (as its blades bend), a slow sway of its own, the pointer.
-	 * `sway` carries its head aside as its stem bends that way : the stem and the flower lean together
+	 * How a sown flower leans : the lawn's gusts (as its blades bend), a slow sway of its own, the pointer (`bend`). Its
+	 * head is carried aside (`sway`) and down (`lift`) as its stem bends, its face turned with it, and by its own tilt
 	 */
 	private lean(bloom: Vec4, more: Vec4) {
 		const tiltX = more.w.div(1000).floor().div(100).sub(0.5).mul(0.6);
 		const tiltZ = more.w.mod(1000).div(100).sub(0.5).mul(0.6);
 		const trail = this.trailNode.sample(fieldUV(bloom.xz as Vec2)) as unknown as Vec4;
-		const nod = this.wind
+		const bend = this.wind
 			.bendAt(bloom.xz as Vec2)
 			.mul(0.32)
 			.add(
@@ -902,10 +934,9 @@ class Beds {
 						.mul(u.windStrength)
 				)
 			)
-			.add(vec2(tiltX, tiltZ))
-			.add(trail.xy.mul(0.9)) as Vec2;
-		const sway = trail.xy.mul(0.18).add(nod.mul(bloom.y).mul(0.28)) as Vec2;
-		return { tiltX, tiltZ, nod, sway };
+			.add(trail.xy.mul(0.5)) as Vec2;
+		const { aside: sway, up: lift } = bending(bend, 0.55).at(bloom.y as Float);
+		return { bend, sway, lift, face: bending(bend.mul(1.2).add(vec2(tiltX, tiltZ)) as Vec2, 0.7) };
 	}
 
 	/** A stem under each flower lying open (none for the upright sprigs, painted whole) */
@@ -919,9 +950,9 @@ class Beds {
 		const shown = smoothstep(0.015, 0.05, size).mul(
 			float(1).sub((attribute('bloomStand', 'float') as Float).abs())
 		);
-		const { sway } = this.lean(bloom, more);
+		const { sway, lift } = this.lean(bloom, more);
 		const base = vec3(bloom.x, 0, bloom.z) as Vec3;
-		const heart = vec3(bloom.x.add(sway.x), bloom.y.sub(0.01), bloom.z.add(sway.y)) as Vec3;
+		const heart = vec3(bloom.x.add(sway.x), lift.sub(0.01), bloom.z.add(sway.y)) as Vec3;
 		const bow = vec2(sin(more.y.mul(7)), cos(more.y.mul(5))).mul(0.03) as Vec2;
 		const width = size
 			.mul(0.05)
@@ -951,29 +982,19 @@ class Beds {
 		// withdrawn either, going to another page : they leave with it, never left alone on the paper)
 		const foot = bloom.xz as Vec2;
 		const size = bloom.w.mul(smoothstep(0.12, 0.1, snowAt(foot, seasonShare(foot)))).mul(lawnAt(foot)) as Float;
-		const local = flat.mul(size);
-		const { tiltX, tiltZ, nod, sway } = this.lean(bloom, more);
+		const { bend, sway, lift, face } = this.lean(bloom, more);
 		const shape = attribute('bloomShape', 'vec2');
 		const relief = flowerRelief(ring, angle, float(0), shape.x as Float, shape.y as Float, float(0));
 		const stand = attribute('bloomStand', 'float') as Float;
 		const upright = stand.abs();
 		const unturned = vec2(sin(angle), cos(angle)).mul(ring) as Vec2;
-		const stood = standing(
-			vec3(bloom.x, 0.24, bloom.z) as Vec3,
-			unturned,
-			size,
-			nod.sub(vec2(tiltX, tiltZ).mul(0.6)) as Vec2
-		);
-		// Never stiff : its petals bend toward their tips the way it nods, more than its heart (as smooth as the nod)
-		const flex = dot(flat, nod.sub(vec2(tiltX, tiltZ)) as Vec2)
-			.mul(ring)
-			.mul(0.5)
-			.mul(size);
+		const stood = standing(vec3(bloom.x, SPRIG_FOOT, bloom.z) as Vec3, unturned, size, bend);
+		const turned = face.turn(vec3(flat.x.mul(size), relief.rise.mul(size), flat.y.mul(size)) as Vec3);
 		const world = mix(
 			vec3(
-				bloom.x.add(sway.x).add(local.x),
-				bloom.y.add(local.x.mul(nod.x)).add(local.y.mul(nod.y)).add(relief.rise.mul(size)).add(flex),
-				bloom.z.add(sway.y).add(local.y)
+				bloom.x.add(sway.x).add(turned.x),
+				lift.add(turned.y),
+				bloom.z.add(sway.y).add(turned.z)
 			),
 			stood.position,
 			upright
@@ -982,9 +1003,10 @@ class Beds {
 		const inCell = unturned.div(1.04).mul(0.5).add(0.5);
 		const vInCell = varying(vec2(inCell.x, mix(inCell.y, float(1).sub(inCell.y), step(stand, -0.5))));
 		const vSheet = varying(more.x);
-		const vNormal = varying(mix(normalize(vec3(nod.x.negate(), 1, nod.y.negate())), stood.normal, upright));
-		const vAcross = varying(mix(vec3(cos(more.y), 0, sin(more.y).negate()), vec3(1, 0, 0), upright));
-		const vAlong = varying(mix(vec3(sin(more.y), 0, cos(more.y)), vec3(0, 1, 0), upright));
+		const vShade = varying(mix(float(1), sprigShade(unturned.y.add(1) as Float), upright)) as Float;
+		const vNormal = varying(mix(face.turn(vec3(0, 1, 0) as Vec3), stood.normal, upright));
+		const vAcross = varying(mix(face.turn(vec3(cos(more.y), 0, sin(more.y).negate()) as Vec3), vec3(1, 0, 0), upright));
+		const vAlong = varying(mix(face.turn(vec3(sin(more.y), 0, cos(more.y)) as Vec3), vec3(0, 1, 0), upright));
 		material.fragmentNode = Fn(() =>
 			output(
 				paintedFlower(
@@ -995,7 +1017,7 @@ class Beds {
 					normalize(vAlong) as Vec3,
 					positionWorld as Vec3,
 					dapple(positionWorld),
-					float(1)
+					vShade
 				)
 			)
 		)();
@@ -1246,6 +1268,16 @@ export class Fauna {
 
 	public plant(x: number, z: number, few = false) {
 		this.beds.plant(x, z, this.season, few);
+	}
+
+	/** How far the nearest flower sown or planted is from (x, z) */
+	public flowersAround(x: number, z: number) {
+		return this.beds.around(x, z);
+	}
+
+	/** The clovers grow there (null : nowhere) : no flower is sown over them */
+	public keepClovers(at: { x: number; z: number } | null) {
+		this.beds.clovers = at;
 	}
 
 	/** The flowers sown or planted : apart from the insects, with the lawn as soon as it is there (`bloom` : they open) */

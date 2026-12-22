@@ -14,9 +14,6 @@ declare global {
 			story: ISbStoryData<PageContentTypes>;
 		}
 	}
-	interface Window {
-		dataLayer: any[];
-	}
 	interface ImportMetaEnv {
 		readonly PUBLIC_WEB3FORMS_ACCESS_KEY: string;
 	}

@@ -4,7 +4,6 @@ import { computed, inject, ref, useTemplateRef } from 'vue';
 
 import { animations } from '#utils/Animations.ts';
 import { nl2br } from '#utils/nl2br.ts';
-import { trackNavigationClick } from '#utils/tracking.ts';
 
 import DrawerMenu from '#components/partials/DrawerMenu.vue';
 
@@ -142,7 +141,6 @@ defineExpose({
 								:href="service.link"
 								role="menuitem"
 								:aria-current="service.active ? 'page' : undefined"
-								@click="trackNavigationClick"
 							>
 								<span>{{ service.label }}</span>
 							</a>
@@ -155,7 +153,6 @@ defineExpose({
 					:href="item.link"
 					role="menuitem"
 					:aria-current="item.active ? 'page' : undefined"
-					@click="trackNavigationClick"
 				>
 					<span>{{ item.label }}</span>
 				</a>

@@ -4,7 +4,7 @@ import type { SplitText } from 'gsap/SplitText';
 import { onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue';
 
 import { reducedMotion } from '#utils/device.ts';
-import { writeOn } from '#utils/pondWords.ts';
+import { prepareWriting, writeOn } from '#utils/pondWords.ts';
 
 import { useArrival } from '#composables/useArrival.ts';
 import PondPeg from '#storyblok/partials/pond/PondPeg.vue';
@@ -147,7 +147,12 @@ onMounted(() => {
 useArrival(
 	() => hungRefs.value ?? [],
 	() => ready,
-	land
+	land,
+	(hung) => {
+		hung.classList.add('is-level');
+		prepareWriting(hung);
+		hung.classList.remove('is-level');
+	}
 );
 onBeforeUnmount(() => {
 	observer?.disconnect();

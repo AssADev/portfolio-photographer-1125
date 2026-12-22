@@ -1,4 +1,4 @@
-import { attribute, cameraPosition, cross, float, fract, mix, normalize, pow, sin, smoothstep, vec3 } from 'three/tsl';
+import { attribute, cameraPosition, cos, cross, dot, float, fract, length, mix, normalize, pow, sin, smoothstep, vec3 } from 'three/tsl';
 import { BufferAttribute, InstancedBufferGeometry } from 'three/webgpu';
 
 import { type Float, type Vec2, type Vec3, foliageLight } from '../shared';
@@ -23,6 +23,30 @@ export function createStem(segments = 6) {
 	geometry.setIndex(index);
 	return geometry;
 }
+
+/**
+ * Bent by `bend` (which way over the ground, how much) : its foot fixed, as long as ever, an arc of a circle ; what it
+ * bears turns with its end. However hard it is pushed, it gives way up to `most` (rad) and no further
+ */
+export const bending = (bend: Vec2, most: number) => {
+	const much = length(bend).max(1e-4) as Float;
+	const angle = much.div(much.mul(much).div(most * most).add(1).sqrt()).max(1e-4) as Float;
+	const way = bend.div(much) as Vec2;
+	const [c, s] = [cos(angle), sin(angle)];
+	return {
+		/** `share` of the way along one `long` : how far aside it is there, how high */
+		at: (long: Float, share: Float = float(1)) => {
+			const [turned, radius] = [angle.mul(share), long.div(angle)];
+			return { aside: way.mul(float(1).sub(cos(turned)).mul(radius)) as Vec2, up: sin(turned).mul(radius) as Float };
+		},
+		/** What stands at its end, turned as it is */
+		turn: (v: Vec3) => {
+			const ahead = dot(v.xz, way);
+			const xz = v.xz.add(way.mul(ahead.mul(c.sub(1)).add(v.y.mul(s))));
+			return vec3(xz.x, v.y.mul(c).sub(ahead.mul(s)), xz.y) as Vec3;
+		}
+	};
+};
 
 /**
  * Where a stem's vertex lies : out of the ground upright, then bending over to its flower's heart (a curve, never a

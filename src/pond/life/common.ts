@@ -4,6 +4,7 @@ import type { Flora } from '../Flora';
 import type { Ripples } from '../Ripples';
 import { depthAt } from '../field';
 
+import type { Crumb } from './Crumbs';
 import type { Shades } from './Shades';
 import type { PondView } from './view';
 
@@ -21,6 +22,10 @@ export type Surroundings = {
 	company: { who: object; x: number; z: number }[];
 	/** Where the pointer lies on the water, if it does */
 	pointer: { x: number; z: number } | null;
+	/** The crumbs afloat */
+	crumbs: Crumb[];
+	/** The water turning on itself, here and there : where, which way (1, -1), how strong (0..1) */
+	whirls: readonly { x: number; z: number; way: number; power: number }[];
 	threshold: number;
 	time: number;
 };
@@ -47,6 +52,9 @@ export const apart = ({ view, company }: Surroundings, who: object, place: () =>
 export const backIn = (around: Surroundings, who: object, angle: number, margin: number) => apart(around, who, () => around.view.beyond(angle + between(-1.3, 1.3), margin));
 
 export const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+
+/** The water turning on itself : how fast it carries what is `far` from its middle (m/s), fastest a hand's breadth out, still at its heart */
+export const whirlPace = (far: number, power: number) => (0.08 * power * far) / (far * far + 0.01);
 
 /** The way to the deeper water ahead of (x, z), without turning back on its `heading` */
 export const deepWay = (x: number, z: number, heading: number) => {

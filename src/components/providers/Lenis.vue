@@ -44,7 +44,8 @@ const update = (time: number) => {
 
 // Attach & Detach :
 onMounted(() => {
-	gsap.ticker.add(update);
+	// (before everything else in a frame : scrolled after the animations wrote to the page, it was laid out twice)
+	gsap.ticker.add(update, false, true);
 });
 
 onUnmounted(() => {

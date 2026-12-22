@@ -7,6 +7,8 @@
 	"season-winter": "Winter",
 	"gardenDusk": "Go to dusk",
 	"gardenDay": "Back to daylight",
+	"soundOn": "Turn the sound on",
+	"soundOff": "Turn the sound off",
 	"gardenIndex": "Projects index",
 	"gardenIndexTitle": "Projects",
 	"projectBack": "Garden",
@@ -69,5 +71,9 @@
 	"serviceFor-events": "For your big days",
 	"serviceContactTitle": "A *session*?",
 	"serviceContactText": "Tell me who you are and what you dream of; we shape the session together.",
-	"formRuleMaxDate": "This date is too far ahead: check the year."
+	"formRuleMaxDate": "This date is too far ahead: check the year.",
+	"find-clover": "A four-leaf clover",
+	"find-clover-text": "You have a good eye. Keep it, it brings luck.",
+	"find-fish": "The golden fish",
+	"find-fish-text": "It hardly ever shows itself. Make a wish."
 }

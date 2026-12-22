@@ -42,7 +42,18 @@ export const SHAPES = {
 /** Rows closer together toward the tip, where the outline turns */
 const toTip = (j) => 1 - (1 - j) ** 1.55;
 
+/** The petals laid so far, seen from above : how high they lie, over a square of `SPAN` each way, in `CELLS` a side */
+const SPAN = 1.4;
+const CELLS = 640;
+/** How far over the others a petal comes to rest ; the more ruffled, the farther (× `ruffle`) */
+const REST = 0.006;
+const RUFFLED = 0.7;
+/** How softly it rises over their edges (points of its grid) */
+const ROUNDED = 4;
+
 export class Model {
+	laid = null;
+
 	position = [];
 	normal = [];
 	uv = [];
@@ -57,10 +68,12 @@ export class Model {
 	}
 
 	/** A surface from a grid of points `at(i, j)`, its normals from its neighbours */
-	grid(columns, rows, at, part, uvOf) {
+	grid(columns, rows, at, part, uvOf, settled = 0) {
 		const start = this.position.length / 3;
 		const points = [];
 		for (let j = 0; j <= rows; j++) for (let i = 0; i <= columns; i++) points.push(at(i / columns, j / rows));
+		if (settled) this.settle(points, columns, rows, settled);
+		else if (this.laid) points.forEach((point) => (point[2] += this.middle));
 		const p = (i, j) => points[clamp(j, 0, rows) * (columns + 1) + clamp(i, 0, columns)];
 		for (let j = 0; j <= rows; j++)
 			for (let i = 0; i <= columns; i++) {
@@ -80,13 +93,66 @@ export class Model {
 			}
 	}
 
+	/** How high the petals laid there have come at its middle : all that is not laid (a heart, stamens) stands on it */
+	get middle() {
+		return this.laid ? Math.max(0, this.laid[(CELLS / 2) * CELLS + CELLS / 2]) : 0;
+	}
+
+	/**
+	 * A petal laid over those already there : wherever it would pass through one, it is lifted to rest on it, the rest of
+	 * it following softly (each at its own slant, neighbours ran into each other)
+	 */
+	settle(points, columns, rows, rest) {
+		this.laid ??= new Float32Array(CELLS * CELLS).fill(-1e9);
+		const { laid } = this;
+		const wide = columns + 1;
+		const cell = (v) => ((v / SPAN) * 0.5 + 0.5) * CELLS;
+		const under = points.map(([x, y, z]) => {
+			const [a, b] = [Math.floor(cell(x) - 0.5), Math.floor(cell(y) - 0.5)];
+			let top = -1e9;
+			for (let j = b; j <= b + 1; j++) for (let i = a; i <= a + 1; i++) if (i >= 0 && j >= 0 && i < CELLS && j < CELLS) top = Math.max(top, laid[j * CELLS + i]);
+			return Math.max(0, top + rest - z);
+		});
+		// (over the edge of the one below, a rounded rise, never a step : the highest around, then their mean, as wide)
+		const around = (values, of) =>
+			values.map((_, k) => {
+				const [i, j] = [k % wide, Math.floor(k / wide)];
+				const near = [];
+				for (let b = Math.max(0, j - ROUNDED); b <= Math.min(rows, j + ROUNDED); b++)
+					for (let a = Math.max(0, i - ROUNDED); a <= Math.min(columns, i + ROUNDED); a++) near.push(values[b * wide + a]);
+				return of(near);
+			});
+		const mean = (values) => values.reduce((sum, value) => sum + value, 0) / values.length;
+		const need = around(around(under, (near) => Math.max(...near)), mean);
+		let lift = need;
+		for (let pass = 0; pass < 90; pass++) {
+			const from = lift;
+			lift = need.map((least, k) => {
+				const [i, j] = [k % wide, Math.floor(k / wide)];
+				const flat = (from[i ? k - 1 : k] + from[i < columns ? k + 1 : k] + from[j ? k - wide : k] + from[j < rows ? k + wide : k]) / 4;
+				return Math.max(least, flat * 0.985);
+			});
+		}
+		points.forEach((point, k) => (points[k] = [point[0], point[1], point[2] + lift[k]]));
+		const flat = new Float32Array(points.length * 3);
+		points.forEach(([x, y, z], k) => flat.set([cell(x), cell(y), z], k * 3));
+		const index = [];
+		for (let j = 0; j < rows; j++)
+			for (let i = 0; i < columns; i++) {
+				const k = j * wide + i;
+				index.push(k, k + 1, k + wide + 1, k, k + wide + 1, k + wide);
+			}
+		const { depth } = raster(flat, index, CELLS, false);
+		for (let k = 0; k < laid.length; k++) laid[k] = Math.max(laid[k], depth[k]);
+	}
+
 	/**
 	 * A petal from `at` toward `yaw` (0 up the sheet), `length` and `width` (half) ; it leaves at `tilt` (rad over the
 	 * sheet) and turns by `curl` up to its tip ; `cup` folds it across ; `ruffle` waves its edges ; `notch`, `teeth` cut
 	 * its tip ; `wob` its own unevenness ; `twist` turns it about itself
 	 */
 	petal(o) {
-		const { at = [0, 0, 0], yaw, length, width, tilt = 0.3, curl = 0, curlPow = 1.4, cup = 0.5, cupTip = cup, shape = 'oval', notch = 0, teeth = 0, toothed = 1.5, round = 0, ruffle = 0, waves = 2.5, wob = 0.03, twist = 0, edge = 0, seed, part, fine = 1 } = o;
+		const { at = [0, 0, 0], yaw, length, width, tilt = 0.3, curl = 0, curlPow = 1.4, cup = 0.5, cupTip = cup, shape = 'oval', notch = 0, teeth = 0, toothed = 1.5, round = 0, ruffle = 0, waves = 2.5, wob = 0.03, twist = 0, edge = 0, seed, part, fine = 1, settled = false } = o;
 		const steps = 48;
 		const line = [[0, 0, tilt]];
 		for (let i = 1; i <= steps; i++) {
@@ -103,8 +169,10 @@ export class Model {
 		const [sx, sy] = [Math.sin(yaw), Math.cos(yaw)];
 		const phase = hash2(seed, 3, 7) * 6.28;
 		const { cap = 0 } = SHAPES[shape];
-		const columns = Math.max(6, Math.round((teeth || notch ? 26 : 18) * fine));
-		const rows = Math.max(6, Math.round(22 * fine));
+		// (laid on others, it follows them closely : between points too far apart, their edges showed through)
+		const mesh = settled ? fine * 2 : fine;
+		const columns = Math.max(6, Math.round((teeth || notch ? 26 : 18) * mesh));
+		const rows = Math.max(6, Math.round(22 * mesh));
 		this.grid(
 			columns,
 			rows,
@@ -127,7 +195,8 @@ export class Model {
 				return [at[0] + sx * o + sy * lateral, at[1] + sy * o - sx * lateral, at[2] + rise + Math.cos(angle) * lift];
 			},
 			part,
-			(i, j) => [i * 2 - 1, toTip(j)]
+			(i, j) => [i * 2 - 1, toTip(j)],
+			settled ? REST + ruffle * RUFFLED : 0
 		);
 	}
 
