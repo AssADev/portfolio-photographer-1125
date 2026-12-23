@@ -634,7 +634,19 @@ export function createWaterMaterial(
 		// (its colours come weighed by their own alpha)
 		// (what cuts no letter, the weeds, the fry, passes behind them : they stay as readable)
 		const behind = float(1).sub(letter.mul(0.8));
-		const body = written.mul(float(1).sub(beneath.a.mul(behind))).add(beneath.rgb.mul(behind)) as Vec3;
+		const around = vec3(0).toVar();
+		If(pu.gleam.w.greaterThan(0.001), () => {
+			// (seen where the fish is, not on the face over it)
+			const off = length(p.sub(toEye.xz.div(max(toEye.y, 0.2)).mul(pu.gleam.z.mul(0.75))).sub(pu.gleam.xy));
+			const halo = exp(off.mul(-13))
+				.mul(0.17)
+				.add(exp(off.mul(off).mul(-260)).mul(0.1));
+			around.assign(vec3(1, 0.68, 0.06).mul(halo.mul(pu.gleam.w).mul(mix(float(1), float(0.6), pu.night))));
+		});
+		const body = written
+			.add(around)
+			.mul(float(1).sub(beneath.a.mul(behind)))
+			.add(beneath.rgb.mul(behind)) as Vec3;
 
 		// Over it : the sky, the trees, a sparkle where a ripple turns the sun toward the eye
 		const mirror = reflect(toEye.negate(), n);

@@ -7,6 +7,7 @@ import {
 	DoubleSide,
 	Float32BufferAttribute,
 	LinearFilter,
+	MathUtils,
 	Matrix4,
 	Mesh,
 	NodeMaterial,
@@ -14,10 +15,14 @@ import {
 	OneMinusSrcAlphaFactor,
 	SRGBColorSpace,
 	SrcAlphaFactor,
-	type Vector3
+	Vector3
 } from 'three/webgpu';
 
 import { lawnWriting } from '../lawnWriting';
+import { lawnWords, u } from '../shared';
+
+const _from = new Vector3();
+const _to = new Vector3();
 
 /** (nothing written yet : a shader made with it samples as the writing will) */
 const blank = () => {
@@ -43,6 +48,8 @@ export class Writing {
 	private written: CanvasTexture | null = null;
 	private readonly placeholder = new CanvasTexture(blank());
 	private version = -1;
+	/** From the screen back to the ground (each frame's `x`, `z` added) */
+	private readonly back = new Matrix4();
 	/** (the size its texture was made with : the canvas is its image, its own size changes with it) */
 	private size = '';
 
@@ -82,14 +89,46 @@ export class Writing {
 		corners.forEach(({ x, y, z }, index) => position.setXYZ(index, x, y, z));
 		position.needsUpdate = true;
 		this.view.value.copy(viewProjection);
+		this.back.copy(viewProjection).invert();
+	}
+
+	/** A point of the canvas (shares of it, from its top left) on the ground under the first screen */
+	private groundAt(across: number, down: number) {
+		const [x, y] = [across * 2 - 1, 1 - down * 2];
+		_from.set(x, y, 0).applyMatrix4(this.back);
+		_to.set(x, y, 1).applyMatrix4(this.back);
+		return _from.lerp(_to, _from.y / (_from.y - _to.y));
+	}
+
+	/** The snow thinner under the words, little by little as they come or go */
+	private bare(delta: number, there: boolean) {
+		if (there)
+			lawnWords.forEach(({ value: at }, i) => {
+				const word = lawnWriting.words[i];
+				if (!word) {
+					at.set(0, -1000, 1, 1);
+					return;
+				}
+				// (its letters stand a little lower than their own box)
+				const [left, box, width, height] = word;
+				const top = box + height * 0.22;
+				const { x, z } = this.groundAt(left, top + height / 2);
+				const right = this.groundAt(left + width, top + height / 2).x;
+				const [far, near] = [top, top + height].map((down) => this.groundAt(left + width / 2, down).z);
+				const { x: startX, z: startZ } = this.mesh.position;
+				at.set((x + right) / 2 + startX, z + startZ, (right - x) * 0.62, (near - far) * 0.72);
+			});
+		u.wordsBare.value = MathUtils.damp(u.wordsBare.value, there ? 1 : 0, 2.4, delta);
+		if (!there && u.wordsBare.value < 0.002) u.wordsBare.value = 0;
 	}
 
 	/** Each frame : where the first screen lies (`x`, `z`), and whether there is a lawn path to write on */
-	public update(x: number, z: number, free: boolean) {
+	public update(delta: number, x: number, z: number, free: boolean) {
 		const { canvas, version } = lawnWriting;
 		this.mesh.visible = free && !!canvas;
+		if (canvas) this.mesh.position.set(x, 0, z);
+		this.bare(delta, this.mesh.visible && lawnWriting.words.length > 0);
 		if (!canvas) return;
-		this.mesh.position.set(x, 0, z);
 		const size = `${canvas.width}×${canvas.height}`;
 		if (canvas !== this.canvas || size !== this.size) {
 			this.size = size;

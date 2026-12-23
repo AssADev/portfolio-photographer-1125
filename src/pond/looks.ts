@@ -111,6 +111,8 @@ export const pu = {
 		'vec4'
 	),
 	holeCount: uniform(0),
+	/** The light round the golden fish : x, z, how deep, how much of it (0 : no such fish) */
+	gleam: uniform(new Vector4()),
 	/** Pond skaters : x, z, heading, how much it presses (0 away) */
 	striders: uniformArray(
 		Array.from({ length: MAX_STRIDERS }, () => new Vector4()),

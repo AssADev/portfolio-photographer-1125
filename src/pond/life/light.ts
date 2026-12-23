@@ -120,6 +120,30 @@ export const underWater = (maps: PondMaps, albedo: Vec3, n: Vec3, depthHere: Flo
 	};
 };
 
+/**
+ * Gold under the water, polished : a mirror more than a colour. Deep amber where it turns to the dark, bright where the
+ * sky is in it, all but white where the sun is ; by night the moon's light in it, warm still. `flash` : where it glitters
+ */
+export const gilded = (n: Vec3, depthHere: Float, flash: Float) => {
+	const toEye = normalize(cameraPosition.sub(positionWorld));
+	const mirror = reflect(toEye.negate(), n);
+	const toLight = dot(mirror, pu.sunDirection).mul(0.5).add(0.5);
+	const up = saturate(mirror.y);
+	// (two bands of sky along it, the dark of the banks between them : what tells metal from paint)
+	const sky = smoothstep(0.5, 0.98, up);
+	const second = smoothstep(0.5, 0.62, toLight).mul(smoothstep(0.86, 0.72, toLight));
+	const seen = sky.mul(0.62).add(second.mul(0.5));
+	const tone = mix(
+		mix(vec3(0.2, 0.06, 0.001), vec3(1.25, 0.62, 0.004), smoothstep(0.02, 0.5, seen)),
+		vec3(2.2, 1.45, 0.2),
+		smoothstep(0.45, 1.05, seen)
+	);
+	const hot = pow(saturate(toLight), 26).mul(1.1).add(flash.mul(3.4));
+	const light = mix(float(1), float(0.62), pu.night);
+	const veil = exp(max(depthHere, 0).mul(-1.6));
+	return tone.mul(light).add(vec3(1.4, 1.05, 0.42).mul(hot).mul(mix(float(1), float(0.8), pu.night))).mul(veil) as Vec3;
+};
+
 /** A creature out of the water : in the open light, wet, the sky mirrored at its edges */
 export const overWater = (maps: PondMaps, albedo: Vec3, n: Vec3, sheen: Float) => {
 	const toEye = normalize(cameraPosition.sub(positionWorld));

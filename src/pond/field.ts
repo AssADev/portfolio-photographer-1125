@@ -1,4 +1,4 @@
-import { clamp, float, sin, smoothstep } from 'three/tsl';
+import { clamp, dot, exp, float, sin, smoothstep, vec2 } from 'three/tsl';
 import { MathUtils } from 'three/webgpu';
 
 import type { Float, Vec2 } from '../garden/shared';
@@ -27,6 +27,15 @@ const ICE: Wave[] = [
 	[0.16, 1.7, 1.2, 0.7],
 	[0.09, 3.3, -2.1, 1.9],
 	[0.05, 6.1, 4.7, 0.4]
+];
+
+/**
+ * Less of it where a page's name is written, at the pond's start (his under his portrait, a service's higher up) : some
+ * ice left there, hardly any snow to lose it in
+ */
+const NAMES = [
+	{ x: 0.45, z: -0.05, wide: 1.05, high: 0.5, less: 0.24 },
+	{ x: 0.5, z: -0.62, wide: 0.55, high: 0.3, less: 0.17 }
 ];
 
 const sum = (waves: Wave[], x: number, z: number) =>
@@ -58,11 +67,20 @@ export const depthNode = (p: Vec2) => {
 export const iceThreshold = (freeze: number) => MathUtils.lerp(1.56, 0.68, freeze);
 
 function iceFieldAt(x: number, z: number) {
-	return 0.5 + sum(ICE, x, z) + (0.5 - depthAt(x, z)) * 0.45;
+	const names = NAMES.reduce(
+		(total, at) => total + at.less * Math.exp(-(((x - at.x) / at.wide) ** 2) - ((z - at.z) / at.high) ** 2),
+		0
+	);
+	return 0.5 + sum(ICE, x, z) + (0.5 - depthAt(x, z)) * 0.45 - names;
 }
 
-export const iceFieldNode = (p: Vec2, depth: Float) =>
-	sumNode(ICE, p).add(0.5).add(float(0.5).sub(depth).mul(0.45)) as Float;
+export const iceFieldNode = (p: Vec2, depth: Float) => {
+	const names = NAMES.map(({ x, z, wide, high, less }) => {
+		const off = p.sub(vec2(x, z)).div(vec2(wide, high));
+		return exp(dot(off, off).negate()).mul(less) as Float;
+	}).reduce((total, each) => total.add(each) as Float);
+	return sumNode(ICE, p).add(0.5).add(float(0.5).sub(depth).mul(0.45)).sub(names) as Float;
+};
 
 /** 0 open water, 1 ice ; a thin margin where it is still setting */
 export function iceAt(x: number, z: number, threshold: number) {

@@ -1611,7 +1611,7 @@ export class Garden {
 			this.options.onHover?.(hovered);
 		}
 		this.layLawn();
-		this.writing.update(this.prints.start.x, this.prints.start.y, this.prints.free);
+		this.writing.update(delta, this.prints.start.x, this.prints.start.y, this.prints.free);
 		this.options.onFrame?.(this.quads);
 
 		// (a project's page over it : its band blurred, in the depth of field)

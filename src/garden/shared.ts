@@ -4,6 +4,7 @@ import {
 	cameraPosition,
 	cos,
 	dot,
+	exp,
 	float,
 	floor,
 	hash,
@@ -96,6 +97,9 @@ export const u = {
 	),
 	/** How many of them are there (the first ones) */
 	rectCount: uniform(0, 'int'),
+
+	/** How much of the snow is off the words written on the lawn (`lawnWords`) */
+	wordsBare: uniform(0),
 
 	lamp: uniform(new Vector4(0, 2, 0, 0)),
 
@@ -225,11 +229,28 @@ export const seasonValue = <K extends SeasonKey>(key: K, share: Float) => {
 		: Float;
 };
 
+/**
+ * The words written on the lawn : centre (x, z), half sizes. (Never an array : one more buffer in the vertices of all
+ * that asks for the snow, more than a GPU gives them)
+ */
+export const lawnWords = [uniform(new Vector4(0, 0, 1, 1)), uniform(new Vector4(0, 0, 1, 1))];
+/** How far the drifts come down under the words written on the lawn */
+const WORDS_BARE = 0.5;
+
 export const snowAt = (ground: Vec2, share: Float) => {
 	const drifts = sampleNoise(ground.mul(0.075).add(vec2(0.31, 0.77)))
 		.g.mul(0.72)
 		.add(sampleNoise(ground.mul(0.29)).r.mul(0.28));
-	return (seasonValue('snow', share) as Float).mul(smoothstep(0.4, 0.62, drifts));
+	// (thinner where words are written, white on white : what is left of it lies in patches, its edges as everywhere)
+	const written = lawnWords
+		.map((word) => {
+			const off = ground.sub(word.xy).div(word.zw);
+			return exp(dot(off, off).negate()) as Float;
+		})
+		.reduce((most, each) => max(most, each) as Float);
+	return (seasonValue('snow', share) as Float).mul(
+		smoothstep(0.4, 0.62, drifts.sub(written.mul(u.wordsBare).mul(WORDS_BARE)))
+	);
 };
 
 export const GROWTH_BAND = 0.42;

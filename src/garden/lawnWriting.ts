@@ -5,5 +5,7 @@
  */
 export const lawnWriting = {
 	canvas: null as HTMLCanvasElement | null,
-	version: 0
+	version: 0,
+	/** Where its words lie on it : left, top, width, height (shares of it) */
+	words: [] as [number, number, number, number][]
 };

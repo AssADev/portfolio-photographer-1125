@@ -3,7 +3,7 @@ import gsap from 'gsap';
 import { onBeforeUnmount, useTemplateRef, watch } from 'vue';
 
 import { reducedMotion } from '#utils/device.ts';
-import { letterPainter } from '#utils/paintLetters.ts';
+import { letterPainter, offsetIn } from '#utils/paintLetters.ts';
 import type { TextRun } from '#utils/richTextRuns.ts';
 
 import { lawnWriting } from '../../../garden/lawnWriting';
@@ -27,6 +27,15 @@ const letters = () => rootRef.value?.querySelectorAll<HTMLElement>('.links-name-
 let painter: ReturnType<typeof letterPainter> | null = null;
 const paint = () => {
 	if (!painter?.paint()) return;
+	const frame = rootRef.value?.offsetParent;
+	if (frame instanceof HTMLElement) {
+		const { offsetWidth: wide, offsetHeight: high } = frame;
+		const shown = rootRef.value?.querySelectorAll<HTMLElement>('.links-name-word') ?? [];
+		lawnWriting.words = [...shown].map((word) => {
+			const [x, y] = offsetIn(word, frame);
+			return [x / wide, y / high, word.offsetWidth / wide, word.offsetHeight / high];
+		});
+	}
 	lawnWriting.canvas = painter.canvas;
 	lawnWriting.version++;
 };

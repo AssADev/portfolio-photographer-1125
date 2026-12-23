@@ -40,7 +40,7 @@ import { hash2, type PondMaps } from '../water';
 
 import type { Crumb } from './Crumbs';
 import { DIVE, type Surroundings, apart, backIn, deepWay, wrapAngle } from './common';
-import { underWater, veiled } from './light';
+import { gilded, underWater, veiled } from './light';
 import { paperGeometry, paperMaterial, partSheets, turnPage } from './PaperFish';
 import { ROSTER, SKIN, SPECIES, type Species, type SpeciesName } from './species';
 
@@ -597,6 +597,12 @@ export class Fishes {
 			this.finnings.setXYZW(i, ...fins);
 			shades.lay(fish.x, fish.z, fish.depth, fish.heading, fish.length * 0.5, fish.length * body[0] * 0.9, threshold);
 		});
+		// (the light the golden one throws back into the water around it, less and less as it goes down)
+		const gold = this.paper ? null : this.fish.find(({ name }) => name === 'golden');
+		// (from the middle of its body, behind its shoulders)
+		const back = gold ? gold.length * 0.22 : 0;
+		if (gold) pu.gleam.value.set(gold.x - Math.sin(gold.heading) * back, gold.z - Math.cos(gold.heading) * back, gold.depth, Math.max(0, 1 - gold.depth * 2.5));
+		else pu.gleam.value.w = 0;
 		this.geometry.instanceCount = this.fish.length;
 		this.mesh.visible = this.fish.length > 0;
 		for (const attribute of [this.bodies, this.motions, this.shapes, this.finnings, this.poses]) attribute.needsUpdate = true;
@@ -816,10 +822,9 @@ export class Fishes {
 					metal.assign(1.2);
 				})
 				.ElseIf(is(SKIN.golden), () => {
-					// (bright to its fins' tips, a light of its own, a gleam running down it now and then)
-					const gleam = smoothstep(0.86, 1, sin(vU.mul(3).sub(pu.time.mul(1.7))));
-					coat.assign(vec3(1.5, 0.86, 0.12).mul(second.mul(0.2).add(0.95)).mul(gleam.mul(0.9).add(1)));
-					finTone.assign(vec3(1.5, 0.92, 0.3));
+					// (bright to its fins' tips ; its body, of metal, is lit apart, below)
+					coat.assign(vec3(1.5, 0.86, 0.12));
+					finTone.assign(vec3(1.8, 0.8, 0.05));
 					finOwn.assign(0.3);
 					veil.assign(0.75);
 					metal.assign(2.6);
@@ -876,6 +881,19 @@ export class Fishes {
 			// Lit under the water ; a sheen on its scales, caught one by one, never one smooth gloss
 			const gloss = metal.mul(float(1).sub(fin)).mul(shimmer.mul(1.6).add(0.65)).mul(float(1).sub(under.mul(scaled).mul(0.7))) as Float;
 			const lit = underWater(this.maps, albedo, n, vDepth as Float, gloss);
+			const color = lit.color.toVar();
+			If(is(SKIN.golden), () => {
+				// (a gleam running down it now and then ; a point flashing here, then there, as it swims : a few at a time)
+				const gleam = smoothstep(0.93, 1, sin(vU.mul(2.6).sub(pu.time.mul(1.5)))).mul(spine);
+				const spots = vec2(vU.mul(13), vA.div(6.2832).mul(14)) as Vec2;
+				const spot = floor(spots) as Vec2;
+				const middle = vec2(hash2(spot, 51), hash2(spot, 52)).mul(0.5).add(0.25);
+				const turn = sin(pu.time.mul(hash2(spot, 53).mul(1.6).add(1.3)).add(hash2(spot, 54).mul(40)));
+				const point = smoothstep(0.42, 0.05, length(fract(spots).sub(middle))).mul(smoothstep(0.93, 1, turn));
+				const flash = gleam.mul(0.2).add(point).mul(float(1).sub(eye));
+				const gold = gilded(n, vDepth as Float, flash as Float).mul(worn.mul(scaled).mul(1.2).add(1));
+				color.assign(mix(mix(gold, iris.mul(0.6), eye), color.mul(0.7).add(gold.mul(0.5)), fin));
+			});
 			// (its fins thin and veiled, fading out at their edges ; its outline lost into the water : turned away from the eye,
 			// the body thins out)
 			// (between its rays the membrane is thinner, the more the nearer its ragged edge)
@@ -886,7 +904,7 @@ export class Fishes {
 			If(seen.lessThan(0.01), () => {
 				Discard();
 			});
-			return vec4(lit.color, seen);
+			return vec4(color, seen);
 		})();
 		return material;
 	}

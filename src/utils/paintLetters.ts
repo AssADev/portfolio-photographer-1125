@@ -19,7 +19,7 @@ const shadowsOf = (value: string) =>
 				.reverse();
 
 /** Where `element` lies in `frame` (px), from their offsets : what transforms `frame` itself does not count */
-const offsetIn = (element: HTMLElement, frame: HTMLElement) => {
+export const offsetIn = (element: HTMLElement, frame: HTMLElement) => {
 	let [x, y] = [0, 0];
 	for (let at: HTMLElement | null = element; at && at !== frame; at = at.offsetParent as HTMLElement | null) {
 		x += at.offsetLeft;

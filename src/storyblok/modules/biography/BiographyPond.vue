@@ -210,7 +210,7 @@ const parting = computed(() => {
 
 <template>
 	<div ref="root" class="biography-pond" :class="{ 'is-dry': dry, 'is-plain-water': plainWater }">
-		<section class="biography-scene is-hero" data-scene>
+		<section class="biography-scene is-hero" data-scene="scrolls">
 			<div class="biography-title-frame">
 				<h1 class="biography-title is-name" data-title>{{ identity }}</h1>
 			</div>
@@ -404,7 +404,7 @@ const parting = computed(() => {
 	height: calc(var(--height) * 1svh);
 
 	&.is-hero {
-		--height: 152;
+		--height: 110;
 	}
 
 	&.is-signature {
@@ -423,8 +423,11 @@ const parting = computed(() => {
 	padding-inline: 4vw;
 	pointer-events: none;
 
-	// (his name under his portrait, whole : its first letters behind it, it could hardly be read)
+	// (his name under his portrait, whole : its first letters behind it, it could hardly be read. It goes by with the page,
+	// as its label does : held there, the label passed over it)
 	.is-hero & {
+		position: relative;
+
 		@include mq($from: tablet) {
 			padding-top: 17svh;
 		}
@@ -711,7 +714,7 @@ const parting = computed(() => {
 
 	// (the first screen : the portrait over his name, the label under it)
 	.is-hero {
-		height: 150svh;
+		height: 116svh;
 		padding: 0;
 
 		.biography-things {
