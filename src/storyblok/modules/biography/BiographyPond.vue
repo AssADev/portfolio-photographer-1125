@@ -423,6 +423,19 @@ const parting = computed(() => {
 	padding-inline: 4vw;
 	pointer-events: none;
 
+	// (the water has its words : unseen, but read out. Only see-through letters, each of these kept a layer as large as the
+	// screen, two hundred megabytes in all on a phone)
+	opacity: 0;
+
+	.is-dry &,
+	.is-plain-water & {
+		opacity: 1;
+	}
+
+	@media (scripting: none) {
+		opacity: 1;
+	}
+
 	// (his name under his portrait, whole : its first letters behind it, it could hardly be read. It goes by with the page,
 	// as its label does : held there, the label passed over it)
 	.is-hero & {

@@ -196,7 +196,10 @@ const sliding = (progress: number, from: number, to: number) => {
 
 export const SURROUNDINGS_START = Math.min(STAGES.under[0], STAGES.note[0]) * ARRIVAL;
 
-/** In sRGB, with mips, already the right way up */
+/**
+ * In sRGB, with mips, already the right way up. Once on the GPU, its picture is let go of (as `loadAtlas` does : those
+ * along the path, kept decoded too, took a phone a hundred and fifty megabytes)
+ */
 const photoTexture = (bitmap: ImageBitmap | HTMLCanvasElement, anisotropy: number) => {
 	const texture = new Texture(bitmap as unknown as HTMLImageElement);
 	texture.colorSpace = SRGBColorSpace;
@@ -205,6 +208,9 @@ const photoTexture = (bitmap: ImageBitmap | HTMLCanvasElement, anisotropy: numbe
 	texture.minFilter = LinearMipmapLinearFilter;
 	texture.anisotropy = anisotropy;
 	texture.needsUpdate = true;
+	// (a picture closed has no size left)
+	texture.userData.pixels = bitmap.width * bitmap.height;
+	texture.onUpdate = () => (bitmap as Partial<ImageBitmap>).close?.();
 	return texture;
 };
 
@@ -285,8 +291,7 @@ class Extra {
 	}
 
 	public get pixels() {
-		const image = this.photo?.image as { width: number; height: number } | undefined;
-		return image ? image.width * image.height : 0;
+		return (this.photo?.userData.pixels as number | undefined) ?? 0;
 	}
 
 	public unload() {
@@ -444,8 +449,8 @@ class Print {
 	}
 
 	public pixels() {
-		const image = this.photo?.image as { width: number; height: number } | undefined;
-		return [image ? image.width * image.height : 0, ...this.extras.map((extra) => extra.pixels)].filter(Boolean);
+		const own = (this.photo?.userData.pixels as number | undefined) ?? 0;
+		return [own, ...this.extras.map((extra) => extra.pixels)].filter(Boolean);
 	}
 
 	public unload() {
