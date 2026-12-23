@@ -36,6 +36,9 @@ import {
 import { FIELD } from '../config';
 import { MAX_RECTS, type Vec2, type Vec4, fieldInside, u } from '../shared';
 
+/** How dark the sheets' shadow is on the lawn, one lying there */
+const SHADE = 0.58;
+
 const MAX_IMPULSES = 4;
 /** How many may weigh on the grass at once (a family of hedgehogs, two each, a robin) */
 const MAX_WEIGHTS = 10;
@@ -337,7 +340,9 @@ export class Field {
 		return Fn(() => {
 			const ground = this.ground();
 			const flat = float(0).toVar();
-			const light = float(1).toVar();
+			// (what the sheets' shadows leave open, and how closely one touches the ground)
+			const open = float(1).toVar();
+			const touch = float(0).toVar();
 			const push = vec2(0).toVar();
 			const near = float(0).toVar();
 			const second = float(0).toVar();
@@ -399,7 +404,7 @@ export class Field {
 					dot(shadowOffset, vec2(more.x, more.y)),
 					dot(shadowOffset, vec2(more.y.negate(), more.x))
 				);
-				const soft = lift.mul(0.24).add(0.06);
+				const soft = lift.mul(0.24).add(0.1);
 				const sx = smoothstep(soft.negate(), soft, rect.z.sub(abs(shadowLocal.x)));
 				const sz = smoothstep(soft.negate(), soft, rect.w.sub(abs(shadowLocal.y)));
 				const shade = sx.mul(sz).mul(more.w).mul(present.select(1, 0));
@@ -408,8 +413,10 @@ export class Field {
 					.mul(float(1).sub(lift.mul(2)).clamp(0, 1))
 					.mul(more.w)
 					.mul(present.select(1, 0));
-				light.assign(light.mul(float(1).sub(contact.mul(contact).mul(0.5))));
-				light.assign(light.mul(float(1).sub(shade.mul(mix(float(0.58), float(0.44), lift)))));
+				touch.assign(max(touch, contact));
+				// (a pile casts one shadow : each sheet's darkening the others', it came out in overlapping squares, bare on the
+				// snow)
+				open.assign(open.mul(float(1).sub(shade.mul(mix(float(1), float(0.44 / SHADE), lift)))));
 			});
 
 			// Between two sheets apart the blades stand up ; sheets on one another push the same way
@@ -420,6 +427,9 @@ export class Field {
 				const { band, away } = edgeOf(i);
 				second.assign(max(second, band.mul(dot(away, push).negate().mul(1.6).clamp(0, 1))));
 			});
+			const light = float(1)
+				.sub(open.oneMinus().mul(SHADE))
+				.mul(float(1).sub(touch.mul(touch).mul(0.5)));
 			const strength = near.mul(float(1).sub(second.div(near.max(1e-3)).min(1)));
 			return vec4(near.add(flat), light, push.mul(strength));
 		})();

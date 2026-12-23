@@ -25,6 +25,7 @@ import type { GardenSecrets } from './Secrets';
 import type { Visitor } from './Visitor';
 import { Slices, drawnInBackground, nextFrame, writtenInSlices } from './background';
 import {
+	AHEAD_RATIO,
 	CAMERA,
 	FIELD,
 	PATH,
@@ -36,9 +37,9 @@ import {
 	meadowRadius
 } from './config';
 import { DUSK_TIME } from './dusk';
-import { isSmallGPU } from './gpu';
+import { isShaken, isSmallGPU } from './gpu';
 import { type GardenItem, dwell } from './layout';
-import { Pace } from './pace';
+import { Pace, remembered } from './pace';
 import { Post } from './post/Post';
 import { insideQuad } from './quad';
 import { SEASON_LOOKS, SPECIES, type Season, type SeasonLook, airWeights, mixLooks } from './seasons';
@@ -75,6 +76,8 @@ type GardenOptions = {
 	/** A small GPU starts with less */
 	gpu?: { vendor: string; architecture: string };
 	reducedMotion?: boolean;
+	/** Made ahead, unseen : small until it first shows */
+	ahead?: boolean;
 	season: Season;
 	/** The print it opens on, if known : its shaders made with the others, not as it first shows (one : all of them, it opened a second later) */
 	front?: GardenItem;
@@ -219,7 +222,7 @@ const detectQuality = (gpu?: GardenOptions['gpu']): Quality => {
 	const cores = navigator.hardwareConcurrency ?? 4;
 	// (saveData : a device sparing itself)
 	const sparing = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData === true;
-	if (coarse || sparing || cores < 6 || (gpu && isSmallGPU(gpu.vendor))) return 'low';
+	if (coarse || sparing || cores < 6 || isShaken() || (gpu && isSmallGPU(gpu.vendor, gpu.architecture))) return 'low';
 	return 'high';
 };
 
@@ -291,6 +294,9 @@ export class Garden {
 	/** Its frame rate kept : its pixel ratio, then its blades */
 	private readonly pace: Pace;
 	private proven = false;
+	private readonly kept = remembered('garden')?.level ?? Infinity;
+	/** Never shown yet (`AHEAD_RATIO`) */
+	private ahead: boolean;
 	/** A small GPU (`isSmallGPU`) : its grass plainer, its first frames at their least */
 	private readonly modest: boolean;
 	private readonly airWeights: Record<string, number> = {};
@@ -347,8 +353,9 @@ export class Garden {
 		// (by WebGL its blades are sorted by the processor : fewer of them)
 		this.quality = options.quality ?? (renderer.webgl ? 'low' : detectQuality(options.gpu));
 		this.reducedMotion = options.reducedMotion ?? false;
-		this.modest = this.quality === 'low' && isSmallGPU(options.gpu?.vendor);
+		this.modest = this.quality === 'low' && isSmallGPU(options.gpu?.vendor, options.gpu?.architecture);
 		const settings = QUALITY_SETTINGS[this.quality];
+		this.ahead = !!options.ahead;
 		this.maxPixelRatio = finestRatio(settings.pixelRatio);
 		this.pixelRatio = this.maxPixelRatio;
 		// (its pixel ratio only)
@@ -366,7 +373,8 @@ export class Garden {
 				// (never its blades : fewer of them, the lawn was laid out anew at once, every blade elsewhere — a jolt in
 				// plain sight, for less than a millisecond)
 			},
-			() => !this.lost
+			() => !this.lost,
+			'garden'
 		);
 		this.season = options.season;
 		this.fromLook = SEASON_LOOKS[this.season];
@@ -1015,6 +1023,10 @@ export class Garden {
 
 	public start() {
 		if (this.running || this.lost) return;
+		if (this.ahead) {
+			this.ahead = false;
+			this.resize();
+		}
 		this.running = true;
 		this.last = performance.now();
 		void this.renderer.setAnimationLoop(this.frame);
@@ -1035,21 +1047,25 @@ export class Garden {
 		if (!this.proven) {
 			const settings = QUALITY_SETTINGS[this.quality];
 			// (a small GPU : its least, refined from there ; at ease or not, it drew its first twenty seconds at twice what it could)
-			const fitting = this.modest ? 0 : Math.sqrt(settings.pixels / Math.max(this.width * this.height, 1));
-			this.pixelRatio = Math.min(this.maxPixelRatio, Math.max(leastRatio(this.maxPixelRatio), fitting));
+			const fitting =
+				this.modest || isShaken() ? 0 : Math.sqrt(settings.pixels / Math.max(this.width * this.height, 1));
+			const eased = Math.min(this.maxPixelRatio, Math.max(leastRatio(this.maxPixelRatio), fitting));
+			// (never finer than it held here last time)
+			this.pixelRatio = Math.min(eased, Math.max(this.kept, leastRatio(this.maxPixelRatio) * this.pace.floor));
 		}
 		// (unchanged, the canvas is left as it is : setting its size again reconfigures it and reallocates its targets, at every
 		// page change)
+		const ratio = this.ahead ? Math.min(AHEAD_RATIO, this.pixelRatio) : this.pixelRatio;
 		const drawn =
-			this.renderer.getPixelRatio() === this.pixelRatio &&
-			canvas.width === Math.floor(this.width * this.pixelRatio) &&
-			canvas.height === Math.floor(this.height * this.pixelRatio);
+			this.renderer.getPixelRatio() === ratio &&
+			canvas.width === Math.floor(this.width * ratio) &&
+			canvas.height === Math.floor(this.height * ratio);
 		if (!drawn) {
-			this.renderer.setPixelRatio(this.pixelRatio);
+			this.renderer.setPixelRatio(ratio);
 			this.renderer.setSize(this.width, this.height, false);
 			this.resized = true;
 		}
-		this.post.setSize(this.width, this.height, this.pixelRatio, this.view.fov);
+		this.post.setSize(this.width, this.height, ratio, this.view.fov);
 		this.camera.aspect = this.width / this.height;
 		this.camera.updateProjectionMatrix();
 		this.prints.setScreen(this.portrait, this.unitPixels());

@@ -474,7 +474,7 @@ onUnmounted(() => {
 		:inert="away"
 		data-allow-mismatch="class"
 	>
-		<GardenControls :came="came" />
+		<GardenControls />
 		<div ref="container" class="header-container">
 			<Button
 				is="a"

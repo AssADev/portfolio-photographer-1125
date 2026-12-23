@@ -14,7 +14,7 @@ import { $global } from '#stores/global.ts';
 import { $pondStatus, $pondWithdraws, $waterLanding, $waterRest, $waterTitle } from '#stores/pond.ts';
 import { $seamless } from '#stores/transit.ts';
 
-import { awaitGPU, probeGPU, recoverGPU, settleForWebGL } from '../../garden/gpu';
+import { awaitGPU, isShaken, isWithheld, probeGPU, recoverGPU, settleForWebGL } from '../../garden/gpu';
 import { holdPaces, releasePaces } from '../../garden/paceHold';
 import type { Season } from '../../garden/seasons';
 import { startSky } from '../../garden/sky';
@@ -160,7 +160,10 @@ watch(
 const ensure = (): Promise<Pond | null> =>
 	(creating ??= (async () => {
 		const gpu = await probeGPU();
-		if (!gpu.ok && $pondStatus.get() !== 'lost') $pondStatus.set('unsupported');
+		if (!gpu.ok && $pondStatus.get() !== 'lost') {
+			if (isWithheld(gpu)) void awaitWithheld();
+			else $pondStatus.set('unsupported');
+		}
 		if (!gpu.ok || !canvas.value) return null;
 		const { Pond } = await import('../../pond/Pond');
 		if (!canvas.value) return null;
@@ -243,6 +246,18 @@ const comeBack = async (lost: Pond) => {
 	created.shore(1, innerWidth / 2, stageHeight() / 2, -1);
 	settle('plain');
 	unfoldOnceShown(created, true);
+	setTimeout(() => (recovering.value = false), OPEN_DURATION * 1000);
+};
+
+/** The page loaded while the browser keeps the 3D from it : its pages over the plain water, the pond as soon as it may */
+const awaitWithheld = async () => {
+	$pondStatus.set('lost');
+	const gpu = await awaitGPU();
+	if (!gpu.ok) return;
+	recovering.value = wanted();
+	$pondStatus.set('idle');
+	creating = null;
+	await onPage();
 	setTimeout(() => (recovering.value = false), OPEN_DURATION * 1000);
 };
 
@@ -474,7 +489,8 @@ const onLeaving = (event: TransitionBeforePreparationEvent) => {
 const WARM_WAIT = 1500;
 const WARM_REST = 2;
 const warmUp = () => {
-	if (creating) return;
+	// (a GPU lost here : one scene at a time)
+	if (creating || isShaken()) return;
 	onceQuiet(async () => {
 		const created = await ensure();
 		if (created && phase.value === 'off') await created.warm((held) => whenQuiet(held * WARM_REST));

@@ -12,7 +12,8 @@ import { pacesHeld } from './paceHold';
  * frames, alone, too. After `retry` seconds with room to
  * spare, a level it was too slow at is tried again (it may have been slow for another reason : another tab, a stall) ;
  * after `retryUntimed`, when the frames alone tell (each try, a second of jolts). Held `steady` seconds, its level is
- * kept for the next time (`remembered`).
+ * kept for the next time (`remembered`). At its least and still late by `strain` (under forty a second), it is drawn under it
+ * after all (`STRAINED`) ; `crawl` : so late that a second of it is enough to tell.
  */
 const PACE = {
 	hitch: 0.1,
@@ -25,8 +26,16 @@ const PACE = {
 	missed: 4,
 	retryUntimed: 45,
 	steady: 8,
-	overrun: 2.6
+	overrun: 2.6,
+	strain: 1.5,
+	crawl: 3
 };
+
+/**
+ * How far under its least a scene is drawn where that is still too much : a little blurred, but it moves. On a screen of
+ * one pixel per CSS px, most PCs', its least is its finest : there was nothing to give up, it crawled for good
+ */
+export const STRAINED = 0.6;
 
 const memoryOf = (name: string) => `pace2:${name}:${screen.width}×${screen.height}@${devicePixelRatio}`;
 
@@ -34,11 +43,14 @@ const memoryOf = (name: string) => `pace2:${name}:${screen.width}×${screen.heig
  * What a scene's pace kept on this device, the last visit or page : the level it held steadily. It starts there, not
  * at a level it cannot keep (on an iPhone, the pond at ×2 : its first seconds stuttering), and refines from there
  */
-export const remembered = (name: string): { level: number } | null => {
+export const remembered = (name: string): { level: number; strained: boolean } | null => {
 	try {
-		const kept = JSON.parse(localStorage.getItem(memoryOf(name)) ?? 'null') as { level?: number } | null;
+		const kept = JSON.parse(localStorage.getItem(memoryOf(name)) ?? 'null') as {
+			level?: number;
+			strained?: boolean;
+		} | null;
 		if (!kept || !Number.isFinite(kept.level)) return null;
-		return { level: kept.level! };
+		return { level: kept.level!, strained: !!kept.strained };
 	} catch {
 		return null;
 	}
@@ -83,6 +95,8 @@ export class Pace {
 	private ceiling = Infinity;
 	private calmSeconds = 0;
 	private measuring = false;
+	/** Its least was too much, now or the last time (`STRAINED`) */
+	private strained = false;
 	/** The GPU's timings shown wrong here (more than a frame's time, the frames on time) : the frames alone decide */
 	private untimed = false;
 
@@ -93,7 +107,14 @@ export class Pace {
 		private readonly measurable: () => boolean = () => true,
 		/** Its name, for what it keeps on this device from one time to the next (`remembered`) */
 		private readonly name?: string
-	) {}
+	) {
+		this.strained = !!name && !!remembered(name)?.strained;
+	}
+
+	/** The least it may be drawn at, as a share of the scene's own */
+	public get floor() {
+		return this.strained ? STRAINED : 1;
+	}
 
 	/** The interval between two frames shown (s) : the screen's own pace, as fast as it goes */
 	public beat(interval: number) {
@@ -161,7 +182,7 @@ export class Pace {
 			if (++this.trialSeconds >= 3) this.raisedFrom = null;
 		}
 
-		if (this.slowSeconds >= 2) {
+		if (this.slowSeconds >= 2 || (slow && late > PACE.crawl)) {
 			this.slowSeconds = this.spareSeconds = 0;
 			const afford = MathUtils.clamp(
 				load !== null && load > PACE.busy ? PACE.eased / load : 0.85 / late,
@@ -169,10 +190,13 @@ export class Pace {
 				0.85
 			);
 			const level = scene.level();
-			const least = scene.least();
+			// (at its least, and far from it still)
+			if (level <= scene.least() + 0.01 && late > PACE.strain) this.strained = true;
+			const least = scene.least() * this.floor;
 			this.ceiling = Math.min(this.ceiling, level * 0.95);
 			if (level > least + 0.01) scene.set(Math.max(least, level * Math.sqrt(afford)));
-			else scene.shed?.(afford);
+			// (nothing more to give up : it starts from there the next time)
+			else if (!scene.shed?.(afford)) this.keep();
 			return;
 		}
 
@@ -194,7 +218,9 @@ export class Pace {
 	private keep() {
 		if (!this.name) return;
 		try {
-			localStorage.setItem(memoryOf(this.name), JSON.stringify({ level: +this.scene.level().toFixed(3) }));
+			const level = +this.scene.level().toFixed(3);
+			const strained = level < this.scene.least() - 0.01;
+			localStorage.setItem(memoryOf(this.name), JSON.stringify({ level, strained }));
 		} catch {
 			// (no storage : private browsing)
 		}

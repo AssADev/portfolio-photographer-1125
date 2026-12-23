@@ -17,7 +17,7 @@ import { $seamless } from '#stores/transit.ts';
 
 import type { Garden, GardenItem } from '../../garden/Garden';
 import { PRINT, frameOf } from '../../garden/config';
-import { awaitGPU, probeGPU, recoverGPU, settleForWebGL } from '../../garden/gpu';
+import { awaitGPU, isShaken, isWithheld, probeGPU, recoverGPU, settleForWebGL } from '../../garden/gpu';
 import { unitToQuad } from '../../garden/quad';
 import { startSky } from '../../garden/sky';
 import { cue } from '../../sound/cues';
@@ -63,7 +63,7 @@ const covered = (items: GardenItem[]) => {
 	return items.map((item) => (covers[item.href] ? { ...item, ...covers[item.href] } : item));
 };
 
-const create = (): Promise<Garden | null> =>
+const create = (ahead = false): Promise<Garden | null> =>
 	(creating ??= (async () => {
 		if (!canvas.value) {
 			creating = null;
@@ -75,6 +75,7 @@ const create = (): Promise<Garden | null> =>
 		if (!gpu.ok) {
 			console.info('[Garden] No GPU here :', gpu.reason);
 			$garden.setKey('status', 'unsupported');
+			if (isWithheld(gpu)) void awaitGPU().then(({ ok }) => ok && startAnew());
 			return null;
 		}
 		try {
@@ -88,6 +89,7 @@ const create = (): Promise<Garden | null> =>
 				front: covered($garden.get().items ?? [])[0],
 				gpu: { vendor: gpu.vendor, architecture: gpu.architecture },
 				reducedMotion: reducedMotion(),
+				ahead,
 				onFrame: (quads) => {
 					$gardenQuads.set(quads);
 					// (the pond opening or closing on the lawn's round : the same, frame by frame)
@@ -113,7 +115,7 @@ const create = (): Promise<Garden | null> =>
 				canvasKey.value++;
 				await nextTick();
 				creating = null;
-				return create();
+				return create(ahead);
 			}
 			$garden.setKey('status', 'unsupported');
 			return null;
@@ -128,8 +130,9 @@ const POND_OPENS = 5000;
 let warming: ReturnType<typeof setTimeout> | undefined;
 const warmUp = () => {
 	clearTimeout(warming);
-	if (creating) return;
-	warming = setTimeout(() => onceQuiet(() => $garden.get().pond && !creating && void create()), POND_OPENS);
+	// (a GPU lost here : one scene at a time)
+	if (creating || isShaken()) return;
+	warming = setTimeout(() => onceQuiet(() => $garden.get().pond && !creating && void create(true)), POND_OPENS);
 };
 
 /** The GPU lost (the system restarted it) : the garden is made again on another device, its scene set as a first time */
@@ -159,6 +162,10 @@ const comeBack = async () => {
 		gpu = await awaitGPU();
 		if (!gpu.ok) return;
 	}
+	startAnew();
+};
+/** Its GPU given back : made again, if a page wants it */
+const startAnew = () => {
 	creating = null;
 	$garden.setKey('status', 'idle');
 	void onScene();

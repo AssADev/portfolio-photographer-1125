@@ -819,6 +819,9 @@ export function createWaterMaterial(
 					const trail = mix(float(0.3), float(0.75), willow).mul(float(1).sub(age.mul(0.35)));
 					const sparks = float(0).toVar();
 					const cores = float(0).toVar();
+					// (then it crackles, as it is heard to : tiny flashes about its sparks, here, there, never twice in a place)
+					const crackles = float(0).toVar();
+					const crackling = smoothstep(0.2, 0.36, age).mul(smoothstep(1, 0.72, age));
 					for (const [layer, [count, far]] of [
 						[15, 0.36],
 						[26, 0.68],
@@ -863,6 +866,26 @@ export function createWaterMaterial(
 							.mul(kept);
 						sparks.addAssign(line.mul(tail).add(bloom).mul(lives));
 						cores.addAssign(core.mul(lives));
+						const beat = pu.time.mul(15).add(seed.mul(7)).mod(64).floor();
+						const chance = hash2(vec2(own.mul(1.7).add(beat), how.y.mul(33).add(layer * 11)));
+						const place = hash2(vec2(beat.add(own.mul(2.3)), how.y.mul(17).add(layer * 3)));
+						// (from the spark's own place, straight : measured round the burst, a flash curled into a ring)
+						const toward = own
+							.add(seed.sub(0.5).mul(0.42).add(0.5))
+							.div(count)
+							.sub(how.y.mul(3.7).add(layer * 0.31))
+							.mul(Math.PI * 2);
+						const aloof = d.sub(vec2(cos(toward), sin(toward)).mul(tip)).add(
+							vec2(place, fract(place.mul(7.3)))
+								.sub(0.5)
+								.mul(0.2)
+						);
+						const [px, py] = [aloof.x.mul(aloof.x), aloof.y.mul(aloof.y)];
+						crackles.addAssign(
+							exp(px.mul(-6000).sub(py.mul(2600)))
+								.mul(step(0.8, chance))
+								.mul(kept)
+						);
 					}
 					const burst = step(0, t).mul(how.w);
 					const white = exp(age.mul(-13));
@@ -878,6 +901,11 @@ export function createWaterMaterial(
 							.add(vec3(1, 0.95, 0.88).mul(cores.mul(0.42)))
 							.add(vec3(1, 0.93, 0.8).mul(flash.mul(0.7)))
 							.mul(burst)
+							.add(
+								vec3(1, 0.94, 0.82).mul(
+									crackles.mul(crackling).mul(how.w.pow(0.4)).mul(step(0, t)).mul(1.9)
+								)
+							)
 							.add(vec3(1, 0.82, 0.55).mul(rising.mul(step(t, 0))))
 					);
 				});

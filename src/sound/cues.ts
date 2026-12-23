@@ -1,17 +1,19 @@
 /**
  * What the two scenes tell the sound, without knowing whether there is any : nothing here weighs anything, the sound
- * itself is only loaded once asked for (`sound.ts`)
+ * itself is only loaded at the visitor's first gesture (`sound.ts`)
  */
 
-/** A small sound answering a gesture : the interface's (`tap`, `link`, `on`, `off`), the ground's, the animals' (the others) */
+/** A small sound : the interface's (`tap`, `link`, `on`, `off`, a message `sent`), the ground's, the animals' (the others) */
 export type Cue =
 	| 'tap'
 	| 'link'
 	| 'on'
 	| 'off'
+	| 'sent'
 	| 'drop'
 	| 'snow'
-	| 'ice'
+	/** Snow broken off the ice : each piece of it heard, as fast as it is broken */
+	| 'dig'
 	| 'grass'
 	| 'croak'
 	/** A midwife toad, by night : one soft bell ; a fish taking a crumb */
@@ -28,6 +30,8 @@ export type Cue =
 	/** A robin : its few silver notes, its wings as it leaves */
 	| 'robin'
 	| 'flutter'
+	/** A firework, far off behind the trees, as it bursts */
+	| 'firework'
 	/** Something found */
 	| 'found';
 

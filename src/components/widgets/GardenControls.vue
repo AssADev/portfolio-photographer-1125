@@ -7,20 +7,15 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTem
 import { resized } from '#utils/storyblokImage.ts';
 
 import { $garden, setGardenSeason } from '#stores/garden.ts';
-import { $sound } from '#stores/sound.ts';
 
 import { $eclipsed, endEclipse, pressSky } from '../../garden/eclipse';
 import { SEASONS, type Season, seasonOf } from '../../garden/seasons';
-import { toggleSound } from '../../sound/sound';
 
 /**
  * The garden's own buttons, top right (on the home only) : the season (it spreads from the print in front of you),
- * the dusk (and its fireflies), the index of the projects. Over the pond (the biography), its season and its dusk only ; the
- * sound, in the corner, on every page once the site's buttons have come (`came`) : heard anywhere, cut anywhere
+ * the dusk (and its fireflies), the index of the projects. Over the pond (the biography), its season and its dusk only
  */
-const { came } = defineProps<{ came: boolean }>();
 const garden = useStore($garden);
-const sound = useStore($sound);
 const eclipsed = useStore($eclipsed);
 const hydrated = ref(false);
 onMounted(() => (hydrated.value = true));
@@ -41,8 +36,6 @@ const shown = computed(
 			garden.value.grown &&
 			!garden.value.meadow)
 );
-// (nothing to hear where neither scene can run)
-const audible = computed(() => hydrated.value && came && garden.value.status !== 'unsupported');
 const indexOpen = ref(false);
 const panelRef = useTemplateRef<HTMLElement>('panel');
 const rootRef = useTemplateRef<HTMLElement>('root');
@@ -327,24 +320,6 @@ onKeyStroke('Escape', () => (indexOpen.value = false));
 					<path class="stack-front" d="M4 17.4h11.5" />
 				</svg>
 			</button>
-
-			<button
-				class="control sound"
-				:class="{ 'is-there': audible, 'is-playing': sound }"
-				type="button"
-				:inert="!audible"
-				:aria-label="$t(sound ? 'soundOff' : 'soundOn')"
-				@click="toggleSound"
-			>
-				<svg viewBox="0 0 24 24">
-					<path class="bar" d="M4.5 9.5v5" />
-					<path class="bar" d="M9.5 5v14" />
-					<path class="bar" d="M14.5 7.5v9" />
-					<path class="bar" d="M19.5 9.5v5" />
-					<path class="strike-gap" d="M4 20 20 4" pathLength="1" />
-					<path class="strike" d="M4 20 20 4" pathLength="1" />
-				</svg>
-			</button>
 		</div>
 
 		<nav
@@ -415,8 +390,7 @@ onKeyStroke('Escape', () => (indexOpen.value = false));
 	align-items: flex-end;
 	pointer-events: none;
 
-	&.is-shown .control,
-	.sound.is-there {
+	&.is-shown .control {
 		pointer-events: auto;
 	}
 }
@@ -446,8 +420,7 @@ onKeyStroke('Escape', () => (indexOpen.value = false));
 		}
 	}
 
-	.is-shown &:not(.sound),
-	&.sound.is-there {
+	.is-shown & {
 		scale: 1;
 		transition:
 			background 0.4s $power2Out,
@@ -502,52 +475,6 @@ onKeyStroke('Escape', () => (indexOpen.value = false));
 			fill: currentColor;
 			stroke: none;
 		}
-	}
-
-	// The sound : four bars, swaying each at its own pace while it plays ; still, struck through, when it is cut
-	.bar {
-		transform-origin: 12px 12px;
-		animation: sway 1.9s $sineInOut infinite alternate paused;
-
-		&:nth-child(2) {
-			animation-duration: 2.3s;
-		}
-
-		&:nth-child(3) {
-			animation-duration: 1.7s;
-		}
-
-		&:nth-child(4) {
-			animation-duration: 2.6s;
-		}
-
-		@media (prefers-reduced-motion: reduce) {
-			animation: none;
-		}
-	}
-
-	&.is-playing .bar {
-		animation-play-state: running;
-	}
-
-	.strike,
-	.strike-gap {
-		stroke-dasharray: 1 1;
-		transition: stroke-dashoffset 0.6s $power3InOut;
-	}
-
-	// (the button's black either side of it : it cuts the bars)
-	.strike-gap {
-		stroke: $eerieBlack;
-		stroke-width: 5;
-	}
-
-	&.is-playing :is(.strike, .strike-gap) {
-		visibility: hidden;
-		stroke-dashoffset: 1.02;
-		transition:
-			stroke-dashoffset 0.6s $power3InOut,
-			visibility 0s 0.6s;
 	}
 
 	// The index : a little stack of prints, the one behind turning away on hover, open
@@ -866,16 +793,6 @@ onKeyStroke('Escape', () => (indexOpen.value = false));
 
 	.cover-leave-to {
 		translate: 0 var(--leave);
-	}
-}
-
-@keyframes sway {
-	from {
-		transform: scaleY(1);
-	}
-
-	to {
-		transform: scaleY(0.55);
 	}
 }
 

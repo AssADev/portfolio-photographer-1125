@@ -18,8 +18,47 @@ let bySoftware = false;
 export const drawnBySoftware = () => bySoftware;
 
 /** Those that draw far less in a frame than the others, by their maker */
-export const isSmallGPU = (vendor = '') =>
-	/software|intel|qualcomm|arm|img|imagination|samsung|mediatek|broadcom/.test(vendor.toLowerCase());
+export const isSmallGPU = (vendor = '', architecture = '') =>
+	/software|intel|qualcomm|arm|img|imagination|samsung|mediatek|broadcom/.test(vendor.toLowerCase()) ||
+	// (AMD's drawn by the processor's own chip, on most of its laptops)
+	(/amd/.test(vendor.toLowerCase()) && architecture.startsWith('gcn-5'));
+
+/**
+ * A GPU lost here not long ago, or a page that died as its scenes started (its mark still there, neither calm nor left) :
+ * they are made lighter from then on, one at a time. Made again just as they were, they would only fell it again
+ */
+const SHAKEN = { lost: 'gpu:lost', starting: 'gpu:starting', lasts: 1_800_000, calm: 12_000 };
+let shaken = false;
+const shake = () => {
+	shaken = true;
+	try {
+		sessionStorage.setItem(SHAKEN.lost, String(Date.now()));
+	} catch {
+		// (no storage : for this page only)
+	}
+};
+export const isShaken = () => {
+	if (shaken) return true;
+	try {
+		return (shaken = Date.now() - Number(sessionStorage.getItem(SHAKEN.lost) ?? 0) < SHAKEN.lasts);
+	} catch {
+		return false;
+	}
+};
+let watched = false;
+const watchStart = () => {
+	if (watched) return;
+	watched = true;
+	try {
+		if (sessionStorage.getItem(SHAKEN.starting)) shake();
+		sessionStorage.setItem(SHAKEN.starting, '1');
+		const calm = () => sessionStorage.removeItem(SHAKEN.starting);
+		window.addEventListener('pagehide', calm);
+		void visibleDelay(SHAKEN.calm).then(calm);
+	} catch {
+		// (no storage : nothing to know it by)
+	}
+};
 
 /** Apple's : fast, but slowed far more than the others by one long shader holding much at once */
 export const isAppleGPU = (vendor = '') => /apple/.test(vendor.toLowerCase());
@@ -64,7 +103,8 @@ export const settleForWebGL = () => {
 };
 
 /** The faster of two graphics cards. (Windows doesn't heed it yet, and says so in the console : not asked for there) */
-const wanted = (): GPURequestAdapterOptions => (/Windows/.test(navigator.userAgent) ? {} : { powerPreference: 'high-performance' });
+const wanted = (): GPURequestAdapterOptions =>
+	/Windows/.test(navigator.userAgent) ? {} : { powerPreference: 'high-performance' };
 
 /** A WebGPU core device. Compatibility-only adapters (Android on GLES) and software ones are left to WebGL */
 async function probeWebGPU(): Promise<GPUProbe> {
@@ -115,6 +155,7 @@ function probeWebGL(): GPUProbe {
 export function probeGPU(timeout = TIMEOUT): Promise<GPUProbe> {
 	if (inPreloadFrame()) return Promise.resolve({ ok: false, reason: 'no-api' });
 	const expired = visibleDelay(timeout).then((): GPUProbe => ({ ok: false, reason: 'timeout' }));
+	watchStart();
 	return (probing ??= Promise.race([probeWebGPU(), expired]).then((probe) => {
 		if (probe.ok) return probe;
 		const webgl = probeWebGL();
@@ -123,6 +164,12 @@ export function probeGPU(timeout = TIMEOUT): Promise<GPUProbe> {
 		return webgl;
 	}));
 }
+
+/**
+ * A browser that knows WebGPU, yet gives neither it nor WebGL : more often than none at all, the 3D kept from the site for
+ * a while, its GPU lost just before the page was loaded again (`awaitGPU` : it is worth asking for again)
+ */
+export const isWithheld = (probe: GPUProbe) => !probe.ok && probe.reason === 'no-webgl' && !!navigator.gpu;
 
 /** So many losses `within` (ms) and it is let go of ; how long it is waited for, try after try (ms) */
 const LOSSES = { most: 3, within: 600_000, waits: [350, 1200, 3000], later: 10_000, patience: 18 };
@@ -137,6 +184,7 @@ let returning: Promise<GPUProbe> | null = null;
  */
 export function recoverGPU(): Promise<GPUProbe> {
 	return (recovering ??= (async () => {
+		shake();
 		const now = Date.now();
 		losses = [...losses.filter((at) => now - at < LOSSES.within), now];
 		let probe: GPUProbe = { ok: false, reason: 'device' };

@@ -32,6 +32,7 @@ import ProjectStageQuote from '#storyblok/modules/project/ProjectStageQuote.vue'
 
 import { frameOf } from '../../../garden/config';
 import { lawnVeil } from '../../../garden/veil';
+import { cue } from '../../../sound/cues';
 
 /**
  * A project's page : the line of its pictures across the screen, over the home's lawn veiled under it. The one in the
@@ -451,9 +452,14 @@ const onPointerUp = () => {
 	);
 	drag = null;
 };
+/** Asked for by a click : heard, if it is another one */
+const pick = (index: number) => {
+	if (index !== current.value) cue('tap');
+	goTo(index);
+};
 const onItemClick = (index: number) => {
 	if (dragged) dragged = false;
-	else if (index !== current.value) goTo(index);
+	else if (index !== current.value) pick(index);
 };
 /** A quote clicked : the line goes to it, as to a picture (the count's ticks do it from the keyboard) */
 const onQuoteClick = (event: MouseEvent) => {
@@ -1166,7 +1172,7 @@ onBeforeUnmount(() => {
 			class="project-stage-card"
 			:shown="held ?? shown"
 			:total="slides.length"
-			@go="goTo"
+			@go="pick"
 			@scrub="onScrub"
 		/>
 	</section>

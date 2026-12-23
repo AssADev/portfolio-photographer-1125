@@ -2,12 +2,13 @@
 import { useEventListener } from '@vueuse/core';
 import { onBeforeUnmount, ref, useTemplateRef } from 'vue';
 
-
 import TextRuns from '#components/utils/TextRuns.vue';
 
 import { $global } from '#stores/global.ts';
 import type { ServiceOffer, ServicePageData } from '#storyblok/helpers/servicePage.ts';
 import ServicePrice from '#storyblok/partials/service/ServicePrice.vue';
+
+import { cue } from '../../../sound/cues';
 
 /**
  * Everything the offers hold, side by side, on a panel that slides in from the right, the pond darkened beside it : a
@@ -31,6 +32,7 @@ const SLIDE = 700;
 let closing: ReturnType<typeof setTimeout> | undefined;
 
 const open = () => {
+	if (!shown.value) cue('on');
 	clearTimeout(closing);
 	if (!dialogRef.value?.open) dialogRef.value?.showModal();
 	dialogRef.value?.scrollTo(0, 0);
@@ -41,6 +43,7 @@ const open = () => {
 	requestAnimationFrame(() => requestAnimationFrame(() => (shown.value = true)));
 };
 const close = () => {
+	if (shown.value) cue('off');
 	shown.value = false;
 	$global.setKey('lockScroll', false);
 	clearTimeout(closing);

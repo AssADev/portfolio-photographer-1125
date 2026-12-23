@@ -33,10 +33,10 @@ import { Glows } from '../garden/Glows';
 import { Midsummer } from '../garden/Midsummer';
 import { Renderer } from '../garden/Renderer';
 import { Slices, drawnInBackground, writtenInSlices } from '../garden/background';
-import { finestRatio, leastRatio } from '../garden/config';
+import { AHEAD_RATIO, finestRatio, leastRatio } from '../garden/config';
 import { DUSK_TIME } from '../garden/dusk';
 import { eclipse } from '../garden/eclipse';
-import { isAppleGPU, isSmallGPU } from '../garden/gpu';
+import { isAppleGPU, isShaken, isSmallGPU } from '../garden/gpu';
 import { Pace, remembered } from '../garden/pace';
 import type { Season } from '../garden/seasons';
 import type { Vec2 } from '../garden/shared';
@@ -321,6 +321,8 @@ export class Pond {
 	private finestRatio = 1;
 	/** The least it may be drawn at (pixel ratio) */
 	private leastRatio = 1;
+	/** Never shown yet (`AHEAD_RATIO`) */
+	private ahead = true;
 	/** Its frame rate kept, as the garden's : its resolution within what the GPU draws in time */
 	private readonly pace: Pace;
 
@@ -346,7 +348,8 @@ export class Pond {
 		this.pace = new Pace(
 			renderer,
 			{
-				level: () => this.sharpness,
+				// (as it is drawn : its size never goes under its least, whatever was asked)
+				level: () => Math.max(this.sharpness, (this.leastRatio / this.finestRatio) * this.pace.floor),
 				least: () => Math.max(LEAST_SHARPNESS, this.leastRatio / this.finestRatio),
 				finest: () => 1,
 				set: (sharpness) => this.sharpen(sharpness)
@@ -357,7 +360,11 @@ export class Pond {
 		// (the level it held here last time ; a first time on a phone, its least : at its finest, an iPhone draws it at
 		// forty frames a second, scrolled, its first seconds stuttering until its pace brings it down. It refines from there)
 		const coarse = (this.handheld = isHandheld());
-		this.sharpness = MathUtils.clamp(remembered('pond')?.level ?? (coarse ? 0.6 : 1), LEAST_SHARPNESS, 1);
+		this.sharpness = MathUtils.clamp(
+			remembered('pond')?.level ?? (coarse || isShaken() ? 0.6 : 1),
+			LEAST_SHARPNESS * this.pace.floor,
+			1
+		);
 		this.water = new Mesh(new PlaneGeometry(80, 80));
 		this.water.rotation.x = -Math.PI / 2;
 		this.water.frustumCulled = false;
@@ -450,7 +457,7 @@ export class Pond {
 	 */
 	public static async create(
 		canvas: HTMLCanvasElement,
-		gpu: { device: GPUDevice | null; vendor: string },
+		gpu: { device: GPUDevice | null; vendor: string; architecture: string },
 		season: Season = 'spring',
 		options: { reducedMotion?: boolean } = {}
 	) {
@@ -479,7 +486,7 @@ export class Pond {
 			renderer,
 			maps,
 			// (a Mac Studio, M1 Max, drew it whole at thirty-four frames a second on its 5K screen)
-			isSmallGPU(gpu.vendor) || isAppleGPU(gpu.vendor),
+			isSmallGPU(gpu.vendor, gpu.architecture) || isAppleGPU(gpu.vendor),
 			shadows,
 			parts,
 			creatures
@@ -597,7 +604,9 @@ export class Pond {
 		this.finestRatio = Math.max(least, Math.min(finest, fitting));
 		// (a large dense screen, a 5K one : its finest was its least too, no room left to keep its pace)
 		this.leastRatio = fitting < least ? Math.min(least, 1) : least;
-		const ratio = Math.max(this.leastRatio, this.finestRatio * this.sharpness);
+		// (under its least only where even that was too much : `STRAINED`)
+		const own = Math.max(this.leastRatio * this.pace.floor, this.finestRatio * this.sharpness);
+		const ratio = this.ahead ? Math.min(AHEAD_RATIO, own) : own;
 		this.renderer.setPixelRatio(ratio);
 		this.renderer.setSize(this.width, this.height, false);
 		this.under.setSize(Math.round(this.width * ratio), Math.round(this.height * ratio));
@@ -762,9 +771,8 @@ export class Pond {
 		if (!hit) return;
 		const threshold = pu.iceThreshold.value;
 		if (iceAt(hit.x, hit.z, threshold) > 0.5) {
-			const snowy = this.diggable(hit.x, hit.z);
-			cue(snowy || pu.snow.value > 0.5 ? 'snow' : 'ice', x);
-			if (snowy) this.dig(hit.x, hit.z);
+			// (heard only if some of it breaks : the bare ice, the drifts are silent)
+			if (this.diggable(hit.x, hit.z) && this.dig(hit.x, hit.z)) cue('dig', x);
 			return;
 		}
 		cue('drop', x);
@@ -789,7 +797,8 @@ export class Pond {
 
 	/**
 	 * A kick into the snow : in a hole or at its edge, that hole widens where it is (it never moves : one clean hole,
-	 * dug further at each kick) ; once at its widest, or elsewhere, a new one, which melds with any it meets
+	 * dug further at each kick) ; once at its widest, or elsewhere, a new one, which melds with any it meets.
+	 * Whether any broke
 	 */
 	private dig(x: number, z: number) {
 		const slots = pu.holes.array as Vector4[];
@@ -806,25 +815,26 @@ export class Pond {
 			const inside = slots
 				.slice(0, Math.min(this.holes, MAX_HOLES))
 				.some((hole, i) => Math.hypot(hole.x - x, hole.y - z) < this.holeSizes[i] * 0.7);
-			if (!inside) this.kickSnow(x, z);
-			return;
+			return !inside && this.kickSnow(x, z);
 		}
 		const hole = slots[nearest];
 		const away = Math.hypot(x - hole.x, z - hole.y);
 		this.holeSizes[nearest] = Math.min(Math.max(this.holeSizes[nearest] + DIG.step, away + 0.02), DIG.widest);
 		this.fauna.burst(x, z, this.time);
+		return true;
 	}
 
 	private kickSnow(x: number, z: number) {
 		const slots = pu.holes.array as Vector4[];
 		// (never one reused : an old hole would close at once)
-		if (this.holes >= MAX_HOLES) return;
+		if (this.holes >= MAX_HOLES) return false;
 		const index = this.holes;
 		this.holeSizes[index] = MathUtils.randFloat(0.04, 0.05);
 		slots[index].set(x, z, 0.001, this.time);
 		this.holes++;
 		pu.holeCount.value = Math.min(this.holes, MAX_HOLES);
 		this.fauna.burst(x, z, this.time);
+		return true;
 	}
 
 	/** Held still : a pinch of crumbs, then another, on the open water, between the pads */
@@ -937,6 +947,7 @@ export class Pond {
 	/** The pond coming to be (before it shows) : the water alone, nothing in it yet */
 	public hold() {
 		this.unfolding = null;
+		this.fireworks.hold();
 		this.flora.hold();
 		this.life.hold();
 		this.fauna.hold();
@@ -952,6 +963,7 @@ export class Pond {
 			return;
 		}
 		const quick = this.reducedMotion;
+		this.fireworks.unfold();
 		this.flora.unfold(quick ? 0 : 0.8);
 		this.life.enter(quick ? 0 : 2.6);
 		this.fauna.enter(quick ? 0 : 3.4);
@@ -1124,6 +1136,10 @@ export class Pond {
 
 	public start() {
 		if (this.running || this.lost) return;
+		if (this.ahead) {
+			this.ahead = false;
+			this.resize(this.width, this.height);
+		}
 		this.running = true;
 		this.last = performance.now();
 		void this.renderer.setAnimationLoop(this.draw);
@@ -1179,7 +1195,7 @@ export class Pond {
 
 		// The season changing, the night falling : its look, the ice setting or thawing
 		const hidden = this.followEclipse();
-		const lit = this.fireworks.update(delta, this.camera, this.isNight && !this.reducedMotion);
+		const lit = this.fireworks.update(delta, this.camera, this.isNight && !this.reducedMotion, this.shown);
 		const turned = this.followSky(delta) || hidden || lit;
 		if (turned || this.change.t < 1 || this.look !== POND_LOOKS[this.season] || this.dusk.value !== this.applied) {
 			this.look =

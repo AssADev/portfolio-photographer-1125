@@ -35,6 +35,12 @@ export const QUALITY_SETTINGS = {
 /** Pixels drawn per CSS px where no GPU draws : blurred, but it moves */
 const SOFTWARE_RATIO = 0.5;
 
+/**
+ * A scene made ahead, behind another : its shaders are the same whatever its size, so it is made small, and takes its
+ * own size once, as it first shows (hundreds of megabytes held for nothing until then, on a large screen)
+ */
+export const AHEAD_RATIO = 0.25;
+
 /** The most pixels drawn per CSS px, on this screen, up to `most` */
 export const finestRatio = (most: number) =>
 	drawnBySoftware() ? SOFTWARE_RATIO : Math.min(window.devicePixelRatio || 1, most);

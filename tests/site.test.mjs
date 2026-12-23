@@ -74,6 +74,7 @@ const chromePath = [
 ].find((path) => path && existsSync(path));
 
 let chrome;
+let send;
 let evaluate;
 let open;
 /** Its visits from now on in a browser without WebGPU */
@@ -116,7 +117,7 @@ before(async () => {
 		const { id, result } = JSON.parse(data);
 		waiting.get(id)?.(result);
 	};
-	const send = (method, params = {}) =>
+	send = (method, params = {}) =>
 		new Promise((resolve) => {
 			waiting.set(++last, resolve);
 			socket.send(JSON.stringify({ id: last, method, params }));
@@ -274,7 +275,10 @@ test('from a page that does not exist, the next ones come with their styles', br
 	await go('/projects/maya-10-2025');
 	await until(`!!document.querySelector('.project-stage.is-ready')`, 'the project');
 	assert.equal(await evaluate(sheets), whole);
-	assert.equal(await evaluate(`getComputedStyle(document.querySelector('.project-stage-frame img')).objectFit`), 'cover');
+	assert.equal(
+		await evaluate(`getComputedStyle(document.querySelector('.project-stage-frame img')).objectFit`),
+		'cover'
+	);
 });
 
 test('pages asked for one over the other : the last one comes, whole', browser, async () => {
@@ -298,23 +302,23 @@ test('pages asked for one over the other : the last one comes, whole', browser, 
 	);
 });
 
-test('the sound : cut at first, on by its button, cut by it, the choice kept', browser, async () => {
-	const button = `document.querySelector('.control.sound')`;
-	const playing = (on) =>
-		until(`${button}?.classList.contains('is-there') && ${button}.classList.contains('is-playing') === ${on}`, `${on}`);
+test('the sound : from the first gesture, never without the visitor', browser, async () => {
 	await open('/services/pets');
-	await playing(false);
-	await evaluate(`${button}.click()`);
-	await playing(true);
-	await open('/biography');
-	await playing(true);
-	// (kept on, silent until a first gesture : a click on its button, then, is to hear it)
-	await evaluate(`${button}.click()`);
-	await playing(true);
-	await wait(800);
-	await evaluate(`${button}.click()`);
-	await playing(false);
-	assert.equal(await evaluate(`localStorage.getItem('sound')`), 'off');
+	assert.equal(await evaluate(`!!document.querySelector('.control.sound')`), false, 'its button is still there');
+	await evaluate(`{
+		const Real = window.AudioContext;
+		window.AudioContext = class extends Real { constructor(...given) { super(...given); window.heard = this; } };
+		window.there = true;
+		document.hasFocus = () => window.there;
+	}`);
+	await wait(500);
+	assert.equal(await evaluate(`!!window.heard`), false, 'heard before any gesture');
+	await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', text: 'a' });
+	await until(`window.heard?.state === 'running'`, 'the sound');
+	await evaluate(`window.there = false; dispatchEvent(new Event('blur'))`);
+	await until(`window.heard.state === 'suspended'`, 'the silence, the window left');
+	await evaluate(`window.there = true; dispatchEvent(new Event('focus'))`);
+	await until(`window.heard.state === 'running'`, 'the sound again, back on it');
 });
 
 // (the last one : WebGPU stays off after it)

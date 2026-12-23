@@ -20,6 +20,8 @@ import { useDeferredLoading } from '#composables/useDeferredLoading.ts';
 import { useLabelSwap } from '#composables/useLabelSwap.ts';
 import { $global } from '#stores/global.ts';
 
+import { cue } from '../../sound/cues';
+
 // Dynamic imports (Inputs) :
 const formInputs = Object.fromEntries(
 	Object.entries(import.meta.glob<{ default: Component }>('./Forms/*.vue', { eager: true })).map(([path, mod]) => [
@@ -197,6 +199,7 @@ useResizeObserver(submitCtaRef, () => {
 
 // Watchers :
 watch(submitSuccess, (val: boolean) => {
+	if (val) cue('sent');
 	if (val) emit('status', 'success');
 });
 
