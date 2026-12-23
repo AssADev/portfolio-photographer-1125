@@ -107,10 +107,10 @@ defineExpose({ enter, leave });
 }
 
 .links-card-sheet {
-	@include museum-card(5px, (0 2px 6px rgb(16 22 4 / 22%), 0 26px 50px -18px rgb(16 22 4 / 60%)));
+	@include museum-card($shadow: $lawn-shadow);
+	@include label-room;
 
 	position: relative;
-	padding: max(18px, var(--unit) * 0.066) max(20px, var(--unit) * 0.07) max(16px, var(--unit) * 0.056);
 	color: $ink;
 	rotate: 2deg;
 }
@@ -196,8 +196,8 @@ defineExpose({ enter, leave });
 }
 
 .links-card-tag {
-	@include label-tag(9%);
-	@include label-tag-sheet(58%);
+	@include label-tag;
+	@include label-tag-sheet;
 
 	display: flex;
 }

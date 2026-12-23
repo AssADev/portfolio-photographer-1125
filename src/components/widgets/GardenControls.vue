@@ -9,7 +9,7 @@ import { resized } from '#utils/storyblokImage.ts';
 import { $garden, setGardenSeason } from '#stores/garden.ts';
 import { $sound } from '#stores/sound.ts';
 
-import { endEclipse, pressSky } from '../../garden/eclipse';
+import { $eclipsed, endEclipse, pressSky } from '../../garden/eclipse';
 import { SEASONS, type Season, seasonOf } from '../../garden/seasons';
 import { toggleSound } from '../../sound/sound';
 
@@ -21,6 +21,7 @@ import { toggleSound } from '../../sound/sound';
 const { came } = defineProps<{ came: boolean }>();
 const garden = useStore($garden);
 const sound = useStore($sound);
+const eclipsed = useStore($eclipsed);
 const hydrated = ref(false);
 onMounted(() => (hydrated.value = true));
 const listed = computed(() => (hydrated.value ? garden.value.items || [] : []));
@@ -64,6 +65,8 @@ onMounted(() => {
 	season.value = garden.value.season;
 	dusk.value = garden.value.dusk;
 });
+/** What the button shows : the night, as long as an eclipse lasts */
+const dark = computed(() => dusk.value || eclipsed.value);
 let seasonTimeout: ReturnType<typeof setTimeout> | undefined;
 let duskTimeout: ReturnType<typeof setTimeout> | undefined;
 
@@ -284,15 +287,16 @@ onKeyStroke('Escape', () => (indexOpen.value = false));
 
 			<button
 				class="control"
-				:class="{ 'is-dusk': dusk }"
+				:class="{ 'is-dusk': dark }"
 				type="button"
 				:inert="!shown"
-				:aria-pressed="dusk"
-				:aria-label="$t(dusk ? 'gardenDay' : 'gardenDusk')"
+				:aria-pressed="dark"
+				:aria-disabled="eclipsed"
+				:aria-label="$t(dark ? 'gardenDay' : 'gardenDusk')"
 				@click="toggleDusk"
 			>
 				<transition name="icon">
-					<svg v-if="!dusk" key="sun" viewBox="0 0 24 24">
+					<svg v-if="!dark" key="sun" viewBox="0 0 24 24">
 						<circle class="fill" cx="12" cy="12" r="4.2" />
 						<path
 							d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"

@@ -69,6 +69,7 @@ import type { Prints } from './Prints';
 import type { Wind } from './Wind';
 import { atlases, cellUV, insideCell } from './atlases';
 import { createFan } from './fan';
+import { partedAt, passed } from './passers';
 import { bending, createStem, stemAt, stemColor } from './stem';
 
 const MAX_POLLEN = 8;
@@ -864,7 +865,8 @@ class Beds {
 	}
 
 	public open(bloom: Bloom) {
-		return this.blooms.includes(bloom) && bloom.age > 1.2 && bloom.age < bloom.life - 2.4;
+		// (nor with a beast going by it, that lays it over)
+		return this.blooms.includes(bloom) && bloom.age > 1.2 && bloom.age < bloom.life - 2.4 && !passed(bloom.x, bloom.z, bloom.size * 2 + 0.1);
 	}
 
 	/** Each closes when the new season reaches it (`reached` : in how long, s) ; those still waiting never open */
@@ -917,13 +919,14 @@ class Beds {
 	}
 
 	/**
-	 * How a sown flower leans : the lawn's gusts (as its blades bend), a slow sway of its own, the pointer (`bend`). Its
+	 * How a sown flower leans : the lawn's gusts (as its blades bend), a slow sway of its own, the pointer, a beast going by (`bend`). Its
 	 * head is carried aside (`sway`) and down (`lift`) as its stem bends, its face turned with it, and by its own tilt
 	 */
 	private lean(bloom: Vec4, more: Vec4) {
 		const tiltX = more.w.div(1000).floor().div(100).sub(0.5).mul(0.6);
 		const tiltZ = more.w.mod(1000).div(100).sub(0.5).mul(0.6);
 		const trail = this.trailNode.sample(fieldUV(bloom.xz as Vec2)) as unknown as Vec4;
+		const parted = partedAt(bloom.xz as Vec2, bloom.w as Float).toVar() as Vec3;
 		const bend = this.wind
 			.bendAt(bloom.xz as Vec2)
 			.mul(0.32)
@@ -934,9 +937,11 @@ class Beds {
 						.mul(u.windStrength)
 				)
 			)
-			.add(trail.xy.mul(0.5)) as Vec2;
-		const { aside: sway, up: lift } = bending(bend, 0.55).at(bloom.y as Float);
-		return { bend, sway, lift, face: bending(bend.mul(1.2).add(vec2(tiltX, tiltZ)) as Vec2, 0.7) };
+			.add(trail.xy.mul(0.5))
+			.add(parted.xy.mul(2.4)) as Vec2;
+		const most = mix(float(0.55), float(1.3), parted.z) as Float;
+		const { aside: sway, up: lift } = bending(bend, most).at(bloom.y as Float);
+		return { bend, most, sway, lift, face: bending(bend.mul(1.2).add(vec2(tiltX, tiltZ)) as Vec2, most.add(0.15) as Float) };
 	}
 
 	/** A stem under each flower lying open (none for the upright sprigs, painted whole) */
@@ -982,13 +987,13 @@ class Beds {
 		// withdrawn either, going to another page : they leave with it, never left alone on the paper)
 		const foot = bloom.xz as Vec2;
 		const size = bloom.w.mul(smoothstep(0.12, 0.1, snowAt(foot, seasonShare(foot)))).mul(lawnAt(foot)) as Float;
-		const { bend, sway, lift, face } = this.lean(bloom, more);
+		const { bend, most, sway, lift, face } = this.lean(bloom, more);
 		const shape = attribute('bloomShape', 'vec2');
 		const relief = flowerRelief(ring, angle, float(0), shape.x as Float, shape.y as Float, float(0));
 		const stand = attribute('bloomStand', 'float') as Float;
 		const upright = stand.abs();
 		const unturned = vec2(sin(angle), cos(angle)).mul(ring) as Vec2;
-		const stood = standing(vec3(bloom.x, SPRIG_FOOT, bloom.z) as Vec3, unturned, size, bend);
+		const stood = standing(vec3(bloom.x, SPRIG_FOOT, bloom.z) as Vec3, unturned, size, bend, most);
 		const turned = face.turn(vec3(flat.x.mul(size), relief.rise.mul(size), flat.y.mul(size)) as Vec3);
 		const world = mix(
 			vec3(

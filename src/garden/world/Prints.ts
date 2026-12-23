@@ -21,7 +21,7 @@ import { ease } from '#utils/math.ts';
 import { type Spring, spring } from '#utils/spring.ts';
 import { resized } from '#utils/storyblokImage.ts';
 
-import { PATH, PRINT } from '../config';
+import { PATH, PRINT, frameOf } from '../config';
 import {
 	type ExtraPlacement,
 	type GardenItem,
@@ -110,6 +110,8 @@ loader.setCrossOrigin('anonymous');
 /** The four corners of a sheet on screen (CSS px : clockwise from top left), for the links above it */
 export type ScreenQuad = {
 	index: number;
+	/** Which of its print's other pictures (an `extra`) */
+	extra?: number;
 	/**
 	 * `line` : a label's coloured tag, over its upper edge (its words only : it leads nowhere) ; `lawn` : the whole first
 	 * screen, as it lies on the lawn (what the links' page writes there follows it)
@@ -220,6 +222,9 @@ class Extra {
 	public late = false;
 	public develop = 0;
 	public readonly aside: Spring = { value: 0, velocity: 0 };
+	/** Leaning toward the pointer over it (rad) */
+	public readonly tiltX: Spring = { value: 0, velocity: 0 };
+	public readonly tiltY: Spring = { value: 0, velocity: 0 };
 	public fall = 0;
 	public readonly ground = new Vector2();
 	private photo: Texture | null = null;
@@ -231,9 +236,10 @@ class Extra {
 
 	constructor(
 		public readonly picture: GardenPicture,
-		seed: number
+		seed: number,
+		press: Texture
 	) {
-		this.paper = createPaperMaterial(placeholder, 'print');
+		this.paper = createPaperMaterial(placeholder, 'print', press);
 		this.mesh = new Mesh(geometry, this.paper.material);
 		this.mesh.visible = false;
 		this.mesh.renderOrder = 2;
@@ -253,7 +259,7 @@ class Extra {
 		const { size, photo, border, chin } = placement;
 		const p = this.paper.uniforms;
 		p.size.value.copy(size);
-		p.photoRect.value.set(border.x / size.x, chin / size.y, 1 - border.x / size.x, 1 - border.y / size.y);
+		p.photoRect.value.set(border / size.x, chin / size.y, 1 - border / size.x, 1 - border / size.y);
 		p.photoCrop.value.copy(photoCrop(photo, this.picture.width / this.picture.height));
 	}
 
@@ -302,6 +308,7 @@ class Extra {
 		this.develop = 0;
 		this.fall = 0;
 		this.aside.value = this.aside.velocity = 0;
+		this.tiltX.value = this.tiltX.velocity = this.tiltY.value = this.tiltY.velocity = 0;
 	}
 
 	public dispose() {
@@ -378,11 +385,12 @@ class Print {
 	constructor(
 		public readonly item: GardenItem,
 		public readonly index: number,
-		private readonly maxAnisotropy: number
+		private readonly maxAnisotropy: number,
+		press: Texture
 	) {
 		this.along = index;
 		this.bare = !item.title;
-		this.printPaper = createPaperMaterial(placeholder, 'print');
+		this.printPaper = createPaperMaterial(placeholder, 'print', press);
 		this.print = new Mesh(geometry, this.printPaper.material);
 		this.note = new Mesh(geometry, this.printPaper.material);
 		this.tag = new Mesh(geometry, this.printPaper.material);
@@ -399,7 +407,7 @@ class Print {
 		this.print.renderOrder = 2;
 		this.note.renderOrder = 2;
 		this.printPaper.uniforms.seed.value = random(index) * 10;
-		this.extras = (item.extras ?? []).map((picture, k) => new Extra(picture, index * 13 + k * 5));
+		this.extras = (item.extras ?? []).map((picture, k) => new Extra(picture, index * 13 + k * 5, press));
 	}
 
 	/** `origin` : where on the lawn the path starts */
@@ -412,7 +420,7 @@ class Print {
 		const { size, photo } = this.placement;
 		const p = this.printPaper.uniforms;
 		p.size.value.copy(size);
-		const [border, chin] = [PRINT.border, PRINT.chin].map((frame) => frame * (spot?.scale ?? 1));
+		const { border, chin } = frameOf(photo.x, photo.y);
 		p.photoRect.value.set(border / size.x, chin / size.y, 1 - border / size.x, 1 - border / size.y);
 		p.photoCrop.value.copy(
 			photoCrop(photo, this.item.product ? photo.x / photo.y : this.item.width / this.item.height, this.item.crop)
@@ -584,6 +592,9 @@ type PrintsFrame = {
 	/** The note under the pointer, and where on it the pointer is (-1..1 across and down) */
 	hoveredNote: number | null;
 	noteCursor: Vector2;
+	/** One of a print's other pictures, under the pointer, and where on it the pointer is */
+	hoveredExtra: ScreenQuad | null;
+	extraCursor: Vector2;
 	speed: number;
 	winter: number;
 };
@@ -613,7 +624,11 @@ export class Prints {
 	public detail = 400;
 	private readonly maxAnisotropy: number;
 
-	constructor(maxAnisotropy = ANISOTROPY) {
+	/** `press` : where the sheets lie on the lawn (`Field`) */
+	constructor(
+		private readonly press: Texture,
+		maxAnisotropy = ANISOTROPY
+	) {
 		this.maxAnisotropy = Math.min(maxAnisotropy, ANISOTROPY);
 		this.group.name = 'Prints';
 	}
@@ -683,7 +698,7 @@ export class Prints {
 		this.prints = items.map((item, index) => {
 			const same = before[index];
 			if (!same?.suits(item, index, this.inking, this.detail)) {
-				const made = new Print(item, index, this.maxAnisotropy);
+				const made = new Print(item, index, this.maxAnisotropy, this.press);
 				made.inked = this.inking;
 				return made;
 			}
@@ -934,6 +949,7 @@ export class Prints {
 			print.develop = print.loaded ? (print.late ? Math.min(1, print.develop + frame.delta / DEVELOP) : 1) : 0;
 			print.paper.develop.value = print.develop;
 			print.paper.lying.value = 1 - MathUtils.clamp(lift, 0, 1);
+			print.paper.tucked.value = MathUtils.clamp(1 - lift * 6 - fall * 8 - print.hover, 0, 1);
 			print.paper.lift.value = print.hover;
 			// (still warm while its picture flies back onto it : it cools only once it shows)
 			print.thaw = print.taken
@@ -1067,6 +1083,10 @@ export class Prints {
 				// (slid under it : not there before it has landed on them)
 				if (!extra.placement.over && extraFall > 0.999) extra.mesh.visible = false;
 				extra.aside.value = 0;
+				const pointed =
+					frame.hoveredExtra?.index === print.index && frame.hoveredExtra.extra === k && extraFall < 0.02;
+				spring(extra.tiltX, pointed ? frame.extraCursor.y * 0.15 : 0, delta, 1.4, 0.9);
+				spring(extra.tiltY, pointed ? frame.extraCursor.x * 0.2 : 0, delta, 1.4, 0.9);
 				this.placeExtra(extra, print, k, extraFall);
 				const uniforms = extra.uniforms;
 				if (!extra.loaded && extra.mesh.visible) extra.late = true;
@@ -1077,6 +1097,9 @@ export class Prints {
 					: 0;
 				uniforms.develop.value = extra.develop;
 				uniforms.lying.value = 1;
+				uniforms.tucked.value = extra.placement.over
+					? 0
+					: MathUtils.clamp(1 - extraFall * 12 - extra.uniforms.lean.value.length() * 9, 0, 1);
 				uniforms.lift.value = print.hover * 0.5;
 				uniforms.frost.value = rime;
 				// (no ripple while it slides out from under the print : it would cross it)
@@ -1155,9 +1178,11 @@ export class Prints {
 					lineQuad.ink = { amount: print.ink, width: placement.lineSize.x, height: placement.lineSize.y };
 					quads.push(lineQuad);
 				}
-				for (const extra of print.extras) {
-					if (extra.placement)
-						quads.push(this.project(extra.mesh, extra.placement.size, print.index, 'extra', camera));
+				for (const [k, extra] of print.extras.entries()) {
+					if (extra.placement) {
+						const quad = this.project(extra.mesh, extra.placement.size, print.index, 'extra', camera);
+						quads.push({ ...quad, extra: k });
+					}
 				}
 			}
 		}
@@ -1205,8 +1230,9 @@ export class Prints {
 	public frameSpot(index: number, edge: 'top' | 'chin', along: number) {
 		const print = this.prints[index];
 		if (!print || !print.print.visible || print.drop < 1 || !print.loaded) return null;
-		const { size } = print.placement;
-		const y = edge === 'top' ? size.y / 2 - PRINT.border / 2 : -size.y / 2 + PRINT.chin * 0.45;
+		const { size, photo } = print.placement;
+		const { border, chin } = frameOf(photo.x, photo.y);
+		const y = edge === 'top' ? size.y / 2 - border / 2 : -size.y / 2 + chin * 0.45;
 		const x = along * (size.x / 2 - 0.09);
 		return { mesh: print.print, local: new Vector3(x, y, 0.004), size };
 	}
@@ -1359,7 +1385,11 @@ export class Prints {
 		}
 		mesh.quaternion.multiply(_tilt.setFromAxisAngle(_xAxis, -Math.PI / 2 + 0.01));
 		if (over && fall > 0) this.fromBelow(mesh, fall, print.index * 2.9 + k * 1.3);
+		const { lean, eye } = extra.uniforms;
+		lean.value.set(extra.tiltX.value, extra.tiltY.value);
+		mesh.scale.setScalar(1 + Math.min(1, lean.value.length() * 6) * 0.025);
 		mesh.updateMatrixWorld();
+		mesh.worldToLocal(eye.value.copy(this.eye));
 	}
 
 	/**

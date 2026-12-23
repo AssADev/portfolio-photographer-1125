@@ -17,8 +17,10 @@ import {
 	weighs
 } from './Critters';
 import type { Moment } from './Secrets';
+import { type Heed, heedless, heeds } from './heed';
 import { clearSpot, reachAside } from './view';
 import { offSheets } from './world/Fauna';
+import { passing } from './world/passers';
 
 /** How long before the first, between two (s) ; how long one stays where it stops */
 const LIFE = { first: [24, 45], next: [60, 120], rests: [12, 19], grazes: [14, 22] } as const;
@@ -57,6 +59,7 @@ type Walker = Critter & {
 	aim: number;
 	apart: number;
 	own: number;
+	heed: Heed;
 };
 
 const _v = new Vector3();
@@ -106,7 +109,8 @@ export class Wanderers {
 			spell: 0,
 			aim: 0,
 			apart: 0,
-			own: Math.random() * 100
+			own: Math.random() * 100,
+			heed: heedless()
 		}));
 	}
 
@@ -125,10 +129,18 @@ export class Wanderers {
 
 	/** Out there now, for the tests */
 	public get census() {
-		return this.out.map(({ kind, x, z, ball, leap }) => ({ kind, x, z, ball, leap, does: this.does }));
+		return this.out.map(({ kind, x, z, ball, leap, heed }) => ({
+			kind,
+			x,
+			z,
+			ball,
+			leap,
+			heed: heed.much,
+			does: this.does
+		}));
 	}
 
-	public update({ delta, time, open, night, snowing, focus, camera }: Moment) {
+	public update({ delta, time, open, night, snowing, focus, camera, pointer }: Moment) {
 		this.clock = time;
 		if (!open) return this.leave();
 		if (!this.out.length) {
@@ -148,6 +160,8 @@ export class Wanderers {
 			this.hop.rest = between(...SHUFFLE.every);
 		}
 		if (this.does === 'rests' && !this.curled(first) && (this.left -= dt) < 0) this.go(focus, camera);
+		// (fleeing or in a ball, it minds nothing)
+		for (const one of this.out) heeds(one, pointer, dt, !this.flees && !this.curled(one));
 		if (first.kind === 'rabbit') this.hops(first, dt);
 		else {
 			this.trots(first, dt);
@@ -155,7 +169,7 @@ export class Wanderers {
 		}
 		for (const one of this.out) {
 			const still =
-				this.does === 'rests' &&
+				(this.does === 'rests' || (one.kind === 'rabbit' && one.heed.much > 0.3)) &&
 				one.walks < 0.1 &&
 				one.ball < 0.1 &&
 				(one.kind !== 'rabbit' || this.hop.at === 1);
@@ -215,7 +229,8 @@ export class Wanderers {
 				pace: 1,
 				spell: between(0.8, 2),
 				aim: heading,
-				apart: 0
+				apart: 0,
+				heed: heedless()
 			});
 		});
 		for (let far = 1.6; far >= 0; far -= 0.04)
@@ -240,6 +255,7 @@ export class Wanderers {
 		this.mesh.visible = false;
 		if (!this.out.length) return;
 		for (const one of this.out) Object.assign(one, { out: false, size: 1e-4, y: -9 });
+		passing([]);
 		this.out = [];
 		this.wait = between(...LIFE.next);
 	}
@@ -270,8 +286,9 @@ export class Wanderers {
 
 	private trots(one: Walker, dt: number) {
 		const curled = this.curled(one);
-		const goes = this.does !== 'rests' && !curled;
-		if ((one.spell -= dt) < 0) {
+		const goes = this.does !== 'rests' && !curled && one.heed.much < 0.3;
+		if (one.heed.much > 0.3) one.aim = one.heading;
+		else if ((one.spell -= dt) < 0) {
 			if (this.does === 'rests') {
 				// (it turns a little on the spot, to what it smells next)
 				one.aim = one.heading + between(-1, 1);
@@ -327,7 +344,10 @@ export class Wanderers {
 			return;
 		}
 		one.leap = 0;
-		one.walks = this.does === 'rests' ? 0 : 0.6;
+		// (something near : it stays there, all ears, until it is used to it or it has gone)
+		const minds = one.heed.much > 0.3 && !this.flees;
+		if (minds) hop.rest = Math.max(hop.rest, 0.35);
+		one.walks = this.does === 'rests' || minds ? 0 : 0.6;
 		if (!this.leaps && (hop.rest -= dt) > 0) return;
 		const kind = this.leaps ? LEAP : this.flees ? BOUND : this.does === 'rests' ? SHUFFLE : HOP;
 		const near = this.does === 'comes' ? Math.hypot(this.goal.x - one.x, this.goal.z - one.z) : Infinity;
@@ -387,7 +407,10 @@ export class Wanderers {
 			}
 			const away = Math.hypot(x - one.x, z - one.z);
 			const idle =
-				curled || away < (stays ? (one.walks > 0.2 ? 0.03 : 0.1) : 0.02) || (!stays && !one.pace && away < 0.5);
+				curled ||
+				one.heed.much > 0.4 ||
+				away < (stays ? (one.walks > 0.2 ? 0.03 : 0.1) : 0.02) ||
+				(!stays && !one.pace && away < 0.5);
 			const off = turned(one.heading, Math.atan2(x - one.x, z - one.z));
 			const pace = idle ? 0 : Math.min(DAWDLES.runs, 0.3 + away * (stays ? 3 : 5)) * Math.max(0.2, Math.cos(off));
 			one.walks += (pace - one.walks) * (1 - Math.exp(-dt * 7));

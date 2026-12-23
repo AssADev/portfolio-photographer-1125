@@ -30,11 +30,12 @@ defineProps<{ quote: ProjectQuote }>();
 
 <style scoped lang="scss">
 .project-stage-quote {
+	@include label-room;
+
 	position: absolute;
 	inset: 0;
 	display: flex;
 	flex-direction: column;
-	padding: clamp(16px, 2vw, 26px) clamp(18px, 2.2vw, 30px);
 	margin: 0;
 	color: $ink;
 }

@@ -8,6 +8,7 @@ import Icon from '#components/utils/Icon.vue';
 import { $gardenQuads } from '#stores/garden.ts';
 
 import type { GardenItem, ScreenQuad } from '../../garden/Garden';
+import { frameShares } from '../../garden/config';
 import { quadTransform } from '../../garden/quad';
 import { drawNoteInk, drawTagInk } from '../../garden/world/noteTexture';
 
@@ -116,6 +117,7 @@ onBeforeUnmount(() => unsubscribe?.());
 				:ref="(element) => (printLinks[index] = element as HTMLAnchorElement | null)"
 				class="garden-sheets-print"
 				:class="{ 'is-product': item.product }"
+				:style="item.product ? frameShares(1, 1) : frameShares(item.width, item.height)"
 				:href="item.href"
 				draggable="false"
 				:target="outside(item.href) ? '_blank' : undefined"
@@ -230,9 +232,12 @@ $mute: #756d64;
 }
 
 .garden-sheets-print {
+	--wide: min(78vw, 420px);
+
+	@include print-frame(var(--wide));
+
 	display: block;
-	width: min(78vw, 420px);
-	padding: 16px 16px 62px;
+	width: var(--wide);
 	background: #fbfaf6;
 	box-shadow:
 		0 30px 60px -20px rgb(0 0 0 / 45%),
@@ -256,7 +261,9 @@ $mute: #756d64;
 	flex-direction: column;
 	gap: 6px;
 	min-width: 220px;
-	padding: 18px 22px 22px;
+
+	@include label-room;
+
 	color: $ink;
 	text-decoration: none;
 	background: $paper;

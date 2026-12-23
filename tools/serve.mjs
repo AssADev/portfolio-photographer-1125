@@ -14,6 +14,11 @@ import { extname, join, normalize } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { brotliCompressSync } from 'node:zlib';
 
+import { freshen, keepStoryblok } from './storyblokLocalCache.mjs';
+
+// TEMPORARY, to take out for the final release :
+keepStoryblok();
+
 const root = fileURLToPath(new URL('..', import.meta.url));
 const port = Number(process.argv[2] || 4322);
 const client = join(root, 'dist', 'client');
@@ -52,6 +57,7 @@ const fileFor = async (pathname) => {
 
 createServer(async (request, response) => {
 	const url = new URL(request.url, `http://localhost:${port}`);
+	freshen(request);
 	try {
 		const path = await fileFor(url.pathname);
 		if (path) {

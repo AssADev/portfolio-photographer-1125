@@ -2,7 +2,7 @@ import { abs, cameraPosition, cross, dFdx, dFdy, dot, float, length, mix, normal
 import { Vector3 } from 'three/webgpu';
 
 import { between, ease } from '#utils/math.ts';
-import { asked, lucky } from '#utils/secrets.ts';
+import { asked, feast, lucky } from '#utils/secrets.ts';
 
 import type { Float, Vec2 } from '../../garden/shared';
 import { cue } from '../../sound/cues';
@@ -12,6 +12,7 @@ import type { PondMaps } from '../water';
 
 import { Beast, type Section, type Tint, standing } from './Beast';
 import { DIVE, type Surroundings, apart, deepWay, sectionAt, wrapAngle } from './common';
+import { modelHat } from './festive';
 import { dabs } from './light';
 
 const SIZE = 0.088;
@@ -29,6 +30,8 @@ const CROWN_ODDS = 12;
 /** Its crown, told from its skin (its tint's mark) */
 const CROWN = -1;
 const GOLD = -2;
+/** Its hat's, at Christmas */
+const FELT = -0.7;
 /** Sitting : how far it leans back on its haunches (rad), how high its middle is then (× its length) */
 const SITTING = { lean: 0.36, lift: 0.085 } as const;
 
@@ -52,7 +55,8 @@ type Pad = [x: number, z: number, size: number, y: number, cup: number];
 /**
  * A green frog, in summer : on a lily pad, still, its throat beating, croaking now and then. From what comes near, or
  * when it feels like it, it leaps into the water, swims off in long strokes, floats with only its eyes out, then climbs
- * on another pad. Never in winter : it sleeps in the mud.
+ * on another pad. Never in winter : it sleeps in the mud
+ * (gone back to summer in Christmas week, it is there, a red hat on).
  */
 export class Frog {
 	public readonly body = new Beast();
@@ -65,6 +69,9 @@ export class Frog {
 	private throat!: number;
 	private crown!: number;
 	private readonly crowned = lucky('frog', CROWN_ODDS);
+	/** In Christmas week, its red hat, its crown left at home */
+	private readonly festive = feast() === 'christmas';
+	private hat!: [hat: number, tip: number];
 	private state: 'away' | 'sitting' | 'leaping' | 'swimming' | 'floating' = 'away';
 	private over = false;
 	private x = 0;
@@ -224,6 +231,8 @@ export class Frog {
 		this.throat = body.joint(trunk, [0, 0.12, 0.3]);
 		body.ball([0, 0.118, 0.3], [0.13, 0.06, 0.13], this.throat, () => pale, 10);
 		this.crown = this.modelCrown(trunk);
+		// (between its eyes, a little behind them)
+		this.hat = modelHat(body, trunk, { at: [0, 0.254, 0.248], r: 0.074, high: 0.21, lean: -0.05, falls: 0.7, mark: { cloth: FELT, wool: FELT } });
 		body.build(
 			maps,
 			'Frog',
@@ -274,7 +283,9 @@ export class Frog {
 				const spark = pow(saturate(dot(mirror, normalize(pu.sunDirection))), 22).mul(1.6);
 				const metal = tint.rgb.mul(tint.rgb.mul(0.35).add(0.75)).mul(shone).add(vec3(1, 0.82, 0.5).mul(spark));
 				const jewel = mix(tint.rgb, metal, step(tint.a, -1.5));
-				return [mix(own, jewel, step(tint.a, -0.5)) as typeof rest, high as Float, float(1) as Float];
+				// (its hat matt, a felt)
+				const felt = smoothstep(0.1, 0.02, abs(tint.a.sub(FELT)));
+				return [mix(own, jewel, step(tint.a, -0.5)) as typeof rest, high as Float, float(1).sub(felt) as Float];
 			},
 			0.6,
 			true,
@@ -561,7 +572,10 @@ export class Frog {
 			if (t > 1.5) this.croak = between(...LIFE.croak);
 		}
 		this.sacs.forEach((bone) => body.joints[bone].scale.setScalar(0.02 + sac));
-		body.joints[this.crown].scale.setScalar(this.crowned || asked('frog') ? 1 : 1e-4);
+		body.joints[this.crown].scale.setScalar(!this.festive && (this.crowned || asked('frog')) ? 1 : 1e-4);
+		const [hat, tip] = this.hat;
+		body.joints[hat].scale.setScalar(this.festive ? 1 : 1e-4);
+		body.joints[tip].turn.set(Math.sin(around.time * 1.1) * 0.05 - this.stretch * 0.5, 0, 0);
 		const beat = still ? 0.5 + 0.5 * Math.sin(around.time * 9) : 0;
 		body.joints[this.throat].scale.set(1 + beat * 0.1, 1 + beat * 0.5, 1 + beat * 0.12);
 		// Its eyes shut a moment : the lid comes up from under them, then down again (and as it meets the water)

@@ -105,17 +105,18 @@ const place = (column: number, row: number) => ({
 }
 
 .service-faq-card {
-	@include museum-card(5px, $water-shadow);
+	// (the room its first and last questions bring with them)
+	--row: max(13px, 14 * var(--u));
 
-	--side: max(22px, 34 * var(--u));
+	@include museum-card($shadow: $water-shadow);
+	@include label-room(calc(13px - var(--row)), calc(var(--row) * -1));
 
 	position: relative;
-	padding: max(17px, 20 * var(--u)) var(--side) max(12px, 16 * var(--u));
 	color: $ink;
 }
 
 .service-faq-subject {
-	@include paper-tag(var(--side));
+	@include paper-tag;
 
 	margin: 0;
 }

@@ -101,8 +101,6 @@ export const pu = {
 	scatter: uniform(new Color()),
 	bottom: uniform(new Color()),
 	litter: uniform(0.2),
-	/** Weed in patches on the bottom : how much */
-	algae: uniform(0.45),
 	litterColor: uniform(new Color()),
 	/** Ice : its threshold in the field (iceThreshold), 0 above any field = none */
 	iceThreshold: uniform(2),
@@ -139,7 +137,6 @@ export type PondLook = {
 	bottom: string;
 	litter: number;
 	litterColor: string;
-	algae: number;
 	exposure: number;
 };
 
@@ -148,18 +145,16 @@ type WaterStyle = {
 	absorb?: [number, number, number];
 	scatter?: string;
 	bottom?: string;
-	algae?: number;
 	litter: number;
 	canopy: number;
 };
 
-/** (a third of the way from a clear water to a deep blue) */
+/** (a clear blue water over a bed of pale sand : a yellow bed turned it green, like a marsh) */
 export const WATER: WaterStyle = {
-	absorb: [1.65, 0.56, 0.36],
-	scatter: '#042231',
-	bottom: '#978a6c',
-	algae: 0.033,
-	litter: 0.233,
+	absorb: [1.45, 0.65, 0.36],
+	scatter: '#052435',
+	bottom: '#a89d98',
+	litter: 0.2,
 	canopy: 0.467
 };
 
@@ -170,7 +165,6 @@ export function styled(look: PondLook, water: WaterStyle): PondLook {
 		absorb: water.absorb ?? look.absorb,
 		scatter: water.scatter ?? look.scatter,
 		bottom: water.bottom ?? look.bottom,
-		algae: water.algae ?? look.algae,
 		litter: look.litter * water.litter,
 		canopy: look.canopy * water.canopy
 	};
@@ -196,7 +190,6 @@ export const POND_LOOKS: Record<Season, PondLook> = {
 		bottom: '#5b5132',
 		litter: 0.18,
 		litterColor: '#4e3a1f',
-		algae: 0.45,
 		exposure: 1.2
 	},
 	summer: {
@@ -218,7 +211,6 @@ export const POND_LOOKS: Record<Season, PondLook> = {
 		bottom: '#585033',
 		litter: 0.1,
 		litterColor: '#4a3a1e',
-		algae: 0.45,
 		exposure: 1.2
 	},
 	autumn: {
@@ -240,7 +232,6 @@ export const POND_LOOKS: Record<Season, PondLook> = {
 		bottom: '#4f4024',
 		litter: 0.72,
 		litterColor: '#7a3f17',
-		algae: 0.45,
 		exposure: 1.2
 	},
 	winter: {
@@ -262,7 +253,6 @@ export const POND_LOOKS: Record<Season, PondLook> = {
 		bottom: '#3c3a30',
 		litter: 0.45,
 		litterColor: '#3a2a1a',
-		algae: 0.45,
 		exposure: 1.25
 	}
 };
@@ -290,7 +280,6 @@ export function applyLook(look: PondLook) {
 	pu.bottom.value.set(look.bottom);
 	pu.litter.value = look.litter;
 	pu.litterColor.value.set(look.litterColor);
-	pu.algae.value = look.algae;
 	pu.exposure.value = look.exposure;
 }
 

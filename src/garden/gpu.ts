@@ -21,6 +21,9 @@ export const drawnBySoftware = () => bySoftware;
 export const isSmallGPU = (vendor = '') =>
 	/software|intel|qualcomm|arm|img|imagination|samsung|mediatek|broadcom/.test(vendor.toLowerCase());
 
+/** Apple's : fast, but slowed far more than the others by one long shader holding much at once */
+export const isAppleGPU = (vendor = '') => /apple/.test(vendor.toLowerCase());
+
 /** Resolves once the page has been visible for `ms` : a tab opened in the background may get no adapter until shown */
 function visibleDelay(ms: number) {
 	return new Promise<void>((resolve) => {

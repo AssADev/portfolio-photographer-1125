@@ -2,7 +2,7 @@ import { MathUtils, Vector2 } from 'three/webgpu';
 
 import { ease } from '#utils/math.ts';
 
-import { EXTRA, PATH, PRINT } from './config';
+import { EXTRA, PATH, PRINT, frameOf } from './config';
 import { NOTE_LIFT, NOTE_LINE, noteTitle, tagWidth } from './world/noteTexture';
 
 /** What the garden shows of a project */
@@ -107,7 +107,8 @@ export function placeItem(
 ): Placement {
 	const spot = item.at?.[portrait ? 'narrow' : 'wide'];
 	const photo = photoOf(item);
-	const size = new Vector2(photo.x + PRINT.border * 2, photo.y + PRINT.border + PRINT.chin);
+	const frame = frameOf(photo.x, photo.y);
+	const size = new Vector2(photo.x + frame.border * 2, photo.y + frame.border + frame.chin);
 	if (spot) {
 		photo.multiplyScalar(spot.scale);
 		size.multiplyScalar(spot.scale);
@@ -131,7 +132,7 @@ export function placeItem(
 		tagHeight
 	);
 	// (a name too long for the widest band takes two lines, the band growing a line taller)
-	const widest = (portrait ? 0.9 : 1.05) + PRINT.note.extra;
+	const widest = (portrait ? 0.9 : 1.08) + PRINT.note.extra;
 	const title = noteTitle(item.title, widest);
 	const named = title?.width ?? 0.24 + item.title.length * 0.058 + PRINT.note.extra;
 	const noteSize = new Vector2(
@@ -197,8 +198,8 @@ export type ExtraPlacement = {
 	yaw: number;
 	size: Vector2;
 	photo: Vector2;
-	/** Its frame : left/right and top, bottom (units) */
-	border: Vector2;
+	/** Its frame : its sides and top, its chin (units) */
+	border: number;
 	chin: number;
 	/** Lying on the print's edge, or slid under it */
 	over: boolean;
@@ -207,7 +208,7 @@ export type ExtraPlacement = {
 /**
  * Where the other pictures of a project lie : around its print, on the side away from its note (and away from the
  * note under it on a portrait screen), some slid under the print's edge, some lying over it ; an instant film, a
- * square one or a bare lab print, each its size and turn
+ * square one or a taller one, each its size and turn
  */
 export function placeExtras(item: GardenItem, index: number, placement: Placement, portrait: number) {
 	const extras = item.extras ?? [];
@@ -224,13 +225,12 @@ export function placeExtras(item: GardenItem, index: number, placement: Placemen
 		const landscape = picture.width > picture.height * 1.05;
 		const format = EXTRA.formats[Math.floor(random(seed + 1) * EXTRA.formats.length)];
 		const scale = MathUtils.lerp(EXTRA.scale[0], EXTRA.scale[1], random(seed + 2));
-		const [pw, ph] = format.photo;
+		const [pw, ph] = format;
 		const photo = new Vector2(...(landscape ? [Math.max(pw, ph), Math.min(pw, ph)] : [pw, ph])).multiplyScalar(
 			scale
 		);
-		const border = new Vector2(format.border, format.border).multiplyScalar(scale);
-		const chin = format.chin * scale;
-		const sheet = new Vector2(photo.x + border.x * 2, photo.y + border.y + chin);
+		const { border, chin } = frameOf(photo.x, photo.y);
+		const sheet = new Vector2(photo.x + border * 2, photo.y + border + chin);
 
 		// Its anchor around the print (in the print's frame, its note's side mirrored away), a little jittered
 		const [ax, az, over] = anchors[k];

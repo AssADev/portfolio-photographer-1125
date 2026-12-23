@@ -403,6 +403,12 @@ export class Field {
 				const sx = smoothstep(soft.negate(), soft, rect.z.sub(abs(shadowLocal.x)));
 				const sz = smoothstep(soft.negate(), soft, rect.w.sub(abs(shadowLocal.y)));
 				const shade = sx.mul(sz).mul(more.w).mul(present.select(1, 0));
+				// (right by one lying there, less sky comes down to the grass : it is seen to touch it)
+				const contact = smoothstep(0.17, -0.03, distance)
+					.mul(float(1).sub(lift.mul(2)).clamp(0, 1))
+					.mul(more.w)
+					.mul(present.select(1, 0));
+				light.assign(light.mul(float(1).sub(contact.mul(contact).mul(0.5))));
 				light.assign(light.mul(float(1).sub(shade.mul(mix(float(0.58), float(0.44), lift)))));
 			});
 

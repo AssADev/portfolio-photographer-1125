@@ -3,9 +3,9 @@ import { useResizeObserver } from '@vueuse/core';
 import gsap from 'gsap';
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
 
-import { clamp } from '#utils/math.ts';
 import { layCard } from '#utils/layCard.ts';
 import { CARD_LEAN, useLean } from '#utils/lean.ts';
+import { clamp } from '#utils/math.ts';
 import { pad } from '#utils/projectStage.ts';
 
 /**
@@ -102,7 +102,8 @@ let step = 0;
 const measure = () => {
 	const ticks = railRef.value?.querySelectorAll<HTMLElement>('button');
 	// (spread out, they are a fraction of a pixel apart : from the first to the last, not the rounding of one gap)
-	step = ticks && ticks.length > 1 ? (ticks[ticks.length - 1].offsetLeft - ticks[0].offsetLeft) / (ticks.length - 1) : 0;
+	step =
+		ticks && ticks.length > 1 ? (ticks[ticks.length - 1].offsetLeft - ticks[0].offsetLeft) / (ticks.length - 1) : 0;
 };
 /** The cursor at `position` (an index, fractional between two ; on the last tick over the next project, beyond) */
 let placed = 0;
@@ -170,17 +171,32 @@ const enter = (timeline: gsap.core.Timeline, at: number) => {
 	const after = at + 0.25 + figures.length * 0.09;
 	const grow = { duration: 0.75, ease: 'power3.out' };
 	layCard(timeline, card, at, 2.6, false)
-		.fromTo(figures, { yPercent: 110, rotation: 8 }, { yPercent: 0, rotation: 0, stagger: 0.09, ...rise }, at + 0.25)
+		.fromTo(
+			figures,
+			{ yPercent: 110, rotation: 8 },
+			{ yPercent: 0, rotation: 0, stagger: 0.09, ...rise },
+			at + 0.25
+		)
 		.fromTo(
 			card.querySelector('.project-stage-count-slash'),
 			{ scaleY: 0, rotation: 22 },
 			{ scaleY: 1, rotation: 22, duration: 0.6, ease: 'power3.inOut', clearProps: 'transform' },
 			after - 0.05
 		)
-		.fromTo(totals, { yPercent: 110, rotation: 8 }, { yPercent: 0, rotation: 0, stagger: 0.09, ...rise }, after + 0.2)
+		.fromTo(
+			totals,
+			{ yPercent: 110, rotation: 8 },
+			{ yPercent: 0, rotation: 0, stagger: 0.09, ...rise },
+			after + 0.2
+		)
 		.fromTo(ticks, { scaleY: 0 }, { scaleY: 1, stagger: 0.045, clearProps: 'transform', ...grow }, at + 0.45)
 		.fromTo(cursorRef.value, { '--grow': 0 }, { '--grow': 1, ...grow }, at + 0.45)
-		.fromTo(cursorRef.value, { opacity: 0 }, { opacity: 1, duration: 0.6, ease: 'power1.out', clearProps: 'opacity' }, at + 0.45);
+		.fromTo(
+			cursorRef.value,
+			{ opacity: 0 },
+			{ opacity: 1, duration: 0.6, ease: 'power1.out', clearProps: 'opacity' },
+			at + 0.45
+		);
 };
 
 defineExpose({ measure, place, enter, fold, unfold });
@@ -228,7 +244,12 @@ defineExpose({ measure, place, enter, fold, unfold });
 				</span>
 			</p>
 			<div class="project-stage-count-ticks">
-				<span ref="rail" class="project-stage-count-rail" :class="{ 'is-folded': folded }" @pointerdown="onDown">
+				<span
+					ref="rail"
+					class="project-stage-count-rail"
+					:class="{ 'is-folded': folded }"
+					@pointerdown="onDown"
+				>
 					<button
 						v-for="index in ticks"
 						:key="index"
@@ -261,13 +282,14 @@ defineExpose({ measure, place, enter, fold, unfold });
 
 .project-stage-count-card {
 	@include museum-card;
+	@include label-room;
 
 	display: flex;
 	flex-direction: column;
 	gap: 12px;
-	padding: 14px 18px 12px;
 	overflow: hidden;
 
+	// (small, over the pictures)
 	@include mq($until: tablet) {
 		gap: 8px;
 		padding: 10px 14px 9px;

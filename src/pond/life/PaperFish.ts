@@ -23,6 +23,66 @@ const BELLY = [
 ] as const;
 /** How deep its tail is notched */
 const NOTCH = 0.13;
+/** The room it takes, in rounds along it : how far along (as its cut), how wide */
+const ROUNDS = [
+	[0.1, 0.16], [0.42, 0.28], [0.78, 0.15], [1.17, 0.25]
+] as const;
+/** Between two of them (m) ; how fast they part (1/s), at most (m/s, rad/s) ; how many times over in a frame : in a crowd, one slid aside meets the next */
+const APART = { gap: 0.016, eager: 12, slide: 0.8, swing: 1.4, times: 4 } as const;
+/** Turned over like a page : how far to the other side it has to head (the sine of it), how long it takes (s) */
+const PAGE = { from: 0.24, lasts: 0.85 } as const;
+
+/** What a sheet needs to know of itself */
+type Sheet = { x: number; z: number; heading: number; length: number; speed: number; way: 'out' | 'down' | null; page: number; faces: number };
+
+/** Its back always up on the screen : heading the other way, it turns over, as a page does, and shows its other face */
+export const turnPage = (fish: Sheet, dt: number) => {
+	const across = Math.sin(fish.heading);
+	if (Math.abs(across) > PAGE.from) fish.faces = across > 0 ? 0 : 1;
+	fish.page += Math.max(-dt / PAGE.lasts, Math.min(dt / PAGE.lasts, fish.faces - fish.page));
+};
+
+/**
+ * Flat and wide, all of them just under the face : they would run through one another. Each where it touches another is
+ * slid aside, and swung round, the smaller the more ; what it swims into slows it down
+ */
+export const partSheets = (all: readonly Sheet[], delta: number) => {
+	const dt = delta / APART.times;
+	for (let i = 0; i < APART.times; i++) slideApart(all, dt);
+};
+
+const slideApart = (all: readonly Sheet[], dt: number) => {
+	const eager = 1 - Math.exp(-dt * APART.eager * APART.times);
+	for (let i = 0; i < all.length; i++)
+		for (let j = i + 1; j < all.length; j++) {
+			const [a, b] = [all[i], all[j]];
+			if (a.way === 'down' || b.way === 'down' || Math.hypot(a.x - b.x, a.z - b.z) > (a.length + b.length) * 1.2) continue;
+			const [ax, az, bx, bz] = [Math.sin(a.heading), Math.cos(a.heading), Math.sin(b.heading), Math.cos(b.heading)];
+			// (where they are the most into each other)
+			let into = 0;
+			let [nx, nz, armA, armB] = [0, 0, 0, 0];
+			for (const [u, wide] of ROUNDS)
+				for (const [v, broad] of ROUNDS) {
+					const [atA, atB] = [(0.3 - u) * a.length, (0.3 - v) * b.length];
+					const dx = a.x + ax * atA - b.x - bx * atB;
+					const dz = a.z + az * atA - b.z - bz * atB;
+					const far = Math.hypot(dx, dz) || 1e-4;
+					const over = wide * a.length + broad * b.length + APART.gap - far;
+					if (over > into) [into, nx, nz, armA, armB] = [over, dx / far, dz / far, atA, atB];
+				}
+			if (!into) continue;
+			const share = b.length ** 2 / (a.length ** 2 + b.length ** 2);
+			for (const [fish, sign, part, arm, sx, sz] of [[a, 1, share, armA, ax, az], [b, -1, 1 - share, armB, bx, bz]] as const) {
+				const gone = Math.min(into * part * eager, APART.slide * dt);
+				fish.x += nx * sign * gone;
+				fish.z += nz * sign * gone;
+				const swing = ((nx * sz - nz * sx) * sign * gone * arm) / (fish.length ** 2 * 0.25);
+				fish.heading += Math.max(-APART.swing * dt, Math.min(APART.swing * dt, swing));
+				const against = -(nx * sx + nz * sz) * sign;
+				if (against > 0) fish.speed *= Math.exp(-dt * 9 * against);
+			}
+		}
+};
 
 const outAt = (way: readonly (readonly [number, number])[], u: number) => {
 	const k = Math.max(1, way.findIndex(([at]) => at >= u));
@@ -81,6 +141,8 @@ const PAPERS = [
 export function paperMaterial(maps: PondMaps) {
 	const material = veiled(new NodeMaterial());
 	material.side = DoubleSide;
+	// (one sheet over another, whole, never one through the other)
+	material.depthWrite = false;
 	const at = attribute('paperAt', 'vec3') as Vec3;
 	const part = attribute('paperPart', 'float') as Float;
 	const body = attribute('fishBody', 'vec4') as Vec4;
@@ -94,6 +156,9 @@ export function paperMaterial(maps: PondMaps) {
 	const right = vec3(cos(heading), 0, sin(heading).negate());
 	const up = level.mul(sin(pitch)).add(vec3(0, cos(pitch), 0));
 	const taped = step(0.5, part);
+	// (turning over, it stands on its edge for a moment, less than it would : never out of the water)
+	const page = pose.w.mul(Math.PI);
+	const abreast = right.mul(cos(page)).sub(up.mul(sin(page).mul(0.4)));
 	// (a sheet : it hardly bends in its own plane, it ripples up and down as the water runs along it)
 	const bent = (along: Float) => {
 		const behind = max(along.sub(0.3), 0);
@@ -108,12 +173,13 @@ export function paperMaterial(maps: PondMaps) {
 	// (creased along its middle, once folded in two)
 	const crease = abs(at.y).mul(-0.1).mul(L);
 	material.positionNode = vec3(body.x, sunk.mul(-0.75), body.z)
-		.add(right.mul(at.y.add(bent(u)).mul(L)))
+		.add(right.mul(bent(u).mul(L)))
+		.add(abreast.mul(at.y.mul(L)))
 		.add(up.mul(rise.add(crease)))
 		.add(ahead.mul(float(0.3).sub(u).mul(L)));
 	const vAt = varying(at) as Vec3;
 	const vPart = varying(part) as Float;
-	const vNormal = varying(up.add(ahead.mul(slope)).add(right.mul(at.y.sign().mul(0.14)))) as Vec3;
+	const vNormal = varying(up.add(ahead.mul(slope)).add(right.mul(at.y.sign().mul(cos(page)).mul(0.14).add(sin(page).mul(0.5))))) as Vec3;
 	const vDepth = varying(sunk.sub(rise)) as Float;
 	const vKind = varying(motion.w) as Float;
 

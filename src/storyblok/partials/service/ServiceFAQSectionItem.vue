@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { ref, useId } from 'vue';
 
+import { typeset } from '#utils/typeset.ts';
+
 import IconPlusMinus from '#components/partials/IconPlusMinus.vue';
 import RichText from '#components/utils/RichText.vue';
-
-import { typeset } from '#utils/typeset.ts';
 
 import type { StoryblokServiceFAQSectionItem } from '#types/component-types-sb.js';
 
@@ -54,7 +54,7 @@ const isToggled = ref(false);
 		align-items: center;
 		justify-content: space-between;
 		width: 100%;
-		padding: max(13px, 14 * var(--u)) 0;
+		padding: var(--row) 0;
 		font-size: max(20px, 23 * var(--u));
 		line-height: 1.15;
 		color: $ink;

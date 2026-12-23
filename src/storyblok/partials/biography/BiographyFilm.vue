@@ -8,6 +8,8 @@ import { storyblokSources } from '#utils/storyblokImage.ts';
 
 import type { BiographyFilm } from '#storyblok/helpers/biographyPage.ts';
 
+import { frameShares } from '../../../garden/config';
+
 /**
  * A film in a white print : it plays by itself, silent, while it is in sight. Behind it, the photo taken that day :
  * hovered (on a touch screen, come to the middle), the photo slides out, and the print leans toward the mouse, the photo
@@ -95,7 +97,7 @@ onBeforeUnmount(() => {
 		ref="root"
 		class="biography-film"
 		:class="{ 'is-out': out }"
-		:style="{ '--side': side }"
+		:style="{ '--side': side, ...frameShares(3, 5) }"
 		:href="film.link.url || undefined"
 		draggable="false"
 		:target="film.link.target"

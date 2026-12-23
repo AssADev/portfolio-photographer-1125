@@ -16,7 +16,7 @@ import { $pondWithdraws } from '#stores/pond.ts';
 import { $seamless } from '#stores/transit.ts';
 
 import type { Garden, GardenItem } from '../../garden/Garden';
-import { PRINT } from '../../garden/config';
+import { PRINT, frameOf } from '../../garden/config';
 import { awaitGPU, probeGPU, recoverGPU, settleForWebGL } from '../../garden/gpu';
 import { unitToQuad } from '../../garden/quad';
 import { startSky } from '../../garden/sky';
@@ -469,10 +469,11 @@ const onResize = () => {
 /** A print's photo within its sheet (`sheet` : its corners on screen), and its white frame (fractions of the photo) */
 const photoIn = (sheet: [number, number][], landscape: boolean) => {
 	const [width, height] = landscape ? PRINT.photoLandscape : PRINT.photoPortrait;
-	const whole = [width + PRINT.border * 2, height + PRINT.border + PRINT.chin];
-	const left = PRINT.border / whole[0];
-	const top = PRINT.border / whole[1];
-	const bottom = 1 - PRINT.chin / whole[1];
+	const { border, chin } = frameOf(width, height);
+	const whole = [width + border * 2, height + border + chin];
+	const left = border / whole[0];
+	const top = border / whole[1];
+	const bottom = 1 - chin / whole[1];
 	return {
 		points: [
 			unitToQuad(sheet, left, top),
@@ -480,12 +481,7 @@ const photoIn = (sheet: [number, number][], landscape: boolean) => {
 			unitToQuad(sheet, 1 - left, bottom),
 			unitToQuad(sheet, left, bottom)
 		],
-		frame: [PRINT.border / width, PRINT.border / height, PRINT.border / width, PRINT.chin / height] as [
-			number,
-			number,
-			number,
-			number
-		],
+		frame: [border / width, border / height, border / width, chin / height] as [number, number, number, number],
 		aspect: width / height
 	};
 };

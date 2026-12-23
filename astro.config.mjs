@@ -11,6 +11,7 @@ import svgLoader from 'vite-svg-loader';
 
 import storyblokLocales from './integrations/storyblokLocales';
 import { remoteControl } from './tools/perf/remoteControl.mjs';
+import { freshen, keepStoryblok } from './tools/storyblokLocalCache.mjs';
 
 // Automatically map Storyblok components to their corresponding Astro components
 // This creates an object where keys are component names and values are their file paths
@@ -120,6 +121,18 @@ export default defineConfig({
 					// Find 'v-animate="..."' and add 'data-v-animate="..."' BEFORE it :
 					// This ensures the attribute is exported in SSR for initial CSS styling
 					return code.replace(/(v-animate(\.[\w]+)*\s*=\s*['"]([^'"]*)['"])/g, 'data-v-animate="$3" $1');
+				}
+			},
+			// TEMPORARY, to take out for the final release : Storyblok's answers kept ten minutes, in development only
+			{
+				name: 'storyblok-local-cache',
+				apply: 'serve',
+				configureServer(server) {
+					keepStoryblok();
+					server.middlewares.use((req, _res, next) => {
+						freshen(req);
+						next();
+					});
 				}
 			},
 			// In development : what `?debug` measures on a device that cannot be inspected from here (an iPhone), kept in

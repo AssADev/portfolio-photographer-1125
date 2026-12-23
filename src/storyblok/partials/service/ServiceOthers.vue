@@ -89,8 +89,8 @@ defineProps<{ others: ServicePageData['others']; ready: boolean }>();
 }
 
 .service-others-tag {
-	@include label-tag(8%);
-	@include label-tag-sheet(76%);
+	@include label-tag;
+	@include label-tag-sheet;
 
 	display: flex;
 }

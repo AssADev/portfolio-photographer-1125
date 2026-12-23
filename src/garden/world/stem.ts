@@ -28,9 +28,9 @@ export function createStem(segments = 6) {
  * Bent by `bend` (which way over the ground, how much) : its foot fixed, as long as ever, an arc of a circle ; what it
  * bears turns with its end. However hard it is pushed, it gives way up to `most` (rad) and no further
  */
-export const bending = (bend: Vec2, most: number) => {
+export const bending = (bend: Vec2, most: number | Float) => {
 	const much = length(bend).max(1e-4) as Float;
-	const angle = much.div(much.mul(much).div(most * most).add(1).sqrt()).max(1e-4) as Float;
+	const angle = much.div(much.mul(much).div(typeof most === 'number' ? most * most : most.mul(most)).add(1).sqrt()).max(1e-4) as Float;
 	const way = bend.div(much) as Vec2;
 	const [c, s] = [cos(angle), sin(angle)];
 	return {

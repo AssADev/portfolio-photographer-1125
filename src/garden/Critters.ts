@@ -7,6 +7,7 @@ import { Beast, type Light, type Tint } from '../pond/life/Beast';
 import { type Float, type Vec2, type Vec3, type Vec4, dapple, foliageLight, lawnBehind, multiplied, output, seasonShare, snowAt, u } from './shared';
 import { restingOn } from './world/Litter';
 import { createFan } from './world/fan';
+import { passing } from './world/passers';
 
 /** What a point is made of, told by its tint's mark : skin, fur, a spine */
 const BARE = 0;
@@ -49,7 +50,18 @@ export type Critter = {
 	rears?: number;
 	/** Coming up out of its burrow, its nose to the sky (below 0), going down in it (over 0) : how steep (rad) */
 	climbs?: number;
+	/** The pointer near : how much it minds it (0..1), which way it is from straight ahead (rad) */
+	heed?: { much: number; way: number };
 };
+/** How far it parts the flowers on its way, along its body : not while it is under the ground, less as it leaps over them */
+const parting = ({ kind, x, y, z, size, heading, leap, ball }: Critter) => ({
+	x,
+	z,
+	heading,
+	long: size * (kind === 'rabbit' ? 0.34 : 0.27) * (1 - ball * 0.75),
+	wide: size * (kind === 'rabbit' ? 0.17 : 0.23),
+	parts: size > 0.01 ? ease((y + 0.1) / 0.3) * (1 - Math.min(0.5, leap * 0.25)) : 0
+});
 /** Its shade, as it comes up : none while it is under */
 const shaded = ({ y, size }: Critter) => size * ease(1 - (GRASS - y) / 0.42);
 /** What a rabbit does, stopped : nibbles, stands up to look about, washes its face, scratches its ear, or nothing */
@@ -628,13 +640,16 @@ export class Critters {
 		const { joints } = this.body;
 		const { hare, seed } = beast;
 		if (!hare) return;
+		const heed = critter.heed?.much ?? 0;
+		const toward = critter.heed?.way ?? 0;
 		const { much } = hare;
 		const at = hop ? hop.at : 1;
 		const amp = 0.62 + 0.38 * Math.min(1.3, hop?.high ?? 0);
 		const moved = (keys: readonly (readonly [number, number])[]) => (at < 1 ? keyed(at, keys) * amp : 0);
 		// (stopped for good, one thing after another ; off again, whatever it was at is left at once)
 		const still = sits > 0.55 && at >= 1;
-		if (!still) [hare.does, hare.left] = ['rests', between(0.5, 1.1)];
+		// (something near : it stops short, all ears)
+		if (!still || heed > 0.3) [hare.does, hare.left] = ['rests', between(0.5, 1.1)];
 		else if ((hare.left -= dt) < 0) {
 			const before = hare.does;
 			const drawn = Math.random();
@@ -696,15 +711,16 @@ export class Critters {
 
 		const rub = time * 11;
 		// Its head : level whatever its body does ; down in the grass, jaws at work ; nodding under its paws
-		beast.gaze += (look * (0.25 + watch * 0.95 + (1 - graze - wash) * 0.45) - beast.gaze) * (1 - Math.exp(-dt * (watch > 0.4 ? 7 : 3.2)));
+		const looks = look * (0.25 + watch * 0.95 + (1 - graze - wash) * 0.45);
+		beast.gaze += (looks + (toward * 0.92 - looks) * heed - beast.gaze) * (1 - Math.exp(-dt * (watch > 0.4 ? 7 : 3.2 + heed * 5)));
 		const chews = Math.sin(time * 19 + seed) * graze * Math.max(0, Math.sin(time * 1.7 + seed) + 0.35);
 		const head = joints[beast.head];
 		head.turn.set(
-			-pitch * 0.72 - Math.min(0, climbs) * 0.86 + graze * (0.5 + Math.sin(time * 1.7 + seed) * 0.14) + chews * 0.035 + wash * (0.46 + Math.sin(rub * 0.5) * 0.07) + scratch * 0.2,
+			-pitch * 0.72 - heed * 0.13 - Math.min(0, climbs) * 0.86 + graze * (0.5 + Math.sin(time * 1.7 + seed) * 0.14) + chews * 0.035 + wash * (0.46 + Math.sin(rub * 0.5) * 0.07) + scratch * 0.2,
 			beast.gaze * (1 - wash * 0.6) + twist * 0.5 + wash * Math.sin(time * 1.3 + seed) * 0.12 - scratch * 0.3,
 			beast.gaze * -0.1 + scratch * (0.42 + itch * 0.02)
 		);
-		(head.shift ??= new Vector3()).set(0, -graze * 0.035 + watch * 0.02 - wash * 0.02, graze * 0.035 - wash * 0.03);
+		(head.shift ??= new Vector3()).set(0, -graze * 0.035 + (watch + heed * 0.8) * 0.02 - wash * 0.02, graze * 0.035 - wash * 0.03);
 
 		// Its forelegs : reaching ahead ; hung before its chest, stood up, its paws limp ; wiping its face from its cheeks to
 		// its nose, both together then one after the other
@@ -758,20 +774,20 @@ export class Critters {
 			const side = k ? -1 : 1;
 			const spring = hare.ears[k];
 			const flick = Math.max(0, Math.sin(time * 1.1 + seed + k * 2.1)) ** 24;
-			const want = 0.06 + watch * 0.98 + peers * 0.9 + graze * 0.12 + sits * 0.1 + wash * 0.5 + flick * 0.3 - Math.max(-0.75, Math.min(0.3, speed * 0.09)) + (k ? 0 : scratch * 0.3);
+			const want = 0.06 + Math.max(watch * 0.98, heed * 0.9) + peers * 0.9 + graze * 0.12 + sits * 0.1 + wash * 0.5 + flick * 0.3 - Math.max(-0.75, Math.min(0.3, speed * 0.09)) + (k ? 0 : scratch * 0.3);
 			// (in steps short enough for its spring, on a slow screen too)
 			for (let n = 0; n < 2; n++) {
 				spring.speed += ((want - spring.at) * 170 - spring.speed * 13) * (dt / 2);
 				spring.at += spring.speed * (dt / 2);
 			}
-			const turns = Math.sin(time * (0.8 + k * 0.33) + seed * (k + 1)) ** 3 * watch * 0.6;
+			const turns = Math.sin(time * (0.8 + k * 0.33) + seed * (k + 1)) ** 3 * watch * 0.6 + toward * heed * 0.28;
 			joints[ear].turn.set(Math.max(-0.2, Math.min(1.35, spring.at)), side * (-flick * 0.3 - watch * 0.1) + turns, side * -watch * 0.12);
 		});
 		joints[beast.tail].turn.set(-moved(HOP.back) * 0.8 - leap * 0.25 - watch * 0.3, 0, 0);
 	}
 
 	/** A hedgehog : its waddle, nose to the ground ; what it does once stopped ; how it rolls up, and comes out again */
-	private hog({ kind, x, y, z, size, heading, walks, leap, sits, look, ball, climbs = 0 }: Critter, beast: Bones, dt: number, time: number) {
+	private hog({ kind, x, y, z, size, heading, walks, leap, sits, look, ball, climbs = 0, heed: { much: heed, way: toward } = { much: 0, way: 0 } }: Critter, beast: Bones, dt: number, time: number) {
 		const { joints } = this.body;
 		const { hog, seed } = beast;
 		if (!hog) return;
@@ -792,6 +808,8 @@ export class Critters {
 			hog.left = { rests: between(0.3, 1.3), root: between(1.8, 4.2), sniff: between(1.3, 2.8), scratch: between(0.9, 1.5), shake: between(0.45, 0.65) }[hog.does] / Math.sqrt(quick);
 			if (hog.does === 'scratch') hog.side = Math.random() < 0.5 ? 1 : -1;
 		}
+		// (something near : its nose up to it)
+		if (still && heed > 0.3 && hog.does !== 'shake') [hog.does, hog.left] = ['sniff', between(0.3, 0.8)];
 		for (const what of BUSY) much[what] += ((hog.does === what ? 1 : 0) - much[what]) * (1 - Math.exp(-dt * (what === 'shake' ? 14 : still ? 5 : 11)));
 		const { root: noses, sniff, scratch, shake } = much;
 
@@ -844,7 +862,8 @@ export class Critters {
 		(haunch.shift ??= new Vector3()).set(0, -coil * 0.02, coil * 0.03);
 
 		// Its head : low as it goes, from side to side, always after some smell ; up, then this way and that, in the wind
-		beast.gaze += (look * (1 - away * 0.8) * (1 - noses * 0.5) - beast.gaze) * (1 - Math.exp(-dt * (2.6 + sniff * 3)));
+		const looks = look * (1 - away * 0.8) * (1 - noses * 0.5);
+		beast.gaze += (looks + (toward * 1.15 - looks) * heed - beast.gaze) * (1 - Math.exp(-dt * (2.6 + sniff * 3)));
 		const peeps = Math.exp(-(((ball - PEEKS) / 0.12) ** 2));
 		const sweeps = Math.sin(time * 2.1 * quick + seed) * 0.2 * away + Math.sin(time * 1.5 * quick + seed) * 0.34 * noses + Math.sin(time * 1.9 + seed) * 0.24 * peeps;
 		const fits = Math.max(0, Math.sin(time * 1.7 * quick + seed * 3) + 0.35) * (0.25 + sniff + noses * 0.6 + peeps + away * 0.3);
@@ -881,12 +900,14 @@ export class Critters {
 			this.under?.at.setXYZW(i, x, Math.max(0, leap * 0.2 * size + y - GRASS), z, shaded(critter) * (1 - round * 0.18));
 			this.under?.way.setX(i, heading);
 		});
+		passing(party.map(parting));
 		if (this.under) this.under.at.needsUpdate = this.under.way.needsUpdate = true;
 		this.body.pose(_still);
 		this.body.show(true);
 	}
 
 	public dispose() {
+		passing([]);
 		this.under?.mesh.geometry.dispose();
 		(this.under?.mesh.material as NodeMaterial | undefined)?.dispose();
 		this.body.dispose();

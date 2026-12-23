@@ -47,7 +47,7 @@ const finish = (canvas: HTMLCanvasElement) => {
 
 /** A canvas for a sheet `width` × `height` units */
 /** The label's drawings, in thousandths of 3 units : its margin, its name's size and spacing */
-const PAD = 15;
+const PAD = 21;
 const TITLE_SIZE = 58;
 const TITLE_SPACING = -0.6;
 const DRAWN_UNIT = 0.003;
@@ -184,7 +184,7 @@ const words = (
 	spaced(context, unit * LINE_SPACING);
 	context.fillStyle = MUTE;
 	// (its line is a tag of its own, over its upper edge : its name alone here)
-	if (!item.line) context.fillText(`N° ${item.number}`, pad, 25 * unit);
+	if (!item.line) context.fillText(`N° ${item.number}`, pad, 29 * unit);
 
 	context.fillStyle = INK;
 	spaced(context, TITLE_SPACING * unit);
@@ -192,7 +192,7 @@ const words = (
 	const size = Math.min(...lines.map((line) => fit(context, line, TITLE_FONT, TITLE_SIZE * unit, width - pad * 2)));
 	context.font = TITLE_FONT(size);
 	// (a smaller name kept where the full one stands : its middle, not its baseline)
-	const baseline = (item.line ? 80 - LINE_LIFT : 80) * unit - (TITLE_SIZE * unit - size) * 0.32;
+	const baseline = (item.line ? 83 - LINE_LIFT : 83) * unit - (TITLE_SIZE * unit - size) * 0.32;
 	lines.forEach((line, k) => context.fillText(line, pad - 1.5 * unit, baseline + k * TITLE_LINE * unit));
 };
 

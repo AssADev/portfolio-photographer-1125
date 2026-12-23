@@ -1,5 +1,5 @@
 import type { TextRun } from '../utils/richTextRuns';
-import { PRINT } from './config';
+import { frameOf } from './config';
 import { type GardenItem, type GardenPicture, type Spot, photoOf } from './layout';
 
 /** A project whose pictures may stand for a service : its cover and the others round it */
@@ -55,9 +55,10 @@ const LABEL = { wide: 0.5, narrow: 0.74 };
 /** How large a product's print is (units), its frame with it */
 const sheetOf = (product: GardenPicture, scale: number) => {
 	const photo = photoOf({ ...product, product: true });
+	const { border, chin } = frameOf(photo.x, photo.y);
 	return {
-		width: (photo.x + PRINT.border * 2) * scale,
-		height: (photo.y + PRINT.border + PRINT.chin) * scale
+		width: (photo.x + border * 2) * scale,
+		height: (photo.y + border + chin) * scale
 	};
 };
 

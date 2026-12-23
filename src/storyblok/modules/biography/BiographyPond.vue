@@ -136,7 +136,7 @@ const place = ({ x, y, w, turn, pace = 9 }: Place) => ({
 type Story = {
 	lay: 'sides' | 'pair' | 'close';
 	films: (Place & { side: 1 | -1 })[];
-	note: Place;
+	note: Omit<Place, 'y'>;
 	height: number;
 };
 const STORIES: Story[] = [
@@ -146,8 +146,8 @@ const STORIES: Story[] = [
 			{ x: -37.5, y: 92, w: 18.5, turn: -4, side: -1, pace: 10 },
 			{ x: 37, y: 112, w: 16.5, turn: 5, side: 1, pace: 8 }
 		],
-		note: { x: -5, y: 152, w: 29, turn: -1.5, pace: 11 },
-		height: 232
+		note: { x: -5, w: 29, turn: -1.5, pace: 11 },
+		height: 214
 	},
 	{
 		lay: 'pair',
@@ -155,8 +155,8 @@ const STORIES: Story[] = [
 			{ x: 18, y: 100, w: 19, turn: -5, side: -1, pace: 9 },
 			{ x: 34, y: 126, w: 17.5, turn: 6, side: 1, pace: 11 }
 		],
-		note: { x: -25, y: 172, w: 33, turn: 1.5, pace: 10 },
-		height: 256
+		note: { x: -25, w: 33, turn: 1.5, pace: 10 },
+		height: 238
 	},
 	{
 		lay: 'close',
@@ -164,10 +164,13 @@ const STORIES: Story[] = [
 			{ x: -28, y: 96, w: 25, turn: 3, side: -1, pace: 11 },
 			{ x: -11, y: 148, w: 14, turn: -7, side: 1, pace: 8 }
 		],
-		note: { x: 25, y: 166, w: 26, turn: -2.5, pace: 9 },
-		height: 250
+		note: { x: 25, w: 26, turn: -2.5, pace: 9 },
+		height: 228
 	}
 ];
+/** A scene's label lies so far above its end (svh) : it comes to its title once that one goes back to the water */
+const LABEL_ABOVE = 10;
+const LEARNT_HEIGHT = 200;
 const storyAt = (index: number) => STORIES[index % STORIES.length];
 
 /** Under the portrait, which side each comes out from */
@@ -187,6 +190,12 @@ const PARTING: (Place & { away: 1 | -1 })[] = [
 	{ x: 38, y: 128, w: 14, turn: 9, away: 1, pace: 10 },
 	{ x: -40, y: 134, w: 15, turn: 5, away: -1, pace: 12 }
 ];
+
+/**
+ * The last question's scene (svh), and how far down the screen its label lies as the question starts to go back to the
+ * water : it goes by like any other, and only comes to the middle once that one is gone
+ */
+const YOU = { height: 214, under: 92 };
 
 const heroPrints = computed(() => [page.prints.at(-1), page.prints.at(1)].filter((print) => !!print));
 /** A wide one for the way he learnt, a small one behind it */
@@ -257,7 +266,7 @@ const parting = computed(() => {
 			</div>
 		</section>
 
-		<section class="biography-scene is-learnt" data-scene>
+		<section class="biography-scene is-learnt" :style="{ '--height': LEARNT_HEIGHT }" data-scene>
 			<div class="biography-title-frame">
 				<h2 class="biography-title is-word" data-title>{{ $t('biographySelfTaught') }}</h2>
 			</div>
@@ -291,7 +300,7 @@ const parting = computed(() => {
 				</PondAfloat>
 				<PondAfloat
 					class="biography-thing is-note"
-					:style="place({ x: 24, y: 138, w: 28, turn: -2, pace: 11 })"
+					:style="place({ x: 24, y: LEARNT_HEIGHT - LABEL_ABOVE, w: 28, turn: -2, pace: 11 })"
 					:ready
 				>
 					<PondNote :text="$t('biographySelfTaughtText')" />
@@ -323,13 +332,17 @@ const parting = computed(() => {
 				>
 					<BiographyFilm :film="film" :side="storyAt(index).films[filmIndex % 2].side" />
 				</PondAfloat>
-				<PondAfloat class="biography-thing is-note" :style="place(storyAt(index).note)" :ready>
+				<PondAfloat
+					class="biography-thing is-note"
+					:style="place({ ...storyAt(index).note, y: storyAt(index).height - LABEL_ABOVE })"
+					:ready
+				>
 					<PondNote :text="story.text" />
 				</PondAfloat>
 			</div>
 		</section>
 
-		<section class="biography-scene is-you" data-scene>
+		<section class="biography-scene is-you" :style="{ '--height': YOU.height }" data-scene>
 			<div class="biography-title-frame">
 				<h2 class="biography-title is-question" :style="{ '--letters': $t('biographyYou').length }" data-title>
 					{{ $t('biographyYou') }}
@@ -353,21 +366,20 @@ const parting = computed(() => {
 						/>
 					</PondAfloat>
 				</div>
-				<div
+				<PondAfloat
 					class="biography-thing is-note is-contact"
-					:style="place({ x: 0, y: 158, w: 28, turn: -1.5, pace: 10 })"
+					:style="place({ x: 0, y: YOU.height - 100 + YOU.under, w: 28, turn: -1.5, pace: 10 })"
+					:ready
 				>
-					<PondAfloat class="biography-contact" from="bottom" :ready>
-						<PondNote :title="$t('biographyYouTitle')" :text="$t('biographyYouText')">
-							<Button
-								v-if="page.contact"
-								:link="page.contact.link"
-								:text="page.contact.label || $t('biographyContact')"
-								theme="dot-dark"
-							/>
-						</PondNote>
-					</PondAfloat>
-				</div>
+					<PondNote :title="$t('biographyYouTitle')" :text="$t('biographyYouText')">
+						<Button
+							v-if="page.contact"
+							:link="page.contact.link"
+							:text="page.contact.label || $t('biographyContact')"
+							theme="dot-dark"
+						/>
+					</PondNote>
+				</PondAfloat>
 			</div>
 		</section>
 
@@ -393,14 +405,6 @@ const parting = computed(() => {
 
 	&.is-hero {
 		--height: 152;
-	}
-
-	&.is-learnt {
-		--height: 214;
-	}
-
-	&.is-you {
-		--height: 256;
 	}
 
 	&.is-signature {
@@ -551,22 +555,12 @@ const parting = computed(() => {
 		z-index: 1;
 	}
 
-	// (the last label waits under its question until the page goes on)
-	&.is-contact {
-		bottom: 10svh;
-	}
-
 	&.is-note {
 		z-index: 2;
 		width: max(290px, var(--w) * 1vw);
 		max-width: 480px;
 		margin-left: calc(min(max(290px, var(--w) * 1vw), 480px) / -2);
 	}
-}
-
-.biography-contact {
-	position: sticky;
-	top: 63svh;
 }
 
 // The two under the portrait : hidden by it, then their edges past it, then out on either side (× their own width)
@@ -601,7 +595,7 @@ const parting = computed(() => {
 @include mq($until: tablet) {
 	.biography-scene {
 		height: auto;
-		padding-bottom: 42svh;
+		padding-bottom: 4svh;
 
 		&.is-signature {
 			height: 130svh;

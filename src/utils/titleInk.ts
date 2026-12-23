@@ -1,7 +1,7 @@
 import type { TitleInk, WaterTitle } from '#stores/pond.ts';
 
 /** Around the words (screen heights) : the room the water needs to bend them */
-const ROOM = 0.1;
+export const ROOM = 0.1;
 /** The most pixels one is drawn on, across */
 const MOST = 2560;
 

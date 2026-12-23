@@ -7,7 +7,7 @@ import { momentOf, sunHours } from '#utils/daylight.ts';
 import { escapeHtml } from '#utils/escapeHtml.ts';
 import { fieldDate, formatDateForSubmission, parseFieldDate } from '#utils/formatDate.ts';
 import { heldRuns, starredRuns } from '#utils/richTextRuns.ts';
-import { easterOf, feastOf } from '#utils/secrets.ts';
+import { easterOf, feastOf, isGreatDay } from '#utils/secrets.ts';
 import { assetSize } from '#utils/storyblokImage.ts';
 
 const ANSWERS = [
@@ -107,4 +107,12 @@ test('the feasts fall on their days : Easter from its Friday to its Monday', () 
 	assert.equal(feastOf(new Date(2029, 3, 1)), 'april');
 	assert.equal(feastOf(new Date(2029, 3, 2)), 'easter');
 	assert.equal(feastOf(new Date(2026, 6, 14)), null);
+});
+
+test("the butterflies and the fireworks : New Year's, the 14th of July, Téo's birthday, Saint Nicholas', no other day", () => {
+	const days = Array.from({ length: 365 }, (_, i) => new Date(2027, 0, 1 + i)).filter(isGreatDay);
+	assert.deepEqual(
+		days.map((day) => `${day.getDate()}/${day.getMonth() + 1}`),
+		['1/1', '14/7', '3/9', '6/12', '31/12']
+	);
 });

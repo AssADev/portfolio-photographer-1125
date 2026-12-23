@@ -1,20 +1,9 @@
-import { PRINT } from '../garden/config';
+import { frameOf } from '../garden/config';
 import { clamp } from './math';
 import { PROJECT_WIDTHS } from './storyblokImage';
 
-/**
- * A print's white frame around a picture `width` × `height` px : as the home's print of that shape has it (a landscape
- * print's photo is lower, its chin the same : taller for its height)
- */
-export const frameOf = (width: number, height: number) => {
-	const landscape = width > height * 1.05;
-	const unit = height / (landscape ? PRINT.photoLandscape[1] : PRINT.photoPortrait[1]);
-	return { side: PRINT.border * unit, top: PRINT.border * unit, chin: PRINT.chin * unit };
-};
-
 /** The thickest frame (a landscape print's), for a picture as high as 1 : what the line makes room for */
-const SIDE = PRINT.border / PRINT.photoLandscape[1];
-const CHIN = PRINT.chin / PRINT.photoLandscape[1];
+const { border: SIDE, chin: CHIN } = frameOf(1, 1);
 
 /** What the line leaves under it (px) : the label (and the count beside it) over the bar at the screen's foot */
 const BELOW = { desktop: 240, mobile: 215 };
@@ -25,10 +14,10 @@ const MOBILE = 768;
 /** The room a picture as high as 1 takes under the line's middle, its chin included */
 const ROOM = 0.52 + (CHIN + SIDE) / 2;
 
-/** The same, as fractions of the picture's size (left, top, right, bottom) : the flight's */
+/** A print's white frame as fractions of its picture's size (left, top, right, bottom) : the flight's */
 export const frameFractions = (width: number, height: number): [number, number, number, number] => {
-	const { side, top, chin } = frameOf(width, height);
-	return [side / width, top / height, side / width, chin / height];
+	const { border, chin } = frameOf(width, height);
+	return [border / width, border / height, border / width, chin / height];
 };
 
 /**

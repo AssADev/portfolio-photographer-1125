@@ -11,7 +11,7 @@ import { onceQuiet, whenQuiet } from '#utils/stillness.ts';
 
 import { $garden, $lawnCircle, type LawnCircle } from '#stores/garden.ts';
 import { $global } from '#stores/global.ts';
-import { $pondStatus, $pondWithdraws, $waterLanding, $waterTitle } from '#stores/pond.ts';
+import { $pondStatus, $pondWithdraws, $waterLanding, $waterRest, $waterTitle } from '#stores/pond.ts';
 import { $seamless } from '#stores/transit.ts';
 
 import { awaitGPU, probeGPU, recoverGPU, settleForWebGL } from '../../garden/gpu';
@@ -68,7 +68,13 @@ let lastFront: { at: number; front: number } | null = null;
 
 const active = () => phase.value !== 'off';
 
-const onResize = () => pond?.resize(window.innerWidth, stageHeight());
+/** When the screen last changed (ms) : what follows from it may move under the eye */
+let resized = -Infinity;
+const RESIZING = 1000;
+const onResize = () => {
+	resized = performance.now();
+	pond?.resize(window.innerWidth, stageHeight());
+};
 // (a finger draws no wake across the water, as it combs no grass in the garden : it scrolls ; only its tap answers)
 const onMove = (event: PointerEvent) =>
 	event.pointerType !== 'touch' && active() && pond?.pointerMove(event.clientX, event.clientY);
@@ -79,6 +85,15 @@ const onLeave = () => pond?.pointerLeave();
  */
 const along = { kept: 0, slid: 0 };
 const follow = () => pond?.setScroll(along.kept + along.slid + window.scrollY / stageHeight());
+/** The page's last title stays on screen as it ends : no plant over it there */
+const keepClear = () => {
+	const rest = $waterRest.get();
+	pond?.keepClear(
+		rest,
+		rest ? along.kept + along.slid + rest.scroll / stageHeight() : 0,
+		performance.now() - resized < RESIZING
+	);
+};
 // (leaving, its page gone : the next one starts from its top, the water stays where it was rather than sweep back)
 const onScroll = () => active() && (phase.value !== 'leaving' || wanted()) && follow();
 const INTERACTIVE = 'button, a, input, textarea, select, label, [data-afloat]';
@@ -174,6 +189,7 @@ const ensure = (): Promise<Pond | null> =>
 		onResize();
 		follow();
 		created.write($waterTitle.get().title, $waterTitle.get().amount);
+		keepClear();
 		$pondStatus.set('ready');
 		window.addEventListener('resize', onResize);
 		window.addEventListener('pointermove', onMove, { passive: true });
@@ -382,6 +398,7 @@ const onPage = async () => {
 	gsap.killTweensOf(opening);
 	gsap.killTweensOf(along);
 	along.kept = along.slid = 0;
+	keepClear();
 	follow();
 	// (it comes to be as the garden does, once it shows : the water first, then all that lives in it)
 	created.hold();
@@ -412,7 +429,13 @@ const RUN = 0.9;
 const RUN_DURATION = 1.9;
 const runOn = () => {
 	if (reducedMotion()) return;
-	gsap.to(along, { slid: `+=${RUN}`, duration: RUN_DURATION, ease: 'power2.inOut', onUpdate: follow });
+	gsap.to(along, {
+		slid: `+=${RUN}`,
+		duration: RUN_DURATION,
+		ease: 'power2.inOut',
+		onUpdate: follow,
+		onComplete: keepClear
+	});
 };
 // (the page swapped, back at its top : the water where it was)
 const onSwap = () => {
@@ -467,6 +490,7 @@ let unlisten: (() => void) | null = null;
 let unlistenSeamless: (() => void) | null = null;
 let unlistenTitle: (() => void) | null = null;
 let unlistenLanding: (() => void) | null = null;
+let unlistenRest: (() => void) | null = null;
 
 onMounted(() => {
 	window.addEventListener('scroll', onScroll, { passive: true });
@@ -475,6 +499,7 @@ onMounted(() => {
 	document.addEventListener('astro:before-swap', onSwap);
 	unlisten = $lawnCircle.subscribe(clip);
 	unlistenTitle = $waterTitle.listen(({ title, amount }) => pond?.write(title, amount));
+	unlistenRest = $waterRest.listen(keepClear);
 	unlistenLanding = $waterLanding.listen((box) => box && active() && pond?.land(box));
 	// (the lawn gone : it is all there, whatever round was seen last)
 	unlistenSeamless = $seamless.listen((now) => {
@@ -492,6 +517,7 @@ onBeforeUnmount(() => {
 	unlistenSeamless?.();
 	unlistenTitle?.();
 	unlistenLanding?.();
+	unlistenRest?.();
 	document.removeEventListener('astro:page-load', onPage);
 	document.removeEventListener('astro:before-preparation', onLeaving);
 	document.removeEventListener('astro:before-swap', onSwap);

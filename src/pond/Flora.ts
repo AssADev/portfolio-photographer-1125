@@ -114,7 +114,9 @@ const NO_ANCHOR: V4 = [0, 0, 0, 0];
 const SHEATH = 0.6;
 /** How dark a clump is at its foot, where it leaves the water (and its stems just under it) */
 const BASE_SHADE = 0.6;
-/** The layer of the stems under the water */
+/** The layer of the leaves, that of the blades, that of the stems under the water */
+const LEAVES = 0;
+const BLADES = 1;
 const STEMS = 4;
 /**
  * The layer of the leaves fallen on the water : drawn just after the water and before all the plants, none of its depth
@@ -158,6 +160,20 @@ type Sprout = {
 	crowns: unknown[];
 	perches: unknown[];
 };
+/** A plant grown with the season : its parts in each layer (from, to), what of it the others keep clear of */
+type Rooted = Pick<Sprout, 'x' | 'z' | 'from' | 'to'> & Pick<Generation, 'pads' | 'crowns' | 'perches'>;
+/** One kept aside, far up the pond, until it is wanted (`surround`) ; `deep` : it floats, over any water */
+type Guest = Rooted & { deep: boolean };
+const parked = (index: number): [number, number] => [0, -60 - index * 3];
+/** How many of each kind are kept so ; how many plants stand on each side of the last title, at least */
+const GUESTS = 2;
+const BESIDE = 3;
+/** The lily pads apart from the others, by their own random : those above `from`, one side of their rim raised by `most` (m) */
+const LIFTED = { from: 0.84, most: 0.011 };
+/** A place on the water (m) */
+export type Place = { left: number; right: number; top: number; bottom: number };
+/** How far from its middle a plant reaches at most (m) */
+const WIDEST = 1.6;
 /** How long a sprouted plant's stems take to rise from the bottom to the face, before the rest of it comes out (s) */
 const SPROUT_STEMS = 0.55;
 /** How far a pad lying over another clears its cupped rim (m) */
@@ -227,6 +243,7 @@ class Layer {
 		this.full = false;
 		this.count = 0;
 		this.committed = 0;
+		this.hidden = [];
 		this.stale = false;
 		this.geometry.instanceCount = 0;
 	}
@@ -245,14 +262,49 @@ class Layer {
 		this.send();
 	}
 
+	/** Its parts from … to …, in order, left undrawn (where nothing may stand : `Flora.keepClear`) */
+	private hidden: [number, number][] = [];
+
+	public hide(hidden: [number, number][]) {
+		this.hidden = hidden;
+		this.change();
+	}
+
+	/** Where its parts from `from` to `to` lie : told to `find`, until it is one of them */
+	public some(from: number, to: number, find: (x: number, y: number, z: number, long: number) => boolean) {
+		for (let o = from * STRIDE; o < to * STRIDE; o += STRIDE)
+			if (find(this.array[o], this.array[o + 1], this.array[o + 2], this.array[o + 4])) return true;
+		return false;
+	}
+
+	/** Its parts from `from` to `to` carried by (dx, dz), with the stalks they are on (`rooted` : the stems, down to the bottom there) */
+	public shift(from: number, to: number, dx: number, dz: number, rooted: boolean) {
+		const { array } = this;
+		for (let o = from * STRIDE; o < to * STRIDE; o += STRIDE) {
+			array[o] += dx;
+			array[o + 2] += dz;
+			if (rooted) array[o + 1] = depthAt(array[o], array[o + 2]);
+			if (array[o + 19] > 0) {
+				array[o + 16] += dx;
+				array[o + 17] += dz;
+			}
+		}
+		if (to > from) this.change();
+	}
+
 	private send() {
-		const { array, sent, window } = this;
+		const { array, sent, window, hidden } = this;
 		const left = window.left - WINDOW.step;
 		const right = window.right + WINDOW.step;
 		const top = window.top - WINDOW.step;
 		const bottom = window.bottom + WINDOW.step;
 		let n = 0;
+		let next = 0;
 		for (let i = 0; i < this.committed; i++) {
+			if (i === hidden[next]?.[0]) {
+				i = hidden[next++][1] - 1;
+				continue;
+			}
 			const o = i * STRIDE;
 			const x = array[o];
 			const z = array[o + 2];
@@ -400,6 +452,11 @@ class Generation {
 	/** The leaves fallen on the water, the pointer sweeps them */
 	public loose: Loose[] = [];
 	public season: Season | null = null;
+	/** Its plants, and those left out where nothing may stand (`Flora.keepClear`) */
+	public rooted: Rooted[] = [];
+	public away: Rooted[] = [];
+	/** Its plants kept aside, for either side of that place (`surround`) */
+	public guests: Guest[] = [];
 
 	public setGrowth(value: number) {
 		this.growth.value = value;
@@ -414,6 +471,132 @@ class Generation {
 		this.crowns = [];
 		this.loose = [];
 		this.season = null;
+		this.rooted = [];
+		this.away = [];
+		this.guests = [];
+	}
+
+	/** Whether `plant`, moved by (dx, dz), shows over `place`, seen from the eye */
+	private covers({ from, to }: Rooted, place: Place, slope: number, dx = 0, dz = 0) {
+		const over = (x: number, y: number, z: number, wide = 0) => {
+			// (a part standing up lies over the water behind it)
+			const behind = z + dz - y * slope;
+			return (
+				x + dx > place.left - wide &&
+				x + dx < place.right + wide &&
+				behind > place.top - wide &&
+				behind < place.bottom + wide
+			);
+		};
+		return this.layers.some(
+			(layer, i) =>
+				i !== STEMS &&
+				layer.some(from[i], to[i], (x, y, z, long) =>
+					// (a blade : from its foot to its tip ; a leaf : as far as its rim)
+					i === BLADES
+						? [0, 0.5, 1].some((up) => over(x, long * up, z))
+						: over(x, y, z, i === LEAVES ? long * 0.8 : 0)
+				)
+		);
+	}
+
+	/** Its plants that show over `place` left out, those left out before back */
+	public leaveOut(place: Place | null, slope: number) {
+		const away = this.rooted.filter(
+			(plant) =>
+				!!place &&
+				plant.x > place.left - WIDEST &&
+				plant.x < place.right + WIDEST &&
+				plant.z > place.top - WIDEST &&
+				plant.z < place.bottom + WIDEST &&
+				this.covers(plant, place, slope)
+		);
+		const kept = <T>(all: T[], of: (plant: Rooted) => T[]) => {
+			const gone = new Set(away.flatMap(of));
+			return [...all, ...this.away.flatMap(of)].filter((each) => !gone.has(each));
+		};
+		this.pads = kept(this.pads, ({ pads }) => pads);
+		this.crowns = kept(this.crowns, ({ crowns }) => crowns);
+		this.perches = kept(this.perches, ({ perches }) => perches);
+		this.away = away;
+		this.layers.forEach((layer, i) =>
+			layer.hide(away.map(({ from, to }): [number, number] => [from[i], to[i]]).filter(([a, b]) => b > a))
+		);
+	}
+
+	/** One of its guests to (x, z) */
+	private carry(guest: Guest, x: number, z: number) {
+		const [dx, dz] = [x - guest.x, z - guest.z];
+		if (!dx && !dz) return;
+		this.layers.forEach((layer, i) => layer.shift(guest.from[i], guest.to[i], dx, dz, i === STEMS));
+		for (const wide of [...guest.pads, ...guest.crowns]) {
+			wide[0] += dx;
+			wide[1] += dz;
+		}
+		for (const perch of guest.perches) {
+			perch[0] += dx;
+			perch[2] += dz;
+		}
+		guest.x = x;
+		guest.z = z;
+	}
+
+	/**
+	 * Its guests come to either side of `place` (over it and under it, on a phone : no room beside it), where fewer than
+	 * `BESIDE` plants stand already : each in the water it likes, over no other, never over the place itself
+	 */
+	public surround(place: Place | null, view: Place | null, slope: number) {
+		this.guests.forEach((guest, i) => this.carry(guest, ...parked(i)));
+		if (!place || !view) return;
+		const wide = Math.min(place.left - view.left, view.right - place.right) > 0.35;
+		const sides: Place[] = wide
+			? [
+					{ ...view, right: place.left },
+					{ ...view, left: place.right }
+				]
+			: [
+					{ ...view, bottom: place.top },
+					{ ...view, top: place.bottom }
+				];
+		const within = ({ left, right, top, bottom }: Place, x: number, z: number, margin = 0) =>
+			x > left - margin && x < right + margin && z > top - margin && z < bottom + margin;
+		const others = [...this.pads, ...this.crowns].filter(([x, z]) => within(view, x, z, WIDEST));
+		const free = new Set(this.guests);
+		// (always the same ones, at the same places)
+		seed = 71;
+		sides.forEach((side, turn) => {
+			let there = this.rooted.filter(
+				(plant) => !this.away.includes(plant) && within(side, plant.x, plant.z)
+			).length;
+			const settle = (guest: Guest) => {
+				const own = [...guest.pads, ...guest.crowns];
+				for (let tries = 0; tries < 60; tries++) {
+					const x = between(side.left, side.right);
+					const z = between(side.top, side.bottom);
+					const depth = depthAt(x, z);
+					if (!guest.deep && depth > 0.6 && tries < 45) continue;
+					const [dx, dz] = [x - guest.x, z - guest.z];
+					if (
+						own.some(([ax, az, r]) =>
+							others.some(([bx, bz, q]) => Math.hypot(ax + dx - bx, az + dz - bz) < r + q)
+						)
+					)
+						continue;
+					if (this.covers(guest, place, slope, dx, dz)) continue;
+					this.carry(guest, x, z);
+					others.push(...own);
+					return true;
+				}
+				return false;
+			};
+			// (not the same kind first on both sides)
+			for (const guest of [...this.guests.slice(turn), ...this.guests.slice(0, turn)]) {
+				if (there >= (wide ? BESIDE : BESIDE - 1)) break;
+				if (!free.has(guest) || !settle(guest)) continue;
+				free.delete(guest);
+				there++;
+			}
+		});
 	}
 }
 
@@ -730,8 +913,8 @@ export class Flora {
 				if (room && this.crowded(x, z, room)) continue;
 				this.plantRandom = random();
 				this.stalk = null;
-				recipe(this, x, z);
-				if (room) this.target.crowns.push([x, z, room]);
+				const plant = this.root(recipe, x, z);
+				if (recipe !== fallen) generation.rooted.push(plant);
 				made++;
 			}
 			slices.seed = seed;
@@ -741,10 +924,66 @@ export class Flora {
 			this.born = 0;
 			since = performance.now();
 		}
+		const kinds = SEASON_RECIPES[season].filter(([, , recipe]) => recipe !== fallen);
+		for (let i = 0; i < kinds.length * GUESTS; i++) {
+			const [, deep, recipe] = kinds[i % kinds.length];
+			this.plantRandom = random();
+			this.stalk = null;
+			generation.guests.push({ ...this.root(recipe, ...parked(i)), deep });
+		}
 		// (the fallen leaves laid apart from the start : none lies over another or a pad, nothing drifts as it opens)
 		for (let i = 0; i < 40; i++) this.part(generation);
 		generation.loose.forEach((leaf) => generation.layers[FALLEN].move(leaf.index, leaf.x, leaf.z));
 		generation.layers.forEach((layer) => layer.commit());
+		if (this.clear) this.arrange(generation);
+	}
+
+	/** One of the season's plants grown at (x, z) */
+	private root(recipe: Recipe, x: number, z: number): Rooted {
+		const { target } = this;
+		const from = target.layers.map((layer) => layer.count);
+		const [pads, crowns, perches] = [target.pads, target.crowns, target.perches].map((list) => list.length);
+		recipe(this, x, z);
+		const room = FOOTPRINTS.get(recipe) ?? 0;
+		if (room) target.crowns.push([x, z, room]);
+		return {
+			x,
+			z,
+			from,
+			to: target.layers.map((layer) => layer.count),
+			pads: target.pads.slice(pads),
+			crowns: target.crowns.slice(crowns),
+			perches: target.perches.slice(perches)
+		};
+	}
+
+	/** Where nothing may stand, now and as soon as it can be ; how far back of its foot a part 1 m high shows (m) */
+	private clear: Place | null = null;
+	private toClear: Place | null = null;
+	private slope = 0;
+	/** What shows on the screen then */
+	private view: Place | null = null;
+
+	/**
+	 * No plant over `place` (the page's last title rests there : it would stay behind it). `now`, or once neither that
+	 * place nor the one before is in sight : no plant goes or comes back under the eye. A few stand on either side of it,
+	 * in `view`
+	 */
+	public keepClear(place: Place | null, view: Place | null, slope: number, now = false) {
+		this.view = view;
+		this.toClear = place;
+		this.slope = slope;
+		if (now) this.leaveClear();
+	}
+
+	private leaveClear() {
+		this.clear = this.toClear;
+		this.generations.forEach((generation) => generation.guests.length && this.arrange(generation));
+	}
+
+	private arrange(generation: Generation) {
+		generation.leaveOut(this.clear, this.slope);
+		generation.surround(this.clear, this.view, this.slope);
 	}
 
 	// Parts : a leaf (shape : 0 lily pad, 1 lotus, 2 heart, 3 arrow, 4 hyacinth, 5 lance, 6 stone)
@@ -764,6 +1003,8 @@ export class Flora {
 		loose = false
 	) {
 		const pad = floating && shape <= 1;
+		const own = random();
+		const lifted = pad && shape === 0 && own > LIFTED.from ? LIFTED.most : 0;
 		const layer = this.target.layers[loose ? FALLEN : 0];
 		if (loose && layer.count < FALLEN_MOST)
 			this.target.loose.push({ index: layer.count, x, z, vx: 0, vz: 0, r: Math.max(size, length) * SWEEP.body });
@@ -773,14 +1014,14 @@ export class Flora {
 				if (Math.hypot(px - x, pz - z) < (ps + size) * 1.02) y = Math.max(y, py + pc + PAD_STACK);
 		layer.push(
 			[x, y, z, yaw],
-			[size, length, tilt, random()],
+			[size, length, tilt, own],
 			[...base, shape + (floating ? 10 : 0)],
 			[...vein, cup],
 			...this.bornOn(x, y, z)
 		);
 		if (!floating && shape <= 1) this.target.crowns.push([x, z, size]);
 		if (pad) {
-			this.target.pads.push([x, z, size, y, cup]);
+			this.target.pads.push([x, z, size, y, cup + lifted]);
 			this.stem(x, z, 0.0022, vein, true, true);
 		}
 	}
@@ -1295,7 +1536,14 @@ export class Flora {
 		const up = cross(right, forward).negate();
 		// (cupped : its rim rises ; the lotus dished, the stone a dome)
 		const dome = float(1).sub(pow(ring, 2.4)).mul(0.55).mul(a1.x);
-		const rise = ring.mul(ring).mul(a3.w).add(is(6).mul(dome));
+		const own = a1.w as unknown as Float;
+		// (a few pads curl up on one side)
+		const curled = step(LIFTED.from, own)
+			.mul(is(0))
+			.mul(floating)
+			.mul(smoothstep(0.1, 1, cos(angle.sub(own.mul(97)))))
+			.mul(ring.mul(ring).mul(LIFTED.most));
+		const rise = ring.mul(ring).mul(a3.w).add(is(6).mul(dome)).add(curled);
 		const holding = this.held(vec3(a0.x, a0.y, a0.z) as Vec3, floating, grow, false);
 		const centre = holding.centre.toVar();
 		const offset = right
@@ -1371,11 +1619,33 @@ export class Flora {
 			color = color.mul(mix(float(1), swell.mul(0.12).add(0.9).mul(skin.mul(0.5).add(0.75)), pad)) as Vec3;
 			color = mix(color, vein.mul(1.15), smoothstep(0.16, 0.0, r).mul(0.5).mul(pad)) as Vec3;
 			color = mix(color, vec3(0.2, 0.09, 0.035), smoothstep(0.93, 1, r).mul(0.4).mul(pad)) as Vec3;
+			const own = a1.w as unknown as Float;
+			// (no two lily pads alike, each a fine one : a young one lighter, an old one deeper, here and there one going gold
+			// from a side of its rim, one with a small bite in it)
+			const lily = is(0).mul(floating) as Float;
+			const each = (salt: number) => fract(own.mul(salt)) as Float;
+			color = color.mul(
+				mix(vec3(1), mix(vec3(0.74, 0.82, 0.86), vec3(1.26, 1.14, 0.88), each(7.31)), lily)
+			) as Vec3;
+			const toRim = (salt: number, out: number) =>
+				vec2(sin(each(salt).mul(6.283)), cos(each(salt).mul(6.283))).mul(out) as Vec2;
+			const aged = texture(this.maps.noise, p.mul(0.33).add(own.mul(3))).bias(float(GRAIN)).g;
+			const gold = smoothstep(0.62, 0.06, p.distance(toRim(13.7, 1.02)).add(aged.sub(0.5).mul(0.5)))
+				.mul(step(0.74, each(29.3)))
+				.mul(lily);
+			color = mix(color, vec3(0.42, 0.31, 0.06).mul(ribs.mul(0.25).add(0.85)), gold.mul(0.5)) as Vec3;
+			const biteAt = p.distance(toRim(43.1, 1.015)).add(aged.sub(0.5).mul(0.05)) as Float;
+			const biteOf = each(61.7).mul(0.06).add(0.085);
+			const bitten = step(0.8, each(53.9)).mul(lily);
+			color = mix(
+				color,
+				vec3(0.2, 0.12, 0.04),
+				smoothstep(0.045, 0, biteAt.sub(biteOf)).mul(0.55).mul(bitten)
+			) as Vec3;
 			// (the others : a sunken midrib, the veins leaving it aslant on the narrow ones, arching from their base on the broad
 			// ones, the flesh swelling between ; mottled, worn at its edge. Fallen : dry, creased, spotted)
 			const fleshy = float(1).sub(pad).sub(is(6)) as Float;
 			const dry = floating.mul(is(2).add(is(5))) as Float;
-			const own = a1.w as unknown as Float;
 			const ragged = texture(this.maps.noise, p.mul(0.42).add(own.mul(5))).bias(float(GRAIN - 1)).rgb;
 			const feathered = p.y
 				.sub(abs(p.x).mul(0.75))
@@ -1452,7 +1722,9 @@ export class Flora {
 			const rimmed = saturate(float(1).sub(r).div(fwidth(r).max(1e-4)));
 			return vec4(
 				grade(loose ? lit : this.titled(lit, float(1).sub(stone) as Float)),
-				mix(float(1), rimmed, pad.mul(floating))
+				mix(float(1), rimmed, pad.mul(floating)).mul(
+					mix(float(1), saturate(biteAt.sub(biteOf).div(fwidth(biteAt).max(1e-4)).add(0.5)), bitten)
+				)
 			);
 		})();
 		return material;
@@ -1880,7 +2152,13 @@ export class Flora {
 	}
 
 	/** The screen shows the pond between these (m) : only the plants there are drawn */
-	public look({ left, right, top, bottom }: { left: number; right: number; top: number; bottom: number }) {
+	public look({ left, right, top, bottom }: Place) {
+		if (this.clear !== this.toClear) {
+			const seen = [this.clear, this.toClear].some(
+				(place) => place && place.bottom > top - WIDEST && place.top < bottom + WIDEST
+			);
+			if (!seen || !this.generations[this.current].growth.value) this.leaveClear();
+		}
 		const { aside, below, tall } = WINDOW;
 		const sun = pu.sunDirection.value;
 		const cast = (toward: number) => Math.max(0, (toward / Math.max(sun.y, 0.2)) * tall);

@@ -34,7 +34,8 @@ type Fire = {
 const _ray = new Raycaster();
 const _color = new Color();
 
-/** Fireworks, far off behind the trees : only ever seen in the water, which rocks and breaks them. Each lights up the pond a little */
+/** Fireworks, far off behind the trees : only ever seen in the water, which rocks and breaks them. Each lights up the pond a little.
+ * Some nights they are shot by themselves, a round after another (`often`) ; any other, one round for who asks the moon */
 export class Fireworks {
 	/** The light they shed now */
 	public readonly glow = new Color(0, 0, 0);
@@ -51,17 +52,31 @@ export class Fireworks {
 	private round = 0;
 	private wait = 1.5;
 	private side = 1;
+	private shoots: boolean;
+
+	constructor(private readonly often: boolean) {
+		this.shoots = often;
+	}
+
+	/** A round, now (one already on : it goes on) */
+	public start() {
+		if (this.shoots && this.wait < 5) return;
+		this.shoots = true;
+		this.round = 0;
+		this.wait = 0.5;
+	}
 
 	/** Whether any is in the sky, or just was */
 	public update(delta: number, camera: PerspectiveCamera, may: boolean) {
 		const was = this.glow.r + this.glow.g + this.glow.b > 0;
-		if (may) {
+		if (may && this.shoots) {
 			this.round += delta;
 			if (this.round > ROUND) {
 				this.round = 0;
 				this.wait = between(...REST);
+				this.shoots = this.often;
 			}
-			if ((this.wait -= delta) < 0) this.launch();
+			if (this.shoots && (this.wait -= delta) < 0) this.launch();
 		}
 		this.glow.setRGB(0, 0, 0);
 		let brightest = 0;

@@ -21,6 +21,8 @@ const BROOD = 5;
 const LIFE = { pace: 0.12, hurry: 2.5, lasts: 2.4, first: [35, 75], next: [90, 170] } as const;
 /** Tipped up, its head under and its tail to the sky : how long (s), how long between two (s) */
 const TIP = { lasts: 3.6, every: [9, 22] } as const;
+/** Its goal is never nearer than that (m) */
+const AHEAD = 1.2;
 /** Room it leaves round a pad (m), and from how far it bears away from one */
 const ROOM = { side: 0.1, from: 0.26 } as const;
 /** A point of the way kept every so often (m), how many : the others follow it */
@@ -123,7 +125,9 @@ export class Ducks {
 	private z = 0;
 	private heading = 0;
 	private pace = 0;
+	/** Where it is off to, kept ahead of it along its way across : reached, it would turn round it for ever, those behind waiting */
 	private goal: [number, number] = [0, 0];
+	private way: [number, number] = [0, 1];
 	private left = 0;
 	private hurried = 0;
 	private speaks = 4;
@@ -529,6 +533,7 @@ export class Ducks {
 			best = worth;
 			[this.x, this.z] = a;
 			this.goal = b;
+			this.way = [ux, uz];
 			this.heading = Math.atan2(ux, uz);
 		}
 		if (best === -Infinity) {
@@ -574,6 +579,9 @@ export class Ducks {
 
 	/** The way to its goal, bearing away from the pads, the raised leaves and the ice in front of it */
 	private steer({ flora, threshold }: Surroundings) {
+		const near = Math.max(0, AHEAD - Math.hypot(this.goal[0] - this.x, this.goal[1] - this.z));
+		this.goal[0] += this.way[0] * near;
+		this.goal[1] += this.way[1] * near;
 		const toward = Math.atan2(this.goal[0] - this.x, this.goal[1] - this.z);
 		let [wx, wz] = [Math.sin(toward), Math.cos(toward)];
 		const [sx, sz] = [Math.sin(this.heading), Math.cos(this.heading)];

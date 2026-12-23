@@ -23,7 +23,7 @@ import {
 } from 'three/webgpu';
 
 import { between, ease as eased } from '#utils/math.ts';
-import { asked, feast, isChristmas, lucky } from '#utils/secrets.ts';
+import { asked, feast, hasFireworks, isChristmas, lucky } from '#utils/secrets.ts';
 
 import type { WaterTitle as Title } from '#stores/pond.ts';
 import { $find } from '#stores/secrets.ts';
@@ -36,7 +36,7 @@ import { Slices, drawnInBackground, writtenInSlices } from '../garden/background
 import { finestRatio, leastRatio } from '../garden/config';
 import { DUSK_TIME } from '../garden/dusk';
 import { eclipse } from '../garden/eclipse';
-import { isSmallGPU } from '../garden/gpu';
+import { isAppleGPU, isSmallGPU } from '../garden/gpu';
 import { Pace, remembered } from '../garden/pace';
 import type { Season } from '../garden/seasons';
 import type { Vec2 } from '../garden/shared';
@@ -108,6 +108,8 @@ const LEAST_SHARPNESS = 0.5;
 
 /** Where the moon is mirrored in the water, on the screen (-1..1) */
 const MOON = [0.56, 0.52] as const;
+/** Pressed this near its middle, it is the moon that is pressed (rad ; its disc : 0.02) */
+const MOON_REACH = 0.045;
 
 /**
  * A shooting star, by night : how long it takes across the screen (s), how much of its way its trail holds, how long
@@ -227,8 +229,8 @@ export class Pond {
 	/** At Easter */
 	private readonly eggs: PadEggs | null = null;
 	private readonly whirl: Whirl;
-	/** (a trial : only by its address, for now) */
-	private readonly fireworks = asked('fireworks') ? new Fireworks() : null;
+	/** By themselves some nights of the year ; any night, for who presses the moon */
+	private readonly fireworks = new Fireworks(hasFireworks());
 	private readonly boat: PaperBoat | null = null;
 	private readonly midsummer: Midsummer | null = null;
 	private readonly aurora = {
@@ -317,6 +319,8 @@ export class Pond {
 	/** The share of its finest resolution it draws at, and that finest (pixel ratio) */
 	private sharpness = 1;
 	private finestRatio = 1;
+	/** The least it may be drawn at (pixel ratio) */
+	private leastRatio = 1;
 	/** Its frame rate kept, as the garden's : its resolution within what the GPU draws in time */
 	private readonly pace: Pace;
 
@@ -343,7 +347,7 @@ export class Pond {
 			renderer,
 			{
 				level: () => this.sharpness,
-				least: () => Math.max(LEAST_SHARPNESS, leastRatio(finestRatio(2)) / this.finestRatio),
+				least: () => Math.max(LEAST_SHARPNESS, this.leastRatio / this.finestRatio),
 				finest: () => 1,
 				set: (sharpness) => this.sharpen(sharpness)
 			},
@@ -471,7 +475,15 @@ export class Pond {
 		};
 		const creatures = await inTurn(shapeCreatures(maps));
 		const parts = await inTurn(shapeParts(maps, shadows));
-		const pond = new Pond(renderer, maps, isSmallGPU(gpu.vendor), shadows, parts, creatures);
+		const pond = new Pond(
+			renderer,
+			maps,
+			// (a Mac Studio, M1 Max, drew it whole at thirty-four frames a second on its 5K screen)
+			isSmallGPU(gpu.vendor) || isAppleGPU(gpu.vendor),
+			shadows,
+			parts,
+			creatures
+		);
 		pond.reducedMotion = options.reducedMotion ?? false;
 		await later();
 		const sowing = pond.flora.sowing(season);
@@ -581,8 +593,11 @@ export class Pond {
 		// (never under the screen's own pixels : under them, all of it is blurred)
 		const finest = finestRatio(2);
 		const least = leastRatio(finest);
-		this.finestRatio = Math.max(least, Math.min(finest, Math.sqrt(4.2e6 / (this.width * this.height))));
-		const ratio = Math.max(least, this.finestRatio * this.sharpness);
+		const fitting = Math.sqrt(4.2e6 / (this.width * this.height));
+		this.finestRatio = Math.max(least, Math.min(finest, fitting));
+		// (a large dense screen, a 5K one : its finest was its least too, no room left to keep its pace)
+		this.leastRatio = fitting < least ? Math.min(least, 1) : least;
+		const ratio = Math.max(this.leastRatio, this.finestRatio * this.sharpness);
 		this.renderer.setPixelRatio(ratio);
 		this.renderer.setSize(this.width, this.height, false);
 		this.under.setSize(Math.round(this.width * ratio), Math.round(this.height * ratio));
@@ -655,6 +670,37 @@ export class Pond {
 		pu.moon.value.set(mx, -my, mz);
 	}
 
+	/**
+	 * No plant over this box of the screen (CSS px) once the page is scrolled to `screens`, the eye at rest (none : they
+	 * stand everywhere)
+	 */
+	public keepClear(
+		box: { left: number; top: number; width: number; height: number } | null,
+		screens: number,
+		now: boolean
+	) {
+		const pitch = MathUtils.degToRad(this.view.pitch);
+		const slope = 1 / Math.tan(pitch);
+		if (!box) return this.flora.keepClear(null, null, slope, now);
+		const eye = this.camera.clone();
+		const z = screens * this.viewHeight;
+		eye.position.set(0, Math.sin(pitch) * this.distance, z + Math.cos(pitch) * this.distance);
+		eye.lookAt(0, 0, z);
+		eye.updateMatrixWorld();
+		const at = (x: number, y: number) => {
+			_ray.setFromCamera(_ndc.set((x / this.width) * 2 - 1, -(y / this.height) * 2 + 1), eye);
+			return _ray.ray.intersectPlane(_plane, new Vector3()) ?? new Vector3();
+		};
+		const around = ({ left, top, width, height }: typeof box) => {
+			const [right, bottom] = [left + width, top + height];
+			const corners = [at(left, top), at(right, top), at(left, bottom), at(right, bottom)];
+			const [xs, zs] = [corners.map(({ x }) => x), corners.map((corner) => corner.z)];
+			return { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...zs), bottom: Math.max(...zs) };
+		};
+		const view = around({ left: 0, top: 0, width: this.width, height: this.height });
+		this.flora.keepClear(around(box), view, slope, now);
+	}
+
 	private groundAt(x: number, y: number) {
 		_ray.setFromCamera(_ndc.set((x / this.width) * 2 - 1, -(y / this.height) * 2 + 1), this.camera);
 		return _ray.ray.intersectPlane(_plane, _hit);
@@ -688,6 +734,18 @@ export class Pond {
 	public press(x: number, y: number, still = false) {
 		if (this.reducedMotion) return;
 		const hit = this.groundAt(x, y);
+		// (the moon, where no ice hides it)
+		if (this.isNight && !eclipse.on && hit && iceAt(hit.x, hit.z, pu.iceThreshold.value) < 0.5) {
+			const { x: mx, y: my, z: mz } = _ray.ray.direction;
+			const { x: ax, y: ay, z: az } = pu.moon.value;
+			if (Math.hypot(mx - ax, my + ay, mz - az) < MOON_REACH) {
+				// (nothing grows over it)
+				this.held = null;
+				this.fireworks.start();
+				this.ripples.push(hit.x, hit.z, 0.028, -0.0045);
+				return cue('drop', x);
+			}
+		}
 		this.held = {
 			x,
 			y,
@@ -1121,7 +1179,7 @@ export class Pond {
 
 		// The season changing, the night falling : its look, the ice setting or thawing
 		const hidden = this.followEclipse();
-		const lit = this.fireworks?.update(delta, this.camera, this.isNight && !this.reducedMotion);
+		const lit = this.fireworks.update(delta, this.camera, this.isNight && !this.reducedMotion);
 		const turned = this.followSky(delta) || hidden || lit;
 		if (turned || this.change.t < 1 || this.look !== POND_LOOKS[this.season] || this.dusk.value !== this.applied) {
 			this.look =
@@ -1139,7 +1197,7 @@ export class Pond {
 			if (this.dusk.value > 0) look = mixLook(look, nightOf(look), this.dusk.value);
 			if (dark > 0) look = mixLook(look, moon ? reddenedOf(look) : eclipsedOf(look), dark);
 			applyLook(look);
-			if (lit && this.fireworks) {
+			if (lit) {
 				const { glow } = this.fireworks;
 				pu.skyZenith.value.add(_light.copy(glow).multiplyScalar(0.16));
 				pu.skyHorizon.value.add(_light.copy(glow).multiplyScalar(0.3));

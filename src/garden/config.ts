@@ -70,8 +70,6 @@ export const PRINT = {
 	photoPortrait: [0.92, 1.38],
 	photoLandscape: [1.38, 0.92],
 	photoSquare: [1.08, 1.08],
-	border: 0.042,
-	chin: 0.16,
 	note: { height: 0.34, extra: 0.06 },
 	tag: 0.058,
 	/** On a small screen the tag must still be read and touched : it grows up to `tagGrowth` times */
@@ -79,12 +77,28 @@ export const PRINT = {
 	tagGrowth: 1.5
 } as const;
 
+/** A print's white frame, in shares of its photo's shorter side : its sides and its top, its chin */
+const FRAME = { border: 0.042 / 0.92, chin: 0.16 / 0.92 };
+
+/** The white frame round a photo `width` × `height`, in the same unit : one rule for every print of the site */
+export const frameOf = (width: number, height: number) => {
+	const short = Math.min(width, height);
+	return { border: FRAME.border * short, chin: FRAME.chin * short };
+};
+
+/** The same for a stylesheet (`print-frame`), as shares of the whole sheet's width */
+export const frameShares = (width: number, height: number) => {
+	const { border, chin } = frameOf(width, height);
+	const whole = width + border * 2;
+	return { '--border': (border / whole).toFixed(4), '--chin': (chin / whole).toFixed(4) };
+};
+
 export const EXTRA = {
-	/** An instant film, a square one, a bare lab print (photo ; frame : sides and top, bottom) */
+	/** Their photos : an instant film's, a square one, a taller one */
 	formats: [
-		{ photo: [0.46, 0.62], border: 0.034, chin: 0.12 },
-		{ photo: [0.52, 0.52], border: 0.034, chin: 0.11 },
-		{ photo: [0.5, 0.74], border: 0.016, chin: 0.016 }
+		[0.46, 0.62],
+		[0.52, 0.52],
+		[0.5, 0.74]
 	],
 	scale: [0.95, 1.22],
 	turn: 0.7,

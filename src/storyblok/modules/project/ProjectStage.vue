@@ -16,7 +16,7 @@ import { cancelFlight, flying, landFlight } from '#utils/flight.ts';
 import { isProjectUrl } from '#utils/homePath.ts';
 import { createLean, leanToward, leanTransform } from '#utils/lean.ts';
 import { clamp } from '#utils/math.ts';
-import { frameFractions, frameOf, pad, sizeIn, stageMetrics, stageSources } from '#utils/projectStage.ts';
+import { frameFractions, pad, sizeIn, stageMetrics, stageSources } from '#utils/projectStage.ts';
 import { storyblokImage } from '#utils/storyblokImage.ts';
 
 import Button from '#components/utils/Button.vue';
@@ -30,11 +30,12 @@ import ProjectStageCount from '#storyblok/modules/project/ProjectStageCount.vue'
 import ProjectStageLabel from '#storyblok/modules/project/ProjectStageLabel.vue';
 import ProjectStageQuote from '#storyblok/modules/project/ProjectStageQuote.vue';
 
+import { frameOf } from '../../../garden/config';
 import { lawnVeil } from '../../../garden/veil';
 
 /**
  * A project's page : the line of its pictures across the screen, over the home's lawn veiled under it. The one in the
- * middle is the one looked at : it wears a print's white frame, and leans toward the pointer. Walked through with a
+ * middle is the one looked at : it wears a print's white frame, and leans toward the pointer, as the others do. Walked through with a
  * drag, the wheel, the arrows, a click, the count's range ; the next project waits at the end of the line. Back on the
  * home, the picture looked at last is the one its print shows, and the first of this page from then on.
  * From one project to the next, the page stays (`transition:persist`) : its line moves on to the next one, which comes
@@ -188,18 +189,18 @@ const layout = () => {
 		const sheet = sheets[index];
 		if (!sheet) return;
 		const amount = framing[index]?.amount ?? 0;
-		const { side, top, chin } = frameOf(size.width, size.height);
+		const { border, chin } = frameOf(size.width, size.height);
 		// (a quote's label is its own paper : always there, it opens as a frame does, the same on every side)
 		if (line.value[index]?.quote) {
-			sheet.style.inset = `${(-side * 0.75 * amount).toFixed(2)}px`;
+			sheet.style.inset = `${(-border * 0.75 * amount).toFixed(2)}px`;
 			element.style.zIndex = amount > 0.002 ? `${sizes.length + 1}` : rightward ? `${sizes.length - index}` : '';
 			return;
 		}
-		sheet.style.inset = `${(-top * amount).toFixed(2)}px ${(-side * amount).toFixed(2)}px ${(-chin * amount).toFixed(2)}px`;
+		sheet.style.inset = `${(-border * amount).toFixed(2)}px ${(-border * amount).toFixed(2)}px ${(-chin * amount).toFixed(2)}px`;
 		sheet.style.visibility = amount > 0.002 ? 'inherit' : 'hidden';
 		// (the links under a film lie in its chin, uncovered as it opens)
 		element.style.setProperty('--chin', `${(chin * amount).toFixed(2)}px`);
-		element.style.setProperty('--side', `${side.toFixed(2)}px`);
+		element.style.setProperty('--side', `${border.toFixed(2)}px`);
 		// (pushed off to the right, each over the one after it : the one leading the way under)
 		element.style.zIndex = amount > 0.002 ? `${sizes.length + 1}` : rightward ? `${sizes.length - index}` : '';
 		// (its own shadow, bare, comes as the white frame goes : only once it is all but gone)
@@ -208,46 +209,44 @@ const layout = () => {
 	return lefts;
 };
 
-// The picture looked at, hovered, leans toward the pointer with the whole of its print (the home's springs)
-const lean = createLean();
+// Any picture of the line, hovered, leans toward the pointer with the whole of its print (the home's springs) ; the one
+// left settles back flat meanwhile
 const LEAN = { x: 7, y: 10, lift: 0.018, depth: 1600 };
-const pointer = { x: 0, y: 0, inside: false };
+/** Where the mouse is on the screen (px), on which picture (its place in the line, or -1), where on it (-1 to 1) */
+const pointer = { left: 0, top: 0, on: -1, x: 0, y: 0 };
 const finePointer = typeof matchMedia === 'function' && matchMedia('(hover: hover) and (pointer: fine)').matches;
-let leaning = -1;
-/** Its transform is the lean's (otherwise left to the entrance) */
-let leant = false;
-/** Its page going : the picture looked at leans no more, its transform is the leaving's (`leave`) */
+/** Those leaning, by their place in the line : their transforms are the lean's (otherwise left to the entrance) */
+const leans = new Map<number, ReturnType<typeof createLean>>();
+const point = (target: Element | null) => {
+	const item = target?.closest<HTMLElement>('.project-stage-item') ?? null;
+	pointer.on = item ? items.indexOf(item) : -1;
+	if (!item) return;
+	const rect = item.getBoundingClientRect();
+	pointer.x = clamp(((pointer.left - rect.left) / rect.width) * 2 - 1, -1, 1);
+	pointer.y = clamp(((pointer.top - rect.top) / rect.height) * 2 - 1, -1, 1);
+};
+/** Its page going : the pictures lean no more, their transforms are the leaving's (`leave`) */
 const departing = ref(false);
+/** The line has moved under the mouse, held still : what is under it is looked for again as it rests */
+let slid = false;
 const tilt = (delta: number) => {
-	if (departing.value) return;
-	// (the one leant goes on settling back flat, gliding along with the line, before another may lean)
-	if (leaning !== framed && !leant) leaning = framed;
-	const over =
-		leaning === framed &&
-		finePointer &&
-		pointer.inside &&
-		laid &&
-		!drag &&
-		!scrub &&
-		Math.abs(aim - position) < 0.01;
-	const rest = leanToward(lean, over ? pointer : null, delta);
-	const element = tilts[leaning];
-	if (!element || (rest && !leant)) return;
-	leant = !rest;
-	element.style.transform = rest ? '' : leanTransform(lean, LEAN);
+	if (departing.value || !finePointer) return;
+	const still = laid && !drag && !scrub && Math.abs(aim - position) < 0.01;
+	if (still && slid && pointer.on >= 0) point(document.elementFromPoint(pointer.left, pointer.top));
+	slid = !still;
+	if (still && pointer.on >= 0 && !leans.has(pointer.on)) leans.set(pointer.on, createLean());
+	leans.forEach((lean, index) => {
+		const rest = leanToward(lean, still && index === pointer.on ? pointer : null, delta);
+		const element = tilts[index];
+		if (element) element.style.transform = rest ? '' : leanTransform(lean, LEAN);
+		if (rest) leans.delete(index);
+	});
 };
 const onHover = (event: PointerEvent) => {
 	if (event.pointerType !== 'mouse') return;
-	const rect = items[framed]?.getBoundingClientRect();
-	pointer.inside =
-		!!rect &&
-		event.clientX >= rect.left &&
-		event.clientX <= rect.right &&
-		event.clientY >= rect.top &&
-		event.clientY <= rect.bottom;
-	if (!rect || !pointer.inside) return;
-	pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
-	pointer.y = ((event.clientY - rect.top) / rect.height) * 2 - 1;
+	pointer.left = event.clientX;
+	pointer.top = event.clientY;
+	point(event.target as Element | null);
 };
 
 /**
@@ -903,8 +902,7 @@ const land = (at: number) => {
 	speed = 0;
 	current.value = at;
 	framed = at;
-	leaning = -1;
-	leant = false;
+	leans.clear();
 	framing = Array.from({ length: count.value }, (_, index) => ({ amount: index === at ? carried : 0 }));
 	if (carried < 1) gsap.to(framing[at], { amount: 1, duration: 0.5, ease: 'power3.out' });
 	entering = [];
@@ -946,6 +944,7 @@ const comeAgain = () => {
 	departing.value = false;
 	gsap.killTweensOf(tilts);
 	gsap.set(tilts, { clearProps: 'transform' });
+	leans.clear();
 	items.forEach((item) => item.removeAttribute('data-flown'));
 	position = aim = 0;
 	speed = 0;

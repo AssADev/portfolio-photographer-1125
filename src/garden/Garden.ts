@@ -270,6 +270,8 @@ export class Garden {
 	private hovered: number | null = null;
 	private hoveredTag: number | null = null;
 	private hoveredNote: number | null = null;
+	private hoveredExtra: ScreenQuad | null = null;
+	private readonly extraCursor = new Vector2();
 	/** Its prints sent off to a project : the path holds still under them (the page may scroll as it goes) */
 	private still = false;
 	/** Where the path holds while `still` */
@@ -401,7 +403,7 @@ export class Garden {
 		void loadAtlases(this.quality === 'high');
 		this.air = new Air(this.quality === 'high' ? 26 : 18, this.quality === 'high' ? 260 : 140, inputs);
 		this.fauna = new Fauna(this.season, inputs.trail, this.wind);
-		this.prints = new Prints(renderer.getMaxAnisotropy());
+		this.prints = new Prints(this.field.press.texture, renderer.getMaxAnisotropy());
 		this.prints.onLanded((x, z) => {
 			this.field.impulse(x, z, 0.75, 0.45);
 		});
@@ -1589,6 +1591,8 @@ export class Garden {
 				hoveredTag: this.hoveredTag,
 				hoveredNote: this.hoveredNote,
 				noteCursor: this.noteCursor,
+				hoveredExtra: this.hoveredExtra,
+				extraCursor: this.extraCursor,
 				speed,
 				winter: this.rime
 			},
@@ -1600,6 +1604,8 @@ export class Garden {
 		const hovered = under?.kind === 'print' ? under.index : null;
 		this.hoveredTag = under?.kind === 'tag' ? under.index : null;
 		this.leanNote(under);
+		this.hoveredExtra = under?.kind === 'extra' ? under : null;
+		if (this.hoveredExtra) this.pointerOn(this.hoveredExtra, this.extraCursor);
 		if (hovered !== this.hovered) {
 			this.hovered = hovered;
 			this.options.onHover?.(hovered);
@@ -1857,7 +1863,14 @@ export class Garden {
 			0,
 			z - (PATH.rest + _plane.constant) / Math.tan(MathUtils.degToRad(this.view.pitch))
 		);
-		this.visitor.update(delta, this.time, middle, this.tweens.meadow, this.field.snowing);
+		this.visitor.update(
+			delta,
+			this.time,
+			middle,
+			this.tweens.meadow,
+			this.field.snowing,
+			this.pointerActive && this.pointerGroundValid ? this.pointerGround : null
+		);
 	}
 
 	/** Their shaders written and made a little at a time, between the frames : nothing stalls as one first shows */
@@ -1923,14 +1936,17 @@ export class Garden {
 				? this.quads.find((quad) => quad.kind === 'note' && quad.index === under.index)
 				: null;
 		this.hoveredNote = note ? note.index : null;
-		if (!note) return;
-		const [tl, tr, br, bl] = note.points;
+		if (note) this.pointerOn(note, this.noteCursor);
+	}
+
+	/** Where the pointer is on a sheet, from its middle (-1..1 across and down) */
+	private pointerOn({ points: [tl, tr, br, bl] }: ScreenQuad, cursor: Vector2) {
 		const x = (this.pointer.x * 0.5 + 0.5) * this.width - (tl[0] + tr[0] + br[0] + bl[0]) / 4;
 		const y = (-this.pointer.y * 0.5 + 0.5) * this.height - (tl[1] + tr[1] + br[1] + bl[1]) / 4;
 		const across = [(tr[0] - tl[0] + br[0] - bl[0]) / 2, (tr[1] - tl[1] + br[1] - bl[1]) / 2];
 		const down = [(bl[0] - tl[0] + br[0] - tr[0]) / 2, (bl[1] - tl[1] + br[1] - tr[1]) / 2];
 		const span = (axis: number[]) => axis[0] * axis[0] + axis[1] * axis[1] || 1;
-		this.noteCursor.set(
+		cursor.set(
 			MathUtils.clamp(((x * across[0] + y * across[1]) / span(across)) * 2, -1, 1),
 			MathUtils.clamp(((x * down[0] + y * down[1]) / span(down)) * 2, -1, 1)
 		);

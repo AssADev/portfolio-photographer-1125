@@ -172,10 +172,6 @@ const LETTERS_A_LINE = 13;
 	left: min(50% + 262 * var(--u), 100% - var(--wide) - 20px);
 	z-index: 2;
 	width: var(--wide);
-
-	:deep(.pond-note) {
-		padding: max(20px, 22 * var(--u)) max(22px, 26 * var(--u)) max(26px, 28 * var(--u));
-	}
 }
 
 .service-hero-price {

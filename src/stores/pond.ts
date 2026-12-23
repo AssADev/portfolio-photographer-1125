@@ -18,6 +18,11 @@ export type WaterTitle = {
 /** The title the page asks for, and how much of it has come up (0 : none, 1 : all there) */
 export const $waterTitle = atom<{ title: WaterTitle | null; amount: number }>({ title: null, amount: 0 });
 
+/** The page's last title, that stays on screen as the page ends : its words' box there (CSS px), the page's scroll then (px) */
+export const $waterRest = atom<{ left: number; top: number; width: number; height: number; scroll: number } | null>(
+	null
+);
+
 /** Something is laid on the water : its box on screen (CSS px), the rings leave from its edges */
 export const $waterLanding = atom<{ left: number; top: number; width: number; height: number } | null>(null);
 

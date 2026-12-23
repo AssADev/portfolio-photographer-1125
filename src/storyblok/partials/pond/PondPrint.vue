@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { useTemplateRef } from 'vue';
+import { computed, useTemplateRef } from 'vue';
 
 import { useLean } from '#utils/lean.ts';
 import { PROJECT_WIDTHS, storyblokImage, storyblokSrcset } from '#utils/storyblokImage.ts';
 
 import type { PondPicture } from '#storyblok/helpers/pondPrints.ts';
+
+import { frameShares } from '../../../garden/config';
 
 /** A white print laid on the water : a picture, the page it leads to if it has one ; a few words in its chin (its slot) */
 const {
@@ -29,6 +31,7 @@ const {
 const rootRef = useTemplateRef<HTMLElement>('root');
 const { onMove, onLeave } = useLean(rootRef, { x: 9, y: 12, lift: 0.025, depth: 1000 });
 
+const shape = computed(() => ratio ?? picture.width / picture.height);
 const widths = [320, ...PROJECT_WIDTHS.filter((width) => width <= 1440)];
 </script>
 
@@ -37,6 +40,7 @@ const widths = [320, ...PROJECT_WIDTHS.filter((width) => width <= 1440)];
 		:is="href ? 'a' : 'div'"
 		ref="root"
 		class="pond-print"
+		:style="frameShares(shape, 1)"
 		:draggable="href ? false : undefined"
 		:href="href"
 		:data-file="href ? picture.file : undefined"
@@ -52,7 +56,7 @@ const widths = [320, ...PROJECT_WIDTHS.filter((width) => width <= 1440)];
 			:sizes="sizes"
 			:width="picture.width"
 			:height="picture.height"
-			:style="{ aspectRatio: ratio ?? picture.width / picture.height }"
+			:style="{ aspectRatio: shape }"
 			:alt="picture.alt"
 			:loading="eager ? 'eager' : 'lazy'"
 			decoding="async"

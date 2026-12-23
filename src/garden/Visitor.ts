@@ -4,6 +4,8 @@ import { between, ease } from '#utils/math.ts';
 
 import { cue } from '../sound/cues';
 import { type Critter, Critters, GRASS, type Kind, curling, hopAlong, hopHigh, inTheGrass, turned, weighs } from './Critters';
+import { type Heed, heedless, heeds } from './heed';
+import { passing } from './world/passers';
 
 /** Out of its burrow : its nose first, a look about (a little one : in no time), then all of it, a rabbit in one leap (s) ; how steep it comes up (rad), how high it is then, how much lower in the snow, no blade hiding it (units) */
 const RISES = { nose: 0.55, looks: 1.15, glances: 0.45, out: 0.8, leaps: 0.62, steep: 1.05, high: 0.17, snow: 0.18 } as const;
@@ -20,7 +22,7 @@ const DIVES = { lasts: 0.62, apart: 0.12 } as const;
 const BOUND = { lasts: 0.42, far: 0.62, high: 1.15 } as const;
 const CURLED = [3.5, 6] as const;
 
-type Guest = Critter & { hole: [number, number]; from: [number, number]; to: [number, number]; late: number; turns: number; own: number; rolls: number; peeks: number; bolts: Bolt | null; dives: number; high: number };
+type Guest = Critter & { hole: [number, number]; from: [number, number]; to: [number, number]; late: number; turns: number; own: number; rolls: number; peeks: number; bolts: Bolt | null; dives: number; high: number; heed: Heed };
 /** Off to its burrow : how far through this bound (0..1), how many are left, from where to where */
 type Bolt = { at: number; left: number; from: [number, number]; to: [number, number] };
 
@@ -82,6 +84,7 @@ export class Visitor {
 			bolts: null,
 			dives: 0,
 			high: 0,
+			heed: heedless(),
 			climbs: 0,
 			turns: -side * between(0.5, 0.9)
 		});
@@ -124,6 +127,7 @@ export class Visitor {
 		guest.ball = Math.max(0, guest.ball - delta / 0.4);
 		guest.sits = Math.max(0, guest.sits - delta / 0.2);
 		guest.look *= Math.exp(-delta * 8);
+		heeds(guest, null, delta, false);
 		guest.walks *= Math.exp(-delta * 8);
 		guest.leap *= Math.exp(-delta * 12);
 		const { hop } = guest;
@@ -181,8 +185,8 @@ export class Visitor {
 		guest.high = guest.y;
 	}
 
-	/** `middle` : the round's, on the ground ; `grown` : how much of it is there (0..1) ; `snowing` : under the snow */
-	public update(delta: number, time: number, middle: Vector3, grown: number, snowing: boolean) {
+	/** `middle` : the round's, on the ground ; `grown` : how much of it is there (0..1) ; `snowing` : under the snow ; `pointer` : on the ground */
+	public update(delta: number, time: number, middle: Vector3, grown: number, snowing: boolean, pointer: Vector3 | null) {
 		if (grown < 0.97 && this.clock === 0) return void (this.group.visible = false);
 		const first = this.clock === 0;
 		this.group.visible = true;
@@ -243,6 +247,7 @@ export class Visitor {
 				[guest.hop.at, guest.hop.high] = [comes || 1, BOUND.high];
 			} else if (guest.hop) [guest.hop.at, guest.hop.high, guest.hop.twist] = [air, 1, 0];
 			guest.sits = settled;
+			heeds(guest, pointer, delta, settled > 0.5 && guest.ball < 0.12);
 			guest.look = Math.sin(time * 0.7 + guest.late * 5) * Math.sin(time * 0.29 + guest.late) * 0.9;
 			// (this way, that way, before it comes out)
 			if (out < 1) guest.look = Math.sin((since - RISES.nose) * 4.6) * 0.9 * nose * (1 - out);
@@ -250,7 +255,10 @@ export class Visitor {
 		}
 		this.critters.stand(this.guests, delta, time);
 		// (gone home : no one left)
-		if (this.guests.every(({ dives }) => dives >= 1)) this.group.visible = false;
+		if (this.guests.every(({ dives }) => dives >= 1)) {
+			this.group.visible = false;
+			passing([]);
+		}
 	}
 
 	/** Pressed on the ground at (x, z), seen from `eye` : the rabbit is off to its burrow, the hedgehogs roll up */

@@ -44,6 +44,9 @@ const labelRef = useTemplateRef<HTMLElement>('label');
 /** Hovered, the label leans toward the mouse, as the project's (its place : the label itself comes in) */
 const labelPlaceRef = useTemplateRef<HTMLElement>('labelPlace');
 const { onMove: onLabelMove, onLeave: onLabelLeave } = useLean(labelPlaceRef, { ...CARD_LEAN, x: 8, y: 11 });
+/** The bar's paper too */
+const chipPlaceRef = useTemplateRef<HTMLElement>('chipPlace');
+const { onMove: onChipMove, onLeave: onChipLeave } = useLean(chipPlaceRef, { ...CARD_LEAN, x: 14 });
 const cover = computed(() => (items[0] ? resized(items[0].image, 960) : null));
 
 let wait: gsap.core.Tween | null = null;
@@ -230,7 +233,7 @@ onBeforeUnmount(() => {
 	<section ref="section" class="error-page" :class="{ 'is-live': live }" :aria-label="$t('pageNotFound')">
 		<div class="error-round" data-sheet>
 			<img v-if="hydrated && !live && cover" class="error-round-photo" :src="cover" alt="" draggable="false" />
-			<div class="error-chip-place">
+			<div ref="chipPlace" class="error-chip-place" @pointermove="onChipMove" @pointerleave="onChipLeave">
 				<div ref="chip" class="error-chip" aria-hidden="true">
 					<span class="error-chip-paper" />
 					<span class="error-chip-ink">
@@ -315,6 +318,7 @@ onBeforeUnmount(() => {
 
 .error-chip {
 	position: relative;
+	pointer-events: auto;
 }
 
 // Unseen until they come in (as the page shows before it wakes up : they would else stand there, then go and come back)
@@ -408,10 +412,11 @@ onBeforeUnmount(() => {
 
 // (its words rise from under its lower edge : never seen off it)
 .error-words {
+	@include label-room($below: $tag-room);
+
 	display: flex;
 	flex-direction: column;
 	align-items: flex-start;
-	padding: 20px 22px 30px;
 	overflow: hidden;
 }
 

@@ -21,6 +21,7 @@ export type Secret =
 	| 'boat'
 	| 'fry'
 	| 'fireworks'
+	| 'butterflies'
 	| 'visitor';
 
 const query = () => new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
@@ -56,10 +57,7 @@ export const loseWay = () => {
 };
 export const guestNow = () => guest;
 
-export type Feast = 'easter' | 'birthday' | 'christmas' | 'april' | 'solstice';
-
-/** Téo's birthday (month, day) : its butterflies come that day only. Not known yet : none */
-const BIRTHDAY: readonly [month: number, day: number] | null = null;
+export type Feast = 'easter' | 'christmas' | 'april' | 'solstice';
 
 /** Easter Sunday (the Gregorian computus) : month, day */
 export const easterOf = (year: number): [month: number, day: number] => {
@@ -82,7 +80,6 @@ export const easterOf = (year: number): [month: number, day: number] => {
  */
 export const feastOf = (date: Date): Feast | null => {
 	const [year, month, day] = [date.getFullYear(), date.getMonth() + 1, date.getDate()];
-	if (BIRTHDAY && month === BIRTHDAY[0] && day === BIRTHDAY[1]) return 'birthday';
 	if (month === 12 && day >= 18 && day <= 25) return 'christmas';
 	if (month === 4 && day === 1) return 'april';
 	if (month === 6 && day === 21) return 'solstice';
@@ -91,7 +88,21 @@ export const feastOf = (date: Date): Feast | null => {
 	return away >= -2 && away <= 1 ? 'easter' : null;
 };
 
-const FEASTS: readonly Feast[] = ['easter', 'birthday', 'christmas', 'april', 'solstice'];
+/**
+ * The great days (month, day), a cloud of butterflies in the garden, fireworks over the pond at night : New Year's, the
+ * 14th of July, Téo's birthday, Saint Nicholas' (Nancy and Metz keep it)
+ */
+const GREAT_DAYS = [
+	[12, 31],
+	[1, 1],
+	[7, 14],
+	[9, 3],
+	[12, 6]
+] as const;
+export const isGreatDay = (date: Date) =>
+	GREAT_DAYS.some(([month, day]) => date.getMonth() + 1 === month && date.getDate() === day);
+
+const FEASTS: readonly Feast[] = ['easter', 'christmas', 'april', 'solstice'];
 let today: Feast | null | undefined;
 /** The day it is, or the one asked for (`?date=`) */
 const dayNow = () => {
@@ -104,6 +115,11 @@ export const feast = () => {
 	if (today !== undefined) return today;
 	return (today = FEASTS.find((name) => wanted.has(name)) ?? feastOf(dayNow()));
 };
+
+/** Whether tonight has its fireworks */
+export const hasFireworks = () => asked('fireworks') || isGreatDay(dayNow());
+/** Whether today has its butterflies */
+export const hasButterflies = () => asked('butterflies') || isGreatDay(dayNow());
 
 /** Christmas Eve or Christmas Day itself : nothing is left to chance */
 export const isChristmas = () => feast() === 'christmas' && [24, 25].includes(dayNow().getDate());

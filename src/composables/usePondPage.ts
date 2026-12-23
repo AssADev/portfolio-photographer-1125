@@ -10,11 +10,11 @@ import { smoothstep } from '#utils/math.ts';
 import { frameFractions, stageLanding, stageSources } from '#utils/projectStage.ts';
 import { sheetsAside, sheetsUp } from '#utils/sheets.ts';
 import { storyblokImage } from '#utils/storyblokImage.ts';
-import { drawTitleInk } from '#utils/titleInk.ts';
+import { ROOM, drawTitleInk } from '#utils/titleInk.ts';
 
 import { $garden, setProjectFirst } from '#stores/garden.ts';
 import { $global } from '#stores/global.ts';
-import { $pondStatus, $waterLanding, $waterTitle, type WaterTitle } from '#stores/pond.ts';
+import { $pondStatus, $waterLanding, $waterRest, $waterTitle, type WaterTitle } from '#stores/pond.ts';
 import { $seamless } from '#stores/transit.ts';
 import type { PondProject } from '#storyblok/helpers/pondPrints.ts';
 
@@ -126,6 +126,7 @@ export function usePondPage(
 			top < innerHeight * NEAR && top + height > innerHeight * (1 - NEAR);
 		stage = all.map((scene) => sceneOf(scene, isNear));
 		write();
+		rest();
 		// (the others one at a time, between the page's frames)
 		const now = ++measured;
 		const left = all.map((_, index) => index).filter((index) => !stage[index].title);
@@ -134,9 +135,25 @@ export function usePondPage(
 			if (index === undefined || now !== measured || !alive || !all[index].isConnected) return;
 			stage[index] = sceneOf(all[index], () => true);
 			write();
+			rest();
 			whenIdle(drawNext);
 		};
 		whenIdle(drawNext);
+	};
+
+	/** Its last title, if it stays there as the page ends : no plant is to stay over it */
+	const rest = () => {
+		const last = stage.at(-1);
+		if (!last?.title || last.within) return;
+		const room = ROOM * innerHeight;
+		const { left, top, width, height } = last.title;
+		$waterRest.set({
+			left: left + room,
+			top: top + room,
+			width: width - room * 2,
+			height: height - room * 2,
+			scroll: last.top + last.height - innerHeight
+		});
 	};
 
 	/** Where those that scroll with the page lie on it, told again (something opened, or closed, over them) */
@@ -350,6 +367,7 @@ export function usePondPage(
 		removeEventListener('scroll', write);
 		removeEventListener('resize', onResize);
 		$waterTitle.set({ title: null, amount: 0 });
+		$waterRest.set(null);
 	});
 
 	return { dry, plainWater, ready };

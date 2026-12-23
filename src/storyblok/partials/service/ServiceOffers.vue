@@ -126,14 +126,14 @@ const sideBySide = useMediaQuery('(width >= 1024px)');
 }
 
 .service-offer {
-	@include museum-card(5px, $water-shadow);
+	@include museum-card($shadow: $water-shadow);
+	@include label-room;
 
 	position: relative;
-	padding: max(26px, 32 * var(--u)) max(24px, 30 * var(--u)) max(24px, 30 * var(--u));
 	color: $ink;
 
 	&.is-popular {
-		@include museum-card(5px, $water-shadow, $whiteChoco);
+		@include museum-card($shadow: $water-shadow, $paper: $whiteChoco);
 	}
 }
 

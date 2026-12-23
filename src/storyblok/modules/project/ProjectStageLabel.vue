@@ -73,10 +73,22 @@ watch(
 		gsap.fromTo(
 			words(),
 			{ yPercent: 120, opacity: 0 },
-			{ yPercent: 0, opacity: 1, duration: 0.8, ease: 'power3.out', stagger: 0.07, delay: 0.25, clearProps: 'transform,opacity' }
+			{
+				yPercent: 0,
+				opacity: 1,
+				duration: 0.8,
+				ease: 'power3.out',
+				stagger: 0.07,
+				delay: 0.25,
+				clearProps: 'transform,opacity'
+			}
 		);
 		if (tag())
-			gsap.fromTo(tag(), { scale: 0 }, { scale: 1, duration: 0.7, ease: 'back.out(1.6)', delay: 0.55, clearProps: 'transform' });
+			gsap.fromTo(
+				tag(),
+				{ scale: 0 },
+				{ scale: 1, duration: 0.7, ease: 'back.out(1.6)', delay: 0.55, clearProps: 'transform' }
+			);
 	}
 );
 
@@ -91,7 +103,9 @@ defineExpose({ enter });
 					<span>N° {{ said.number }}</span>
 					<span>{{ said.date }}</span>
 				</p>
-				<h1 class="project-stage-label-title" :class="{ 'is-long': said.title.length > TITLE_LONG }" data-word>{{ said.title }}</h1>
+				<h1 class="project-stage-label-title" :class="{ 'is-long': said.title.length > TITLE_LONG }" data-word>
+					{{ said.title }}
+				</h1>
 				<p v-if="said.location" class="project-stage-label-meta" data-word>{{ said.location }}</p>
 				<p class="sr-only">{{ said.summary }}</p>
 			</div>
@@ -132,13 +146,9 @@ defineExpose({ enter });
 
 // (its words rise from under its lower edge : never seen off it)
 .project-stage-label-words {
-	padding: 18px 22px 20px;
-	overflow: hidden;
+	@include label-room;
 
-	// (low on a phone : its tag well clear of the bar at the screen's foot)
-	@include mq($until: tablet) {
-		padding: 15px 20px 16px;
-	}
+	overflow: hidden;
 }
 
 .project-stage-label-number {

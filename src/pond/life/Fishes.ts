@@ -28,7 +28,7 @@ import {
 } from 'three/tsl';
 import { BufferAttribute, DoubleSide, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, NodeMaterial } from 'three/webgpu';
 
-import { between } from '#utils/math.ts';
+import { between, ease } from '#utils/math.ts';
 import { feast } from '#utils/secrets.ts';
 
 import type { Season } from '../../garden/seasons';
@@ -41,7 +41,7 @@ import { hash2, type PondMaps } from '../water';
 import type { Crumb } from './Crumbs';
 import { DIVE, type Surroundings, apart, backIn, deepWay, wrapAngle } from './common';
 import { underWater, veiled } from './light';
-import { paperGeometry, paperMaterial } from './PaperFish';
+import { paperGeometry, paperMaterial, partSheets, turnPage } from './PaperFish';
 import { ROSTER, SKIN, SPECIES, type Species, type SpeciesName } from './species';
 
 /** How many scales go round it */
@@ -104,6 +104,9 @@ type Fish = {
 	/** How fast it goes down (m/s), how much it leans (rad, nose down) */
 	sink: number;
 	pitch: number;
+	/** Of paper : which side its back is on (0 : its right, 1 : its left), how far it has turned over to it */
+	faces: number;
+	page: number;
 	/** Come for the crumbs only : it goes back once there are none */
 	guest: boolean;
 };
@@ -129,15 +132,16 @@ export class Fishes {
 	private readonly motions = new InstancedBufferAttribute(new Float32Array(MAX * 4), 4);
 	private readonly shapes = new InstancedBufferAttribute(new Float32Array(MAX * 4), 4);
 	private readonly finnings = new InstancedBufferAttribute(new Float32Array(MAX * 4), 4);
-	/** How much it leans, how its head and its tail are bent, how far it sways */
+	/** How much it leans, how its head and its tail are bent, how far it sways (of paper : how far it has turned over) */
 	private readonly poses = new InstancedBufferAttribute(new Float32Array(MAX * 4), 4);
 	private readonly geometry: InstancedBufferGeometry;
 	private season: Season = 'spring';
 	private held = false;
+	/** On the 1st of April, all of them cut out of paper */
+	private readonly paper = feast() === 'april';
 
 	constructor(private readonly maps: PondMaps) {
-		// (on the 1st of April, all of them cut out of paper)
-		const paper = feast() === 'april';
+		const { paper } = this;
 		this.geometry = paper ? paperGeometry() : fishGeometry();
 		this.geometry.setAttribute('fishBody', this.bodies);
 		this.geometry.setAttribute('fishMotion', this.motions);
@@ -148,7 +152,8 @@ export class Fishes {
 		this.mesh = new Mesh(this.geometry, paper ? paperMaterial(maps) : this.material());
 		this.mesh.frustumCulled = false;
 		this.mesh.name = 'Fishes';
-		this.mesh.renderOrder = 2;
+		// (sheets do not tell how deep they are : drawn after the other animals)
+		this.mesh.renderOrder = paper ? 2.2 : 2;
 	}
 
 	/**
@@ -260,6 +265,10 @@ export class Fishes {
 		});
 		this.shoals.forEach((shoal, name) => this.lead(shoal, name, dt, around, extent * ROAM));
 		for (const fish of this.fish) this.swim(fish, dt, around, extent);
+		if (this.paper) {
+			partSheets(this.fish, dt);
+			for (const fish of this.fish) turnPage(fish, dt);
+		}
 		for (let i = this.fish.length - 1; i >= 0; i--) {
 			const fish = this.fish[i];
 			if (fish.leaving && (fish.depth > DIVE.gone || around.view.outside(fish.x, fish.z, fish.length * 1.6))) this.fish.splice(i, 1);
@@ -292,12 +301,14 @@ export class Fishes {
 		// (known to those coming in with it)
 		if (!shoal) around.company.push({ who: me, x, z }, { who: me, x: to[0], z: to[1] });
 		const cruise = this.pace(species);
+		const heading = there ? Math.random() * Math.PI * 2 : Math.atan2(to[0] - x, to[1] - z);
+		const faces = Math.sin(heading) > 0 ? 0 : 1;
 		this.fish.push({
 			name,
 			skin,
 			x,
 			z,
-			heading: there ? Math.random() * Math.PI * 2 : Math.atan2(to[0] - x, to[1] - z),
+			heading,
 			steer: 0,
 			turn: 0,
 			lead: 0,
@@ -321,6 +332,8 @@ export class Fishes {
 			since: 0,
 			sink: 0,
 			pitch: 0,
+			faces,
+			page: faces,
 			guest
 		});
 	}
@@ -435,7 +448,7 @@ export class Fishes {
 		} else if (shoal && !fish.leaving) {
 			// (its place turning slowly with the shoal, loosely kept : it wanders about it)
 			const [a, out] = fish.slot;
-			const size = species.shoal! * Math.sqrt(this.fish.length) * 0.75;
+			const size = species.shoal! * Math.sqrt(this.fish.length) * (this.paper ? 1.3 : 0.75);
 			const loose = Math.sin(around.time * 0.31 + fish.seed * 40) * 0.5;
 			const at = a + shoal.heading + loose;
 			// (longer than it is wide, on its way)
@@ -512,7 +525,7 @@ export class Fishes {
 			const dx = fish.x - other.x;
 			const dz = fish.z - other.z;
 			const distance = Math.hypot(dx, dz);
-			const room = (fish.length + other.length) * (shoal && other.name === fish.name ? 0.36 : feeding ? 0.3 : 0.55);
+			const room = (fish.length + other.length) * (shoal && other.name === fish.name ? 0.36 : feeding ? 0.3 : 0.55) * (this.paper ? 1.5 : 1);
 			if (distance < room && distance > 1e-4) {
 				const off = Math.atan2(dx, dz);
 				want = fish.heading + wrapAngle(off - fish.heading) * 0.5 * (1 - distance / room) + wrapAngle(want - fish.heading) * 0.5;
@@ -572,13 +585,14 @@ export class Fishes {
 	}
 
 	private write({ shades, threshold }: Surroundings) {
-		// (the deepest first : those above are laid over them)
-		this.fish.sort((a, b) => b.depth - a.depth);
+		// (the deepest first : those above are laid over them ; sheets, always in the same order but for those going down)
+		const under = (fish: Fish) => (this.paper ? fish.seed + (fish.way === 'down' ? 1 : 0) : fish.depth);
+		this.fish.sort((a, b) => under(b) - under(a));
 		this.fish.forEach((fish, i) => {
 			const { body, fins }: Species = SPECIES[fish.name];
 			this.bodies.setXYZW(i, fish.x, fish.depth, fish.z, fish.heading);
 			this.motions.setXYZW(i, fish.phase, fish.turn, fish.length, fish.skin + fish.seed * 0.98);
-			this.poses.setXYZW(i, fish.pitch, fish.lead, fish.trail, 0.5 + fish.effort * 0.7);
+			this.poses.setXYZW(i, fish.pitch, fish.lead, fish.trail, this.paper ? ease(fish.page) : 0.5 + fish.effort * 0.7);
 			this.shapes.setXYZW(i, ...body);
 			this.finnings.setXYZW(i, ...fins);
 			shades.lay(fish.x, fish.z, fish.depth, fish.heading, fish.length * 0.5, fish.length * body[0] * 0.9, threshold);

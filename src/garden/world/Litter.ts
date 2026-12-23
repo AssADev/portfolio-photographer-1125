@@ -63,6 +63,7 @@ import {
 import type { GroundInputs } from './Grass';
 import { LITTER_GRID, MEADOW_GRID, atlases, cellUV, insideCell } from './atlases';
 import { createFan } from './fan';
+import { partedAt } from './passers';
 import { bending, createStem, stemAt, stemColor } from './stem';
 
 type LitterKind = 'leaves' | 'flowers';
@@ -81,7 +82,8 @@ const FLOWERS = {
 	daffodil: { size: 0.09, height: 0.46, cup: 0.1, petals: 3, inner: 0.4 },
 	peony: { size: 0.15, height: 0.5, cup: 0.25, petals: 8, inner: 0.7 },
 	wisteria: { size: 0.3, height: 0.4, cup: 0, stand: -1 },
-	hydrangea: { size: 0.18, height: 0.56, cup: -0.62 },
+	cornflower: { size: 0.092, height: 0.56, cup: 0.05 },
+	scabious: { size: 0.1, height: 0.58, cup: -0.05 },
 	rose: { size: 0.105, height: 0.52, cup: 0.3, petals: 5, inner: 0.66 },
 	lavender: { size: 0.3, height: 0.5, cup: 0, stand: 1 },
 	dahlia: { size: 0.145, height: 0.6, cup: 0.08, petals: 13, inner: 0.62 },
@@ -93,7 +95,7 @@ const FLOWERS = {
 	aster: { size: 0.075, height: 0.44, cup: -0.04, inner: 0.23 },
 	nerine: { size: 0.12, height: 0.54, cup: 0.1 },
 	hellebore: { size: 0.09, height: 0.3, cup: 0.2, petals: 5, inner: 0.33 },
-	camellia: { size: 0.105, height: 0.42, cup: 0.22, petals: 8, inner: 0.57 },
+	crocus: { size: 0.068, height: 0.4, cup: 0.1 },
 	snowdrop: { size: 0.062, height: 0.26, cup: 0.15, petals: 3, inner: 0.4 },
 	cyclamen: { size: 0.07, height: 0.26, cup: 0.2 },
 	jasmine: { size: 0.29, height: 0.34, cup: 0, stand: 1 },
@@ -119,8 +121,8 @@ export const MEADOW = {
 export const SPRIG_FOOT = 0.03;
 export const sprigShade = (tall: Float) => mix(float(0.22), float(1), smoothstep(0.06, 0.62, tall)) as Float;
 
-/** An upright flower : faces the eye across the lawn, leaning back a little so its height still shows from above */
-export const standing = (foot: Vec3, sheet: Vec2, size: Float, lean: Vec2) => {
+/** An upright flower : faces the eye across the lawn, leaning back a little so its height still shows from above. It bends up to `most` (rad) */
+export const standing = (foot: Vec3, sheet: Vec2, size: Float, lean: Vec2, most: Float = float(0.6)) => {
 	const toEye = normalize(
 		cameraPosition
 			.sub(foot)
@@ -130,7 +132,7 @@ export const standing = (foot: Vec3, sheet: Vec2, size: Float, lean: Vec2) => {
 	const right = vec3(toEye.z, 0, toEye.x.negate());
 	const up = normalize(vec3(0, 1, 0).sub(toEye.mul(0.6)));
 	const tall = sheet.y.add(1);
-	const { aside, up: high } = bending(lean, 0.6).at(size.mul(2).max(1e-4) as Float, tall.mul(0.5) as Float);
+	const { aside, up: high } = bending(lean, most).at(size.mul(2).max(1e-4) as Float, tall.mul(0.5) as Float);
 	const position = foot
 		.add(right.mul(sheet.x.mul(size)))
 		.add(up.mul(high))
@@ -325,9 +327,9 @@ const cellOf = (name: Flower) => MEADOW.names.indexOf(name);
 /** Eight shares : a species named twice is twice as common */
 const SEASON_MEADOW: Record<Season, Flower[]> = {
 	spring: ['magnolia', 'tulip', 'cherry', 'daffodil', 'peony', 'wisteria', 'tulip', 'daffodil'],
-	summer: ['hydrangea', 'rose', 'lavender', 'dahlia', 'poppy', 'daisy', 'lavender', 'daisy'],
+	summer: ['cornflower', 'rose', 'lavender', 'dahlia', 'poppy', 'daisy', 'scabious', 'daisy'],
 	autumn: ['chrysanthemum', 'cosmos', 'anemone', 'aster', 'dahlia', 'nerine', 'aster', 'cosmos'],
-	winter: ['hellebore', 'camellia', 'snowdrop', 'cyclamen', 'jasmine', 'heather', 'snowdrop', 'heather']
+	winter: ['hellebore', 'crocus', 'snowdrop', 'cyclamen', 'jasmine', 'heather', 'snowdrop', 'heather']
 };
 
 /** Cells of `scripts/garden/leaves.mjs` : their half size (units) */
@@ -884,10 +886,13 @@ export class Litter {
 			)
 		) as Vec2;
 		// (a stem is stiffer than a blade : the pointer bends it less, and it stands back up)
-		const bend = wind.add(trail.xy.mul(0.5)) as Vec2;
-		const face = bending(bend.mul(1.2).add(vec2(random(7).sub(0.5), random(8).sub(0.5)).mul(0.6)) as Vec2, 0.7);
+		// (a beast goes by : it lies over, out of its way)
+		const parted = partedAt(seed, full.mul(mix(float(1), float(0.6), sprig)) as Float).toVar() as Vec3;
+		const bend = wind.add(trail.xy.mul(0.5)).add(parted.xy.mul(2.4)) as Vec2;
+		const most = mix(float(0.55), float(1.3), parted.z) as Float;
+		const face = bending(bend.mul(1.2).add(vec2(random(7).sub(0.5), random(8).sub(0.5)).mul(0.6)) as Vec2, most.add(0.15) as Float);
 		const long = tall(which, random(9));
-		const { aside: swayed, up: lift } = bending(bend, 0.55).at(long as Float);
+		const { aside: swayed, up: lift } = bending(bend, most).at(long as Float);
 		return {
 			random,
 			root,
@@ -901,6 +906,7 @@ export class Litter {
 			upright,
 			layer,
 			bend,
+			most,
 			swayed,
 			face,
 			lift
@@ -947,6 +953,7 @@ export class Litter {
 			upright,
 			layer,
 			bend,
+			most,
 			swayed,
 			face,
 			lift
@@ -976,7 +983,8 @@ export class Litter {
 			vec3(root.x, SPRIG_FOOT, root.y) as Vec3,
 			vec2(sin(angle), cos(angle)).mul(ring) as Vec2,
 			size.mul(float(1).sub(layer)),
-			bend
+			bend,
+			most
 		);
 		const world = mix(
 			vec3(root.x.add(swayed.x).add(local.x), height, root.y.add(swayed.y).add(local.y)),

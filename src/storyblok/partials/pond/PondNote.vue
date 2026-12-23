@@ -35,7 +35,13 @@ const { onMove, onLeave } = useLean(rootRef, { ...CARD_LEAN, x: 7, y: 9 });
 </script>
 
 <template>
-	<div ref="root" class="pond-note" :class="{ 'is-ruled': ruled }" @pointermove="onMove" @pointerleave="onLeave">
+	<div
+		ref="root"
+		class="pond-note"
+		:class="{ 'is-ruled': ruled, 'is-tagged': tag || $slots.tag }"
+		@pointermove="onMove"
+		@pointerleave="onLeave"
+	>
 		<component
 			:is="heading"
 			v-if="titleRuns.length"
@@ -57,11 +63,15 @@ const { onMove, onLeave } = useLean(rootRef, { ...CARD_LEAN, x: 7, y: 9 });
 
 <style lang="scss" scoped>
 .pond-note {
-	@include museum-card(5px, $water-shadow);
+	@include museum-card($shadow: $water-shadow);
+	@include label-room;
 
 	position: relative;
-	padding: clamp(22px, 1.9vw, 32px) clamp(22px, 2vw, 34px);
 	color: $ink;
+
+	&.is-tagged {
+		@include label-room($below: $tag-room);
+	}
 }
 
 .pond-note-text {
@@ -87,8 +97,8 @@ const { onMove, onLeave } = useLean(rootRef, { ...CARD_LEAN, x: 7, y: 9 });
 }
 
 .pond-note-tag {
-	@include label-tag(10%);
-	@include label-tag-sheet(62%);
+	@include label-tag;
+	@include label-tag-sheet;
 
 	display: flex;
 
@@ -100,8 +110,6 @@ const { onMove, onLeave } = useLean(rootRef, { ...CARD_LEAN, x: 7, y: 9 });
 
 .pond-note.is-ruled {
 	--unit: var(--u, 1px);
-
-	padding: max(22px, 25 * var(--unit)) max(22px, 26 * var(--unit)) max(28px, 31 * var(--unit));
 
 	.pond-note-title {
 		@include romie(400, none, -0.015em);

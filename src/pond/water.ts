@@ -50,16 +50,33 @@ export type PondMaps = { noise: Texture; canopy: Texture };
 export const hash2 = (cell: Vec2, salt = 0) =>
 	fract(sin(dot(cell, vec2(127.1 + salt * 17.3, 311.7 + salt * 7.1))).mul(43758.5453)) as Float;
 
+/**
+ * How far round a point the sun's disc spreads the shadow of leaves some ten metres up (m), and the canopy's level read
+ * there : as wide, whatever the screen
+ */
+const PENUMBRA = 0.05;
+const PENUMBRA_LEVEL = 5;
+const SUN_DISC = [0, 1, 2, 3, 4].map((k) => {
+	const turn = (k / 5) * Math.PI * 2 + 0.4;
+	return vec2(Math.cos(turn) * PENUMBRA, Math.sin(turn) * PENUMBRA);
+});
+
 /** The sun through the trees, on the water (or under it) at `ground` : 1 in the light, `canopyShade` in the shade */
 export const shadeAt = (maps: PondMaps, ground: Vec2) => {
 	const sway = vec2(sin(pu.time.mul(0.5)), cos(pu.time.mul(0.37)))
 		.mul(0.006)
 		.mul(pu.wind.add(0.4));
-	// (the leaves far up : their shadows soft, round-edged spots of sun between them, never a crisp crumble ; the
-	// finest of them blurred away)
-	const low = texture(maps.canopy, ground.add(sway).div(0.9)).bias(float(2.2));
-	const high = texture(maps.canopy, ground.sub(sway.mul(0.6)).div(1.6).add(vec2(0.37, 0.61))).bias(float(2.6));
-	const leaves = smoothstep(0.2, 0.72, low.r.mul(0.6).add(high.g.mul(0.4)));
+	// (the leaves far up : no edge to their shadows, each gap between them a round, soft spot of sun. Two boughs swaying
+	// each its own way : the spots open, slide and close)
+	const under = (across: number, moved: Vec2) =>
+		SUN_DISC.map(
+			(off) => texture(maps.canopy, ground.add(off).add(moved).div(across)).level(float(PENUMBRA_LEVEL)).r
+		)
+			.reduce((sum, each) => sum.add(each) as Float)
+			.div(SUN_DISC.length);
+	const low = under(0.66, sway.mul(2.4) as Vec2);
+	const high = texture(maps.canopy, ground.sub(sway.mul(1.8)).div(2.1).add(vec2(0.37, 0.61))).level(float(4)).g;
+	const leaves = smoothstep(0.22, 0.8, low.mul(0.68).add(high.mul(0.32)));
 	// (the bare boughs far up : their shadows broad and soft, never a scribble of thin lines)
 	const lowBlur = texture(maps.canopy, ground.add(sway).div(0.62)).bias(float(3.5));
 	const highBlur = texture(maps.canopy, ground.sub(sway.mul(0.6)).div(1.05).add(vec2(0.37, 0.61))).bias(float(3.5));
@@ -466,7 +483,11 @@ const depthsOf = (maps: PondMaps, { p, depth, surface, slope, n, toEye }: Return
 		float(1),
 		smoothstep(0.1, 1.4, depth).mul(0.55)
 	);
-	const sunlit = shadeAt(maps, lightFoot).mul(castOnBottom);
+	// (the trees' shade read through a calmer face : no edge of its own, the finest ripples only tore one into it)
+	const calm = normalize(vec3(slope.x.negate().mul(0.34), 1, slope.y.negate().mul(0.34)));
+	const still = refract(toEye.negate(), calm, 1 / 1.333);
+	const shadeFoot = lightFoot.add(still.xz.sub(ray.xz).mul(depth.div(down)));
+	const sunlit = shadeAt(maps, shadeFoot as Vec2).mul(castOnBottom);
 	const glow = caustics(maps, bottom, depth)
 		.mul(sunlit.sub(0.3).max(0))
 		.add(dimpleShadows(p.sub(pu.sunDirection.xz.mul(0.012)) as Vec2, depth));
@@ -477,16 +498,18 @@ const depthsOf = (maps: PondMaps, { p, depth, surface, slope, n, toEye }: Return
 	let ground = pu.bottom.mul(mud.mul(0.22).add(0.86)).mul(silt.mul(0.08).add(0.96)) as Vec3;
 	ground = mix(ground.mul(0.72), ground.mul(vec3(1.32, 1.26, 1.1)), sand) as Vec3;
 	ground = mix(ground, ground.mul(vec3(0.55, 0.5, 0.42)), twigsAt(bottom).mul(smoothstep(1.4, 0.2, depth))) as Vec3;
-	// (soft-edged patches : a crisp fringe of noise reads as grain)
-	const algae = smoothstep(0.5, 0.85, texture(maps.noise, bottom.mul(0.35).add(0.6)).bias(float(3)).g);
-	ground = mix(ground, vec3(0.16, 0.22, 0.08), algae.mul(pu.algae)) as Vec3;
 	// (in the shallows, the sand drawn into faint ripples by the water, here and there : a bare, quiet bed, no stones)
 	const lie = texture(maps.noise, bottom.mul(0.42).add(0.19)).bias(float(3)).rg;
 	const ridge = sin(bottom.x.mul(38).add(bottom.y.mul(71)).add(lie.x.mul(26)).add(lie.y.mul(17)));
 	const rippled = smoothstep(0.95, 0.35, depth).mul(smoothstep(0.3, 0.62, lie.y));
 	ground = ground.mul(ridge.mul(ridge.mul(0.35).add(0.65)).mul(rippled).mul(0.085).add(1)) as Vec3;
+	// (the deeper, the more the silt has them)
 	const leaves = sunkLeaves(bottom);
-	ground = mix(ground, pu.litterColor.mul(leaves.tone.mul(0.7).add(0.55)), leaves.cover.mul(0.85)) as Vec3;
+	ground = mix(
+		ground,
+		pu.litterColor.mul(leaves.tone.mul(0.7).add(0.55)),
+		leaves.cover.mul(smoothstep(1.15, 0.35, depth)).mul(0.72)
+	) as Vec3;
 	const fireflies = glowsAt(vec3(bottom.x, depth.negate(), bottom.y) as Vec3);
 	const onBottom = pu.sunColor
 		.mul(pu.sunDirection.y.mul(sunlit).mul(float(1).add(glow)))
@@ -512,7 +535,6 @@ const depthsOf = (maps: PondMaps, { p, depth, surface, slope, n, toEye }: Return
 				.add(0.6)
 		);
 	// (the sky and the trees read along a calmer face : the ripples bend the mirror, they do not scatter it to grain)
-	const calm = normalize(vec3(slope.x.negate().mul(0.34), 1, slope.y.negate().mul(0.34)));
 	const sky = skyAt(maps, reflect(toEye.negate(), calm), p);
 	const clear = float(1).sub(sky.cloud.mul(0.85)).mul(float(1).sub(sky.cover)) as Float;
 	return { clearBody: clearBody as Vec3, sunOnSurface: sunOnSurface as Float, sky: sky.color, clear };
@@ -740,38 +762,55 @@ export function createWaterMaterial(
 				);
 			}
 		});
-		// (fireworks, in the water only : each a ball of sparks opening fast, then slowing down, its trails drooping, turning from
-		// white to its colour, crackling out ; rocked and frayed by the swell)
+		// (fireworks, in the water only : each a ball of fine sparks opening fast, then slowing down, drooping, turning from white
+		// to its colour, going out one by one. Their light is drawn out toward the eye and winds with each small wave, as any
+		// lamp's in water ; a soft glow of their colour lies about them)
 		const fires = vec3(0).toVar();
 		If(pu.fireLight.greaterThan(0.001), () => {
-			const here = moonMirror.add(vec3(swell.x, 0, swell.y).mul(3.2));
+			const here = moonMirror.add(vec3(swell.x, 0, swell.y).mul(2.4));
+			// (the small waves, across the way to the eye, never in step from one side to the other)
+			const drift = texture(maps.noise, p.mul(0.55).add(vec2(0.011, -0.017).mul(pu.time))).level(float(2));
+			const wave = (length: number, pace: number, bends: number) =>
+				sin(
+					p.y
+						.mul((Math.PI * 2) / length)
+						.add(drift.r.mul(bends))
+						.add(pu.time.mul(pace))
+				);
+			const winds = wave(0.17, 1.7, 5)
+				.mul(0.6)
+				.add(wave(0.092, -2.4, 7).mul(0.4))
+				.mul(drift.g.mul(1.1).add(0.45))
+				.toVar();
 			for (let i = 0; i < FIRES; i++) {
 				const place = pu.fires.element(i) as unknown as Vec4;
 				const how = pu.fireHow.element(i) as unknown as Vec4;
 				const color = pu.fireColors.element(i) as unknown as Vec4;
 				const from = here.sub(place.xyz);
 				const R = place.w;
-				If(how.w.greaterThan(0.001).and(dot(from, from).lessThan(R.mul(R).mul(4))), () => {
+				If(how.w.greaterThan(0.001).and(dot(from, from).lessThan(R.mul(R).mul(5))), () => {
 					const across = normalize(cross(place.xyz, vec3(0, 1, 0)));
-					const flat = vec2(dot(from, across), dot(from, cross(across, place.xyz))).div(R);
+					const still = vec2(dot(from, across), dot(from, cross(across, place.xyz))).div(R);
+					const flat = still.add(vec2(winds.mul(0.021), winds.mul(0.009))).toVar();
 					const t = how.x;
-					// (still rising : a spark, its short tail under it)
+					// (still rising : a spark, its tail under it)
 					const under = flat.y.sub(t.mul(t).mul(-1.35));
-					const rising = exp(abs(flat.x).mul(-110))
-						.mul(smoothstep(-0.34, 0, under))
-						.mul(smoothstep(0.03, 0, under))
-						.mul(smoothstep(-1, -0.7, t))
-						.mul(0.5);
+					const rising = exp(abs(flat.x).mul(-75))
+						.mul(smoothstep(-0.6, 0, under))
+						.mul(smoothstep(0.04, -0.01, under))
+						.mul(smoothstep(-1, -0.6, t))
+						.mul(0.22);
 					const age = max(t, 0);
 					const willow = color.w;
 					const open = float(1).sub(exp(age.mul(mix(float(-5), float(-3.4), willow))));
 					const droop = age.mul(age).mul(mix(float(0.34), float(0.85), willow));
-					const trail = mix(float(0.34), float(0.8), willow).mul(float(1).sub(age.mul(0.45)));
+					const trail = mix(float(0.3), float(0.75), willow).mul(float(1).sub(age.mul(0.35)));
 					const sparks = float(0).toVar();
+					const cores = float(0).toVar();
 					for (const [layer, [count, far]] of [
-						[11, 0.42],
-						[17, 0.74],
-						[25, 1]
+						[15, 0.36],
+						[26, 0.68],
+						[38, 1]
 					].entries()) {
 						// (the farther along its trail, the longer it has been falling)
 						const d = flat.add(vec2(0, droop.mul(far)));
@@ -784,55 +823,61 @@ export function createWaterMaterial(
 						const own = floor(turn);
 						const seed = hash2(vec2(own, how.y.mul(91).add(layer * 7)));
 						const other = hash2(vec2(own.add(3.3), how.y.mul(57).add(layer * 5)));
-						const aside = fract(turn)
-							.sub(0.5)
-							.sub(seed.sub(0.5).mul(0.55))
-							.mul((Math.PI * 2) / count)
-							.mul(r);
-						const tip = open.mul(far).mul(other.mul(0.26).add(0.84));
+						const within = fract(turn).sub(0.5);
+						const off = within.sub(seed.sub(0.5).mul(0.42)).mul((Math.PI * 2) / count);
+						const aside = off.mul(r);
+						const tip = open.mul(far).mul(other.mul(0.42).add(0.7));
 						const behind = tip.sub(r);
-						const line = exp(aside.mul(aside).mul(-4600)).add(exp(aside.mul(aside).mul(-700)).mul(0.14));
-						const tail = step(0, behind)
-							.mul(exp(behind.div(trail).mul(-2.6)))
-							.mul(0.7);
-						const head = exp(behind.mul(behind).mul(-1900)).mul(0.8);
-						const crackle = mix(
-							float(1),
-							step(0.45, fract(sin(pu.time.mul(11).floor().add(seed.mul(90))).mul(913.7))).mul(1.7),
-							smoothstep(0.45, 0.8, age).mul(float(1).sub(willow.mul(0.6)))
-						);
-						sparks.addAssign(line.mul(tail.add(head)).mul(crackle));
+						// (its trail thins to nothing behind it)
+						const line = exp(aside.mul(aside).mul(exp(max(behind, 0).div(trail).mul(1.5)).mul(-5200)));
+						const tail = smoothstep(-0.01, 0.02, behind)
+							.mul(exp(behind.div(trail).mul(-3)))
+							.mul(0.5);
+						// (the spark itself : from its own place, longer toward the eye than across)
+						const ahead = d.div(r);
+						const gap = ahead.mul(behind.negate()).add(vec2(ahead.y.negate(), ahead.x).mul(aside));
+						const [gx, gy] = [gap.x.mul(gap.x), gap.y.mul(gap.y)];
+						const core = exp(gx.mul(-6500).sub(gy.mul(1300)));
+						const bloom = exp(gx.mul(-900).sub(gy.mul(230))).mul(0.3);
+						// (nothing of it over the next one's share of the round : cut there)
+						const kept = smoothstep(0.5, 0.3, abs(within));
+						// (each goes out in its own time, twinkling before it does)
+						const lasts = seed.mul(0.45).add(0.55).add(willow.mul(0.2));
+						const lives = sin(pu.time.mul(other.mul(9).add(7)).add(seed.mul(90)))
+							.mul(0.45)
+							.mul(smoothstep(0.3, 0.6, age))
+							.add(1)
+							.mul(smoothstep(lasts, lasts.sub(0.3), age))
+							.mul(kept);
+						sparks.addAssign(line.mul(tail).add(bloom).mul(lives));
+						cores.addAssign(core.mul(lives));
 					}
-					const far = length(flat);
 					const burst = step(0, t).mul(how.w);
 					const white = exp(age.mul(-13));
+					// (the glow about it, longer than wide)
+					const about = still.mul(vec2(1, 0.62));
+					const glow = exp(dot(about, about).mul(-3.2))
+						.mul(open.mul(0.6).add(0.4))
+						.mul(exp(age.mul(-1.6)));
+					const flash = exp(length(about).mul(-9)).mul(exp(age.mul(-20)));
 					fires.addAssign(
-						mix(color.xyz, vec3(1, 0.96, 0.88), white.mul(0.7))
-							.mul(sparks.mul(1.15).add(exp(far.mul(far).mul(-2.6)).mul(0.06)))
+						mix(color.xyz, vec3(1, 0.96, 0.88), white.mul(0.65))
+							.mul(sparks.add(cores.mul(0.7)).add(glow.mul(0.13)))
+							.add(vec3(1, 0.95, 0.88).mul(cores.mul(0.42)))
+							.add(vec3(1, 0.93, 0.8).mul(flash.mul(0.7)))
 							.mul(burst)
-							.add(
-								vec3(1, 0.93, 0.8).mul(
-									exp(far.mul(-17))
-										.mul(exp(age.mul(-22)))
-										.mul(burst)
-										.mul(1.6)
-								)
-							)
 							.add(vec3(1, 0.82, 0.55).mul(rising.mul(step(t, 0))))
 					);
 				});
 			}
-			// (never whole : the clouds and the trees mirrored there hide some of it, and each long wave turned away from the sky
-			// loses its share, now here, now there)
-			const waves = texture(
-				maps.noise,
-				vec2(p.x.mul(0.9), p.y.mul(4.2)).add(vec2(0.021, -0.05).mul(pu.time))
-			).level(float(1)).r;
+			// (never whole : the clouds and the trees mirrored there veil some of it, and the back of each small wave turns away from
+			// the sky)
 			const patches = texture(maps.noise, p.mul(0.8).add(vec2(-0.013, 0.017).mul(pu.time))).level(float(2)).g;
-			const kept = smoothstep(0.28, 0.74, waves)
-				.mul(0.82)
-				.add(0.18)
-				.mul(smoothstep(0.3, 0.6, patches).mul(0.7).add(0.3));
+			const kept = winds
+				.mul(0.5)
+				.add(0.72)
+				.clamp(0.16, 1)
+				.mul(smoothstep(0.33, 0.64, patches).mul(0.86).add(0.14));
 			fires.mulAssign(kept.mul(clear.mul(0.75).add(0.25)));
 		});
 		// (some winter nights the northern lights : two long ribbons hung across the sky, never broken, their foot winding

@@ -47,7 +47,7 @@ import {
 import { $find } from '#stores/secrets.ts';
 
 import { between, ease } from '#utils/math.ts';
-import { asked, feast, isChristmas, lucky } from '#utils/secrets.ts';
+import { asked, feast, hasButterflies, isChristmas, lucky } from '#utils/secrets.ts';
 
 import { cue } from '../sound/cues';
 import { type Around, type Box, Dance } from './Dance';
@@ -107,7 +107,15 @@ type Beds = { flowersAround: (x: number, z: number) => number; keepClovers: (at:
 const CLOVER_ODDS = 12;
 const ROBIN_ODDS = 3;
 
-/** A few clovers half hidden in the grass near one of the prints : all of three leaves, but one. Pressed, it is found */
+/** How long a patch of clovers takes to come up, and to go (s) ; what each of them takes of it */
+const COMES = 3.4;
+const GOES = 0.7;
+const EACH = 0.38;
+
+/**
+ * A few clovers half hidden in the grass near one of the prints : all of three leaves, but one. They come up one after
+ * the other, each stalk first, its leaves folded, opening as it stands. Pressed, that one is found
+ */
 class Clover {
 	public readonly mesh: Mesh<BufferGeometry, NodeMaterial>;
 	private readonly grown = uniform(0);
@@ -121,10 +129,16 @@ class Clover {
 
 	/** `beds` : how far the flowers sown there are, and to keep them off it */
 	constructor(private readonly beds: Beds) {
-		const [position, tint, index]: number[][] = [[], [], []];
+		const [position, tint, index, foots, heads]: number[][] = [[], [], [], [], []];
+		/** The one being shaped : where it comes out of the ground and when (0..1), where its leaves meet */
+		let [foot, head, late] = [new Vector3(), new Vector3(), 0];
 		const put = (at: Vector3, across: number, along: number, own: number) => {
 			position.push(at.x, at.y, at.z);
 			tint.push(across, along, own);
+			foots.push(foot.x, foot.z, late);
+			// (a stalk's points follow their own way up)
+			const { x, y, z } = across > 5 ? at : head;
+			heads.push(x, y, z);
 			return position.length / 3 - 1;
 		};
 		const stalks = 9;
@@ -132,9 +146,12 @@ class Clover {
 			const four = k === 0;
 			const angle = k * 2.4 + between(-0.3, 0.3);
 			const far = four ? 0.05 : 0.09 + Math.sqrt(k / stalks) * 0.2;
-			const foot = new Vector3(Math.cos(angle) * far, 0, Math.sin(angle) * far);
+			foot = new Vector3(Math.cos(angle) * far, 0, Math.sin(angle) * far);
 			const top = foot.clone().add(new Vector3(between(-0.02, 0.02), LAWN + (four ? 0.045 : between(-0.03, 0.03)), between(-0.02, 0.02)));
 			if (four) this.lucky.copy(top);
+			head = top;
+			// (from the middle outwards, the one of four leaves the last)
+			late = four ? 1 : ((k - 1) / (stalks - 1)) * 0.9 + between(0, 0.06);
 			// (each leans its own way, its leaves drooping a little from its stalk)
 			const lean = new Vector3(between(-0.28, 0.28), 1, between(-0.1, 0.4)).normalize();
 			const size = four ? 0.058 : between(0.04, 0.054);
@@ -187,13 +204,26 @@ class Clover {
 		const geometry = new BufferGeometry();
 		geometry.setAttribute('position', new BufferAttribute(new Float32Array(position), 3));
 		geometry.setAttribute('leaf', new BufferAttribute(new Float32Array(tint), 3));
+		geometry.setAttribute('foot', new BufferAttribute(new Float32Array(foots), 3));
+		geometry.setAttribute('head', new BufferAttribute(new Float32Array(heads), 3));
 		geometry.setIndex(index);
 		geometry.computeVertexNormals();
 		const material = new NodeMaterial();
 		material.side = DoubleSide;
 		const p = positionGeometry as unknown as Vec3;
-		const sway = sin(u.time.mul(1.1).add(p.x.mul(9))).mul(0.008).mul(u.windStrength).mul(p.y);
-		material.positionNode = vec3(p.x.mul(this.grown).add(sway), p.y.sub(float(1).sub(this.grown).mul(0.22)), p.z.mul(this.grown));
+		const from = attribute('foot', 'vec3') as Vec3;
+		const meets = attribute('head', 'vec3') as Vec3;
+		const own = saturate(this.grown.sub(from.z.mul(1 - EACH)).div(EACH)) as Float;
+		const risen = float(1).sub(pow(float(1).sub(own), 3)) as Float;
+		const unfolded = smoothstep(0.25, 1, own);
+		const stands = vec3(mix(from.x, meets.x, risen), meets.y.mul(risen), mix(from.y, meets.z, risen));
+		// (its leaves, held up against one another, come down as they open)
+		const leaf = p.sub(meets) as Vec3;
+		const wide = unfolded.mul(0.85).add(0.15);
+		const folded = vec3(leaf.x.mul(wide), leaf.y.add(length(leaf.xz).mul(float(1).sub(unfolded)).mul(0.8)), leaf.z.mul(wide)).mul(smoothstep(0, 0.45, own).mul(0.5).add(unfolded.mul(0.5)));
+		const at = stands.add(folded);
+		const sway = sin(u.time.mul(1.1).add(p.x.mul(9))).mul(0.008).mul(u.windStrength).mul(at.y);
+		material.positionNode = vec3(at.x.add(sway), at.y, at.z);
 		const vLeaf = varying(attribute('leaf', 'vec3') as Vec3);
 		const vNormal = varying(attribute('normal', 'vec3') as Vec3);
 		material.fragmentNode = Fn(() => {
@@ -240,7 +270,7 @@ class Clover {
 			}
 		}
 		const there = open && !!this.spot && Math.abs(this.spot.z - focus.z) < 6;
-		this.grown.value = Math.max(0, Math.min(1, this.grown.value + (there ? delta / 1.2 : -delta / 0.4)));
+		this.grown.value = Math.max(0, Math.min(1, this.grown.value + (there ? delta / COMES : -delta / GOES)));
 		this.mesh.visible = this.grown.value > 0.01;
 	}
 
@@ -265,7 +295,7 @@ class Clover {
 
 	/** Pressed at (x, z) of the ground, seen by `camera` : its one with four leaves or not */
 	public press(x: number, z: number, camera: PerspectiveCamera) {
-		if (this.found || !this.spot || this.grown.value < 0.9) return false;
+		if (this.found || !this.spot || this.grown.value < 0.95) return false;
 		// (the leaf stands over the ground : where on it the eye sees it)
 		const { x: ex, y: ey, z: ez } = camera.position;
 		const beyond = ey / (ey - this.lucky.y);
@@ -352,7 +382,7 @@ class LawnEggs {
 const CLOUD = 44;
 const KINDS = [0, 1, 2, 3, 6];
 
-/** On the birthday, a cloud of butterflies rises out of the lawn, turns round the print and is gone */
+/** On the great days, a cloud of butterflies rises out of the lawn, turns round the print and is gone */
 class Butterflies {
 	public readonly mesh: Mesh;
 	private readonly geometry = new InstancedBufferGeometry();
@@ -470,7 +500,7 @@ export class GardenSecrets {
 		if (this.clover) this.all.push(this.clover);
 		const today = feast();
 		if (today === 'easter') this.all.push(new LawnEggs(inputs.press));
-		if (today === 'birthday') this.all.push(new Butterflies());
+		if (hasButterflies()) this.all.push(new Butterflies());
 		if (today === 'solstice') this.all.push(new Midsummer(0.75, 5.5));
 		this.robin = isChristmas() || lucky('robin', ROBIN_ODDS) ? new Robin(tread) : null;
 		this.dance = new Dance(0.37, LAWN + 0.02, boxes, middle, 6);

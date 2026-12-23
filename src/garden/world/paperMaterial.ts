@@ -1,5 +1,6 @@
 import {
 	exp,
+	floor,
 	Discard,
 	Fn,
 	If,
@@ -23,8 +24,10 @@ import {
 	reflect,
 	saturate,
 	select,
+	sign,
 	sin,
 	smoothstep,
+	sqrt,
 	step,
 	texture,
 	uniform,
@@ -36,7 +39,30 @@ import {
 } from 'three/tsl';
 import { DoubleSide, NodeMaterial, type Texture, Vector2, Vector3, Vector4 } from 'three/webgpu';
 
-import { type Float, type Vec2, type Vec3, dapple, glowsAt, sampleNoise, u, viewDistance } from '../shared';
+import {
+	type Float,
+	type Vec2,
+	type Vec3,
+	cellRandom,
+	dapple,
+	fieldUV,
+	foliageLight,
+	glowsAt,
+	grade,
+	sampleNoise,
+	seasonShare,
+	seasonValue,
+	snowAt,
+	u,
+	viewDistance
+} from '../shared';
+
+/**
+ * The few blades that come over the white frame of a print lying in the grass : one place in how many (m apart), how
+ * many of them are taken, how wide at their foot, and how far in they reach (shares of the frame there : never as far as
+ * the photo)
+ */
+const TIPS = { apart: 0.047, share: 0.42, width: 0.0075, reach: [0.4, 0.92], most: 0.1 } as const;
 
 const createPaperUniforms = () => ({
 	/** Size of the sheet (units) */
@@ -51,8 +77,16 @@ const createPaperUniforms = () => ({
 	bow: uniform(0),
 	flex: uniform(0),
 	seed: uniform(0),
+	/**
+	 * Leaning toward the pointer without leaving its plane, drawn as it would show from the eye (a picture stacked a few
+	 * millimetres under others would else go through them) : its turns (rad), and the eye, as seen from the sheet
+	 */
+	lean: uniform(new Vector2()),
+	eye: uniform(new Vector3(0, 0, 1)),
 	/** 1 lying in the grass (in the dappled light), 0 held up to the camera */
 	lying: uniform(1),
+	/** How far the grass comes over its edges (0..1) : none once it is held up, leant or slid aside, they slip off it */
+	tucked: uniform(0),
 	/** A local brightness (the hovered print a little brighter) */
 	lift: uniform(0),
 	/** Winter's rime on its edges (0..1 : how far in it has crept) : it thaws where the sheet is warmed */
@@ -68,7 +102,7 @@ const createPaperUniforms = () => ({
  * first seen) or a note (its canvas over the whole sheet). Slightly curled, glossy where the photo is ; its colours
  * are never graded, only lit.
  */
-export function createPaperMaterial(map: Texture, kind: 'print' | 'note' | 'tag') {
+export function createPaperMaterial(map: Texture, kind: 'print' | 'note' | 'tag', press?: Texture) {
 	const p = createPaperUniforms();
 	const material = new NodeMaterial();
 	material.side = DoubleSide;
@@ -95,8 +129,13 @@ export function createPaperMaterial(map: Texture, kind: 'print' | 'note' | 'tag'
 				.mul(cos(wave).mul(2.4).mul(ny.add(1).mul(0.5)).add(sin(wave).mul(0.5)))
 				.div(p.size.y.mul(0.5))
 		);
-	material.positionNode = vec3(local, z);
-	const normalLocal = normalize(vec3(dzdx.negate(), dzdy.negate(), 1));
+	// (turned about its middle, each point is brought back along the eye's ray to the plane the sheet lies in)
+	const [leanUp, leanAcross] = [sin(p.lean.x), sin(p.lean.y)];
+	const risen = local.y.mul(leanUp).sub(local.x.mul(leanAcross));
+	const turned = vec2(local.x.mul(cos(p.lean.y)), local.y.mul(cos(p.lean.x)));
+	const seen = turned.mul(p.eye.z).sub(p.eye.xy.mul(risen)).div(p.eye.z.sub(risen));
+	material.positionNode = vec3(seen, z);
+	const normalLocal = normalize(vec3(leanAcross.sub(dzdx), leanUp.negate().sub(dzdy), 1));
 	const vNormal = varying(normalize(modelWorldMatrix.mul(vec4(normalLocal, 0)).xyz));
 
 	material.fragmentNode = Fn(() => {
@@ -259,12 +298,90 @@ export function createPaperMaterial(map: Texture, kind: 'print' | 'note' | 'tag'
 				)
 			)
 		);
+		let shown = lit as Vec3;
+		if (kind === 'print' && press) {
+			// (the edge nearest : how far from it, how far along it, how wide the frame is there)
+			const half = p.size.mul(0.5);
+			const at = coord.sub(0.5).mul(p.size) as Vec2;
+			const inX = half.x.sub(abs(at.x));
+			const inY = half.y.sub(abs(at.y));
+			const upright = step(inX, inY);
+			const deep = min(inX, inY);
+			const along = mix(at.x, at.y, upright);
+			const span = mix(half.x, half.y, upright);
+			const side = mix(sign(at.y), sign(at.x), upright);
+			const frame = mix(
+				select(at.y.greaterThan(0), float(1).sub(p.photoRect.w), p.photoRect.y).mul(p.size.y),
+				p.photoRect.x.mul(p.size.x),
+				upright
+			);
+			const cover = float(0).toVar();
+			const shade = float(0).toVar();
+			const tipward = float(0).toVar();
+			const tone = float(0).toVar();
+			If(p.tucked.greaterThan(0.01).and(deep.lessThan(TIPS.most)), () => {
+				const cell = floor(along.div(TIPS.apart).sub(0.5));
+				// (over a narrow frame they lie along it, and fewer : upright, so short, they read as nicks in the paper)
+				const narrow = smoothstep(0.07, 0.045, frame);
+				for (let k = -1; k <= 2; k++) {
+					const id = vec2(cell.add(k), side.add(upright.mul(4)).add(floor(p.seed.mul(97)).mul(8)));
+					const random = (salt: number) => cellRandom(id as Vec2, salt);
+					const foot = id.x.add(random(31)).mul(TIPS.apart);
+					// (out in the grass only : none grows out of another print lying under this edge, nor by a corner)
+					const out = mix(vec2(foot, half.y.add(0.05).mul(side)), vec2(half.x.add(0.05).mul(side), foot), upright);
+					const outside = world.add(modelWorldMatrix.mul(vec4(out.sub(at), 0, 0)).xyz);
+					const lawn = texture(press, fieldUV(outside.xz as Vec2)).level(float(0)).r;
+					const there = step(random(32), narrow.oneMinus().mul(0.55).add(0.45).mul(TIPS.share))
+						.mul(step(lawn, 1.001))
+						.mul(step(abs(foot), span.sub(0.07)))
+						.mul(step(snowAt(outside.xz as Vec2, seasonShare(outside.xz as Vec2)), 0.3));
+					const reach = min(frame.mul(mix(float(TIPS.reach[0]), float(TIPS.reach[1]), random(33))), TIPS.most).mul(p.tucked);
+					const up = saturate(deep.div(reach.max(1e-4)));
+					const tilt = random(34).sub(0.5);
+					const lean = mix(tilt.mul(1.5), tilt.mul(2).add(sign(tilt).mul(1.3)), narrow);
+					const nod = sin(u.time.mul(mix(float(1.1), float(1.9), random(35))).add(random(36).mul(6.283)))
+						.mul(0.0022)
+						.mul(u.windStrength.add(0.3));
+					const spine = foot.add(deep.mul(lean)).add(up.mul(up).mul(random(37).sub(0.5).mul(0.016).add(nod)));
+					const wide = float(TIPS.width)
+						.mul(random(38).mul(0.5).add(0.6))
+						.mul(sqrt(float(1).sub(up)));
+					const off = abs(along.sub(spine));
+					const soft = fwidth(along).max(1e-5);
+					const inside = step(deep, reach).mul(there);
+					const blade = saturate(wide.sub(off).div(soft).add(0.5)).mul(inside);
+					cover.assign(max(cover, blade));
+					tipward.assign(mix(tipward, up, blade));
+					tone.assign(mix(tone, random(39), blade));
+					// (its shade on the paper, close by it)
+					const cast = abs(along.sub(spine).sub(0.005));
+					shade.assign(max(shade, smoothstep(wide.add(0.008), wide.mul(0.4), cast).mul(inside)));
+				}
+			});
+			const share = seasonShare(world.xz as Vec2);
+			const green = mix(seasonValue('mid', share) as Vec3, seasonValue('tip', share) as Vec3, tipward.mul(0.7).add(0.15))
+				.mul(mix(vec3(0.8, 0.95, 1.05), vec3(1.15, 1.05, 0.75), tone))
+				.toVar();
+			green.assign(mix(green, vec3(0.8, 0.9, 1.02), (seasonValue('frost', share) as Float).mul(tipward).mul(0.6)));
+			const grass = grade(
+				foliageLight(
+					green as unknown as Vec3,
+					vec3(0, 1, 0) as Vec3,
+					toEye as Vec3,
+					world as Vec3,
+					mix(float(0.8), float(1), tipward) as Float,
+					dapple(world) as Float,
+					float(0.35) as Float
+				) as Vec3
+			);
+			shown = mix(shown.mul(float(1).sub(shade.mul(0.3))), grass, cover) as Vec3;
+		}
 		const tint = mix(daylight, film, gloss.mul(0.9).min(0.14));
 		const shine = softbox
 			.add(streak)
 			.mul(gloss)
 			.add(fresnel.mul(gloss.mul(2)));
-		return vec4(lit.add(tint.mul(shine)), viewDistance());
+		return vec4(shown.add(tint.mul(shine)), viewDistance());
 	})();
 
 	return { material, uniforms: p, map: mapNode };

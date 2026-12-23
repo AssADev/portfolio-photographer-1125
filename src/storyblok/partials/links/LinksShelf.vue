@@ -4,6 +4,7 @@ import { onBeforeUnmount, useTemplateRef } from 'vue';
 
 import { reducedMotion } from '#utils/device.ts';
 import { layCard } from '#utils/layCard.ts';
+import { CARD_LEAN, useLean } from '#utils/lean.ts';
 import type { TextRun } from '#utils/richTextRuns.ts';
 
 /**
@@ -13,6 +14,9 @@ import type { TextRun } from '#utils/richTextRuns.ts';
 defineProps<{ title: TextRun[]; description?: string }>();
 
 const cardRef = useTemplateRef<HTMLElement>('card');
+/** Hovered, it leans toward the mouse, as the other labels (what holds it : the label itself comes in) */
+const leanRef = useTemplateRef<HTMLElement>('lean');
+const { onMove, onLeave } = useLean(leanRef, { ...CARD_LEAN, x: 8, y: 9 });
 let laid = false;
 const enter = () => {
 	const card = cardRef.value;
@@ -32,12 +36,16 @@ defineExpose({ enter, leave });
 
 <template>
 	<div class="links-shelf-place">
-		<div ref="card" class="links-shelf">
-			<div class="links-shelf-words">
-				<h2 class="links-shelf-title" data-word>
-					<span v-for="({ text, em }, index) in title" :key="index" :class="{ 'is-em': em }">{{ text }}</span>
-				</h2>
-				<p v-if="description" class="links-shelf-description" data-word>{{ description }}</p>
+		<div ref="lean" @pointermove="onMove" @pointerleave="onLeave">
+			<div ref="card" class="links-shelf">
+				<div class="links-shelf-words">
+					<h2 class="links-shelf-title" data-word>
+						<span v-for="({ text, em }, index) in title" :key="index" :class="{ 'is-em': em }">{{
+							text
+						}}</span>
+					</h2>
+					<p v-if="description" class="links-shelf-description" data-word>{{ description }}</p>
+				</div>
 			</div>
 		</div>
 	</div>
@@ -51,16 +59,18 @@ defineExpose({ enter, leave });
 
 // (as wide as what is written on it)
 .links-shelf {
-	@include museum-card(5px, (0 2px 6px rgb(16 22 4 / 22%), 0 26px 50px -18px rgb(16 22 4 / 60%)));
+	@include museum-card($shadow: $lawn-shadow);
 
 	position: relative;
 	visibility: hidden;
 	color: $ink;
+	pointer-events: auto;
 }
 
 // (its words rise from under its lower edge : never seen off it)
 .links-shelf-words {
-	padding: max(18px, var(--unit) * 0.07) max(20px, var(--unit) * 0.08) max(17px, var(--unit) * 0.065);
+	@include label-room;
+
 	overflow: hidden;
 }
 

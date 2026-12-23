@@ -5,6 +5,7 @@ import { nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue';
 
 import { reducedMotion } from '#utils/device.ts';
 import { layCard } from '#utils/layCard.ts';
+import { CARD_LEAN, useLean } from '#utils/lean.ts';
 
 import { $find, type Find } from '#stores/secrets.ts';
 
@@ -21,6 +22,8 @@ const shown = ref<Find | null>(null);
 const place = ref({ left: 0, top: 0 });
 const placeRef = useTemplateRef<HTMLElement>('place');
 const cardRef = useTemplateRef<HTMLElement>('card');
+/** Hovered, it leans toward the mouse, as the other labels (its place : the label itself comes in) */
+const { onMove, onLeave } = useLean(placeRef, { ...CARD_LEAN, x: 10 });
 let timeline: gsap.core.Timeline | null = null;
 let leaving: gsap.core.Tween | null = null;
 
@@ -93,7 +96,14 @@ onBeforeUnmount(() => {
 
 <template>
 	<div class="find" role="status">
-		<div v-if="shown" ref="place" class="find-place" :style="{ left: `${place.left}px`, top: `${place.top}px` }">
+		<div
+			v-if="shown"
+			ref="place"
+			class="find-place"
+			:style="{ left: `${place.left}px`, top: `${place.top}px` }"
+			@pointermove="onMove"
+			@pointerleave="onLeave"
+		>
 			<div ref="card" class="find-card">
 				<p class="find-title" data-word>{{ $t(`find-${shown.what}`) }}</p>
 				<p class="find-text" data-word>{{ $t(`find-${shown.what}-text`) }}</p>
@@ -106,18 +116,22 @@ onBeforeUnmount(() => {
 .find-place {
 	position: fixed;
 	z-index: 6;
-	width: min(270px, calc(100vw - 32px));
+	width: min(284px, calc(100vw - 32px));
 	pointer-events: none;
 	rotate: 1.2deg;
 }
 
 .find-card {
 	@include museum-card;
+	@include label-room;
 
 	visibility: hidden;
-	padding: 17px 20px 19px;
 	overflow: hidden;
 	color: $ink;
+
+	@media (hover: hover) {
+		pointer-events: auto;
+	}
 }
 
 .find-title {
