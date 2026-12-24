@@ -14,6 +14,7 @@ import {
 	normalize,
 	sign,
 	smoothstep,
+	sqrt,
 	step,
 	texture,
 	uniform,
@@ -340,15 +341,15 @@ export class Field {
 		return Fn(() => {
 			const ground = this.ground();
 			const flat = float(0).toVar();
-			// (what the sheets' shadows leave open, and how closely one touches the ground)
-			const open = float(1).toVar();
+			// (the sheets' shadows, to the fourth power, and how closely one touches the ground)
+			const cast = float(0).toVar();
 			const touch = float(0).toVar();
 			const push = vec2(0).toVar();
 			const near = float(0).toVar();
 			const second = float(0).toVar();
 			// (a sheet far from here touches nothing here : its press, its push and its shadow all lie within this of its
 			// middle)
-			const beyond = max(float(PRESS_REACH), length(u.shadowCast).mul(0.32).add(0.32));
+			const beyond = max(float(PRESS_REACH), length(u.shadowCast).mul(0.26).add(0.38));
 			const far = (i: Parameters<typeof u.rects.element>[0]) => {
 				const rect = u.rects.element(i);
 				return length(ground.sub(rect.xy)).greaterThan(length(rect.zw).add(beyond));
@@ -397,26 +398,32 @@ export class Field {
 
 				// (a short way aside only, however high it is held : seen from above, a shadow far off its sheet read as
 				// another thing's ; held higher, it spreads wider and fainter instead)
-				const height = lift.mul(0.22).add(0.1);
+				const height = lift.mul(0.18).add(0.075);
 				const sunward = u.shadowCast.mul(height);
 				const shadowOffset = ground.add(sunward).sub(rect.xy);
 				const shadowLocal = vec2(
 					dot(shadowOffset, vec2(more.x, more.y)),
 					dot(shadowOffset, vec2(more.y.negate(), more.x))
 				);
-				const soft = lift.mul(0.24).add(0.1);
-				const sx = smoothstep(soft.negate(), soft, rect.z.sub(abs(shadowLocal.x)));
-				const sz = smoothstep(soft.negate(), soft, rect.w.sub(abs(shadowLocal.y)));
-				const shade = sx.mul(sz).mul(more.w).mul(present.select(1, 0));
+				// (its corners rounded as wide as its edge is soft : a square, bare on the snow, looked cut out)
+				const soft = lift.mul(0.24).add(0.13);
+				const past = abs(shadowLocal).sub(rect.zw).add(soft);
+				const rim = length(max(past, 0))
+					.add(min(max(past.x, past.y), 0))
+					.sub(soft);
+				const shade = smoothstep(soft, soft.negate(), rim)
+					.mul(more.w)
+					.mul(present.select(1, 0))
+					.mul(mix(float(1), float(0.44 / SHADE), lift));
 				// (right by one lying there, less sky comes down to the grass : it is seen to touch it)
 				const contact = smoothstep(0.17, -0.03, distance)
 					.mul(float(1).sub(lift.mul(2)).clamp(0, 1))
 					.mul(more.w)
 					.mul(present.select(1, 0));
 				touch.assign(max(touch, contact));
-				// (a pile casts one shadow : each sheet's darkening the others', it came out in overlapping squares, bare on the
-				// snow)
-				open.assign(open.mul(float(1).sub(shade.mul(mix(float(1), float(0.44 / SHADE), lift)))));
+				// (a pile casts one shadow, as dark as its darkest : their soft edges added up, they came out in steps, one
+				// square inside another, bare on the snow)
+				cast.addAssign(shade.mul(shade).mul(shade.mul(shade)));
 			});
 
 			// Between two sheets apart the blades stand up ; sheets on one another push the same way
@@ -428,7 +435,7 @@ export class Field {
 				second.assign(max(second, band.mul(dot(away, push).negate().mul(1.6).clamp(0, 1))));
 			});
 			const light = float(1)
-				.sub(open.oneMinus().mul(SHADE))
+				.sub(sqrt(sqrt(cast)).min(1).mul(SHADE))
 				.mul(float(1).sub(touch.mul(touch).mul(0.5)));
 			const strength = near.mul(float(1).sub(second.div(near.max(1e-3)).min(1)));
 			return vec4(near.add(flat), light, push.mul(strength));

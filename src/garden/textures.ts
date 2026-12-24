@@ -1,11 +1,15 @@
 import {
+	DataTexture,
 	ImageBitmapLoader,
+	LinearFilter,
 	LinearMipmapLinearFilter,
 	NoColorSpace,
 	RepeatWrapping,
 	SRGBColorSpace,
 	Texture
 } from 'three/webgpu';
+
+import type { Renderer } from './Renderer';
 
 /**
  * The images the garden and the pond both draw with (the noise, the canopy, the frost) : each
@@ -17,7 +21,11 @@ const cache = new Map<string, Promise<Texture>>();
  * The images baked by `scripts/garden`, by name (`noise`, `litter-2k`…) : bundled, their names hashed, so a browser keeps
  * them for a year (left in `public`, each was asked for again at every visit)
  */
-const baked = import.meta.glob<string>('../assets/garden/*.webp', { query: '?url', import: 'default', eager: true });
+const baked = import.meta.glob<string>(
+	// (the 4K ones are what `scripts/garden/sizes.mjs` makes the others of : never sent)
+	['../assets/garden/*.webp', '!../assets/garden/{foliage,litter,meadow}.webp'],
+	{ query: '?url', import: 'default', eager: true }
+);
 export const gardenImage = (name: string) => {
 	const url = baked[`../assets/garden/${name}.webp`];
 	if (!url) throw new Error(`[Garden] no baked image ${name}`);
@@ -50,24 +58,25 @@ export const loadTiled = (url: string, anisotropy = 1) => {
 };
 
 /**
- * A painted atlas (`colour` : its colours, else values), decoded off the main thread, mipmapped ; `halved` : half as
- * wide, for a screen that never shows it finer. Once on the GPU its picture is let go of (both kept, five of them took
- * a phone two hundred megabytes) : so it is its asker's alone, never shared with another renderer
+ * One texel (0..255) standing in for a picture until it is there. Filtered as they are : three writes another shader for
+ * a texture that isn't, all of them were made twice, the second time in plain sight, the page held as they compiled
  */
-export const loadAtlas = async (url: string, colour = true, halved = false) => {
+export const standIn = (...texel: [number, number, number, number]) => {
+	const map = new DataTexture(new Uint8Array(texel), 1, 1);
+	map.minFilter = map.magFilter = LinearFilter;
+	map.needsUpdate = true;
+	return map;
+};
+
+/**
+ * A painted atlas (`colour` : its colours, else values), decoded off the main thread, mipmapped. Once on the GPU its
+ * picture is let go of (both kept, five of them took a phone two hundred megabytes) : so it is its asker's alone, never
+ * shared with another renderer
+ */
+export const loadAtlas = async (url: string, colour = true) => {
 	const loader = new ImageBitmapLoader();
 	loader.setOptions({ imageOrientation: 'flipY', premultiplyAlpha: 'none' });
-	let bitmap = (await loader.loadAsync(url)) as ImageBitmap;
-	if (halved) {
-		const full = bitmap;
-		bitmap = await createImageBitmap(full, {
-			resizeWidth: Math.round(full.width / 2),
-			resizeHeight: Math.round(full.height / 2),
-			resizeQuality: 'high',
-			premultiplyAlpha: 'none'
-		});
-		full.close();
-	}
+	const bitmap = (await loader.loadAsync(url)) as ImageBitmap;
 	const map = new Texture(bitmap as unknown as HTMLImageElement);
 	map.flipY = false;
 	map.colorSpace = colour ? SRGBColorSpace : NoColorSpace;
@@ -78,3 +87,15 @@ export const loadAtlas = async (url: string, colour = true, halved = false) => {
 	map.onUpdate = () => bitmap.close();
 	return map;
 };
+
+/** Sent one after the other, a frame each : seven at once, on a first visit, held the page for a second */
+let sending: Promise<unknown> = Promise.resolve();
+export const sendAtlas = (renderer: Renderer, map: Texture) =>
+	(sending = sending.then(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 16));
+		try {
+			renderer.initTexture(map);
+		} catch {
+			// (its GPU lost meanwhile : nothing to send it to)
+		}
+	}));

@@ -20,10 +20,11 @@ import { air } from '../sound/cues';
 import { type DebugInfo, debugScenes } from '../utils/debug';
 import { isHandheld } from '../utils/device';
 import { feast, guestNow } from '../utils/secrets';
+import { sleep } from '../utils/sleep';
 import { Renderer } from './Renderer';
 import type { GardenSecrets } from './Secrets';
 import type { Visitor } from './Visitor';
-import { Slices, drawnInBackground, nextFrame, writtenInSlices } from './background';
+import { Slices, drawables, drawnAlone, drawnInBackground, nextFrame, writtenInSlices } from './background';
 import {
 	AHEAD_RATIO,
 	CAMERA,
@@ -33,11 +34,12 @@ import {
 	type Quality,
 	WIND,
 	finestRatio,
+	isDense,
 	leastRatio,
 	meadowRadius
 } from './config';
 import { DUSK_TIME } from './dusk';
-import { isShaken, isSmallGPU } from './gpu';
+import { type FoundGPU, compiledIn, isFeebleGPU, isShaken, isSmallGPU } from './gpu';
 import { type GardenItem, dwell } from './layout';
 import { Pace, remembered } from './pace';
 import { Post } from './post/Post';
@@ -74,7 +76,7 @@ export type { GardenItem, ScreenQuad };
 type GardenOptions = {
 	quality?: Quality;
 	/** A small GPU starts with less */
-	gpu?: { vendor: string; architecture: string };
+	gpu?: Omit<FoundGPU, 'device'>;
 	reducedMotion?: boolean;
 	/** Made ahead, unseen : small until it first shows */
 	ahead?: boolean;
@@ -200,6 +202,8 @@ const ROOTED_AT = 0.2;
 const LEAF_FALL = 34;
 /** A small GPU halves its pace after this long untouched (ms), to save the battery */
 const REST_AFTER = 2500;
+/** What is made last (`makeLate`) : so long after the lawn opens ; without it opening at all (ms) */
+const LATE = { after: 1400, unopened: 6000 };
 /** Until the last leaves have come down there (units) */
 const FRONT_PAST = SEASON_BAND * FALL_BAND + 1.6;
 
@@ -222,7 +226,8 @@ const detectQuality = (gpu?: GardenOptions['gpu']): Quality => {
 	const cores = navigator.hardwareConcurrency ?? 4;
 	// (saveData : a device sparing itself)
 	const sparing = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData === true;
-	if (coarse || sparing || cores < 6 || isShaken() || (gpu && isSmallGPU(gpu.vendor, gpu.architecture))) return 'low';
+	if (isFeebleGPU(gpu)) return 'light';
+	if (coarse || sparing || cores < 6 || isShaken() || isSmallGPU(gpu)) return 'low';
 	return 'high';
 };
 
@@ -350,10 +355,11 @@ export class Garden {
 		private readonly renderer: Renderer,
 		private readonly options: GardenOptions
 	) {
-		// (by WebGL its blades are sorted by the processor : fewer of them)
-		this.quality = options.quality ?? (renderer.webgl ? 'low' : detectQuality(options.gpu));
+		// (WebGL costs the processor more : fewer blades there)
+		const quality = detectQuality(options.gpu);
+		this.quality = options.quality ?? (renderer.webgl && quality === 'high' ? 'low' : quality);
 		this.reducedMotion = options.reducedMotion ?? false;
-		this.modest = this.quality === 'low' && isSmallGPU(options.gpu?.vendor, options.gpu?.architecture);
+		this.modest = this.quality !== 'high' && isSmallGPU(options.gpu);
 		const settings = QUALITY_SETTINGS[this.quality];
 		this.ahead = !!options.ahead;
 		this.maxPixelRatio = finestRatio(settings.pixelRatio);
@@ -404,12 +410,12 @@ export class Garden {
 		};
 		this.inputs = inputs;
 		this.ground = new Ground(this.field.press);
-		this.grass = new Grass(inputs, settings.density, this.modest, renderer.webgl);
+		this.grass = new Grass(inputs, settings.density, this.modest);
 		this.leaves = new Litter('leaves', inputs);
 		this.flowers = new Litter('flowers', inputs, 1, this.quality === 'high');
 		this.snow = new Snow(inputs);
-		void loadAtlases(this.quality === 'high');
-		this.air = new Air(this.quality === 'high' ? 26 : 18, this.quality === 'high' ? 260 : 140, inputs);
+		void loadAtlases(renderer, this.quality === 'high' && isDense());
+		this.air = new Air(settings.flying, settings.motes, inputs);
 		this.fauna = new Fauna(this.season, inputs.trail, this.wind);
 		this.prints = new Prints(this.field.press.texture, renderer.getMaxAnisotropy());
 		this.prints.onLanded((x, z) => {
@@ -435,7 +441,11 @@ export class Garden {
 		if (this.flowers?.shadows) this.scene.add(this.flowers.shadows);
 		this.scene.background = u.paper.value;
 
-		this.post = new Post(renderer, this.scene, this.camera, { taps: settings.dofTaps, samples: settings.samples });
+		this.post = new Post(renderer, this.scene, this.camera, {
+			taps: settings.dofTaps,
+			occlusionTaps: settings.occlusionTaps,
+			samples: settings.samples
+		});
 		if (this.reducedMotion) u.windStrength.value = 0.35;
 
 		document.addEventListener('visibilitychange', this.onVisibility);
@@ -462,6 +472,7 @@ export class Garden {
 		if (options.front) garden.setItems([options.front]);
 		await nextFrame();
 		await garden.warm();
+		void garden.makeLate();
 		return garden;
 	}
 
@@ -1124,17 +1135,66 @@ export class Garden {
 
 	/** Draws every shader once while the loader hides the canvas, so compiling never stalls in sight */
 	private async warm() {
+		this.waiting = drawables(this.scene).filter((object) => this.isLate(object));
+		this.waiting.forEach((object) => object.layers.disableAll());
+		const since = performance.now();
 		await this.everything(() => this.precompile());
+		compiledIn(performance.now() - since);
 		this.everything(() => {
 			try {
 				this.field.update(this.renderer, 1 / 60);
+				this.wind.update(this.renderer, 1 / 60);
 				this.readFields();
-				this.grass.compute(this.renderer);
+				this.grass.sort();
 				this.post.render();
 			} catch (error) {
 				console.warn('[Garden] Its first frame could not be drawn ahead', error);
 			}
 		});
+	}
+
+	/** What is not made yet, kept out of its frames */
+	private waiting: Object3D[] = [];
+	/** Nothing of it is seen as the lawn opens : what flies, what lives there, its flower beds, the snow out of its season */
+	private isLate(object: Object3D) {
+		const { air, fauna, snow } = this;
+		if (object === snow.mesh) return this.season !== 'winter';
+		for (let up: Object3D | null = object; up; up = up.parent)
+			if (up === fauna.group || up === fauna.bedsMesh || up === air.mesh || up === air.resting) return true;
+		return object === air.motes || object === air.fireflies;
+	}
+
+	/**
+	 * Then made one after the other, as it runs, each there as soon as it is : all of it waited for, a first visit was kept
+	 * a third longer behind the loader
+	 */
+	private async makeLate() {
+		const { renderer, scene } = this;
+		// (the lawn spreading first ; one made ahead, or lying under a page, opens nothing)
+		const since = performance.now();
+		while (!this.ahead && !this.opened && performance.now() - since < LATE.unopened) await sleep(200);
+		if (this.opened) await sleep(LATE.after);
+		const all = drawables(scene);
+		const slices = new Slices();
+		for (const object of this.waiting.splice(0)) {
+			const geometry = (object as Mesh).geometry as unknown as { instanceCount?: number };
+			const draw = () => {
+				const empty = geometry.instanceCount === 0;
+				if (empty) geometry.instanceCount = 1;
+				drawnAlone(renderer, scene, this.camera, this.post.target, object, all);
+				if (empty) geometry.instanceCount = 0;
+			};
+			try {
+				if (this.lost || this.gone) return;
+				await writtenInSlices(renderer, draw, slices);
+				if (this.lost || this.gone) return;
+				await drawnInBackground(renderer, draw);
+			} catch (error) {
+				console.warn('[Garden] A shader could not be compiled ahead', error);
+			}
+			object.layers.enable(0);
+			await nextFrame();
+		}
 	}
 
 	/** Compiles each pass's pipelines asynchronously : drawn at once they would hold the GPU, and the loader, for a second or more */
@@ -1158,54 +1218,49 @@ export class Garden {
 			renderer.stencil = to.stencil;
 		};
 		type Call = State & {
-			compute?: Parameters<Renderer['compute']>[0];
-			scene?: Mesh | Scene;
-			camera?: PerspectiveCamera;
+			scene: Mesh | Scene;
+			camera: PerspectiveCamera;
 			material?: NodeMaterial;
 			vertexNode?: NodeMaterial['vertexNode'];
 		};
 		const calls: Call[] = [];
-		const { render, compute } = renderer;
-		const own = renderer as unknown as Record<'render' | 'compute', unknown>;
+		const { render } = renderer;
+		const own = renderer as unknown as Record<'render', unknown>;
 		own.render = (scene: Mesh | Scene, camera: PerspectiveCamera) => {
 			const material = (scene as Mesh).material as NodeMaterial | undefined;
 			calls.push({ ...state(), scene, camera, material, vertexNode: material?.vertexNode });
 		};
-		own.compute = (nodes: Call['compute']) => calls.push({ ...state(), compute: nodes });
 		const before = state();
 		const materials = new Map<Mesh, Mesh['material']>();
 		const vertices = new Map<NodeMaterial, NodeMaterial['vertexNode']>();
 		try {
 			this.field.update(renderer, 1 / 60);
+			this.wind.update(renderer, 1 / 60);
 			this.readFields();
-			this.grass.compute(renderer);
+			this.grass.sort();
 			this.post.render();
 			apply(before);
 			for (const call of calls) {
-				if (call.compute) await renderer.compileComputeAsync(call.compute);
-				else if (call.scene && call.camera) {
-					const { scene, material } = call;
-					if (material && 'material' in scene) {
-						if (!materials.has(scene)) materials.set(scene, scene.material);
-						if (!vertices.has(material)) vertices.set(material, material.vertexNode);
-						scene.material = material;
-						material.vertexNode = call.vertexNode ?? null;
-					}
-					apply(call);
-					// (compiling takes the renderer's own, whatever the target)
-					if (call.target) {
-						renderer.depth = call.target.depthBuffer;
-						renderer.stencil = call.target.stencilBuffer;
-					}
-					await renderer.compileAsync(scene, call.camera);
+				const { scene, material } = call;
+				if (material && 'material' in scene) {
+					if (!materials.has(scene)) materials.set(scene, scene.material);
+					if (!vertices.has(material)) vertices.set(material, material.vertexNode);
+					scene.material = material;
+					material.vertexNode = call.vertexNode ?? null;
 				}
+				apply(call);
+				// (compiling takes the renderer's own, whatever the target)
+				if (call.target) {
+					renderer.depth = call.target.depthBuffer;
+					renderer.stencil = call.target.stencilBuffer;
+				}
+				await renderer.compileAsync(scene, call.camera);
 				apply(before);
 			}
 		} catch (error) {
 			console.warn('[Garden] Its shaders could not be compiled ahead', error);
 		} finally {
 			own.render = render;
-			own.compute = compute;
 			materials.forEach((material, mesh) => (mesh.material = material));
 			vertices.forEach((vertexNode, material) => (material.vertexNode = vertexNode));
 			apply(before);
@@ -1461,12 +1516,13 @@ export class Garden {
 		const tick = (now - this.lastTick) / 1000;
 		this.lastTick = now;
 		this.pace.beat(tick);
+		if (this.renderer.isSwamped) return;
 		const elapsed = (now - this.last) / 1000;
-		if (this.quality === 'low' && this.pace.vsync < 1 / 100 && elapsed < this.pace.vsync * 1.5 && !this.resized)
+		if (this.quality !== 'high' && this.pace.vsync < 1 / 100 && elapsed < this.pace.vsync * 1.5 && !this.resized)
 			return;
 		// (on a phone at rest, untouched, every other frame : its grass sways slowly, thirty a second is as smooth to the
 		// eye ; sixty, the phone ran hot within minutes. Touched, scrolled, sixty again at once)
-		const atRest = this.quality === 'low' && (this.resting(now) || now < this.easedUntil);
+		const atRest = this.quality !== 'high' && (this.resting(now) || now < this.easedUntil);
 		if (atRest && elapsed < 1 / 34 && !this.resized) return;
 		this.resized = false;
 		const delta = Math.min(elapsed, 1 / 20);
@@ -1480,8 +1536,9 @@ export class Garden {
 			this.field.update(this.renderer, delta);
 			this.wind.update(this.renderer, delta);
 			this.readFields();
-			this.grass.compute(this.renderer);
+			this.grass.sort();
 			this.post.render();
+			this.renderer.drawn();
 		} catch (error) {
 			console.error('[Garden]', error);
 			this.fail();
@@ -1790,7 +1847,6 @@ export class Garden {
 			);
 		}
 
-		this.grass.update();
 		this.ground.update();
 		this.leaves.update();
 		this.flowers?.update();

@@ -1,18 +1,13 @@
 import {
 	Fn,
-	If,
-	Return,
 	abs,
 	atan,
-	atomicAdd,
-	atomicStore,
 	attribute,
 	cameraPosition,
 	cos,
 	cross,
 	dot,
 	float,
-	instanceIndex,
 	length,
 	max,
 	mix,
@@ -24,33 +19,27 @@ import {
 	smoothstep,
 	sqrt,
 	step,
-	storage,
 	texture,
-	uint,
 	uniform,
 	varying,
 	vec2,
-	vec3,
-	vec4
+	vec3
 } from 'three/tsl';
 import {
 	BufferAttribute,
-	BufferGeometry,
-	type ComputeNode,
 	DoubleSide,
 	DynamicDrawUsage,
 	Group,
-	IndirectStorageBufferAttribute,
 	InstancedBufferAttribute,
 	InstancedBufferGeometry,
+	Matrix4,
 	Mesh,
 	type Node,
 	NodeMaterial,
 	type RenderTarget,
-	type Renderer,
-	StorageBufferAttribute,
 	type Texture,
-	Vector2
+	Vector2,
+	Vector3
 } from 'three/webgpu';
 
 import { GRASS, WIND } from '../config';
@@ -78,11 +67,11 @@ import type { Wind } from './Wind';
 const LODS = [6, 4, 2];
 /** The same where the GPU is small (`isSmallGPU`) : on an Android phone (Mali), the grass took two thirds of a frame */
 const MODEST_LODS = [4, 3, 2];
-/** Cells the culling can keep, per level of detail */
+/** Cells kept at most, per level of detail */
 const CAPACITY = 420_000;
-const triangles = (segments: number) => 2 * segments - 1;
 
-function createBlade(segments: number, geometry = new BufferGeometry()) {
+function createBlade(segments: number) {
+	const geometry = new InstancedBufferGeometry();
 	const t: number[] = [];
 	const side: number[] = [];
 	const index: number[] = [];
@@ -113,11 +102,9 @@ const randomAt = (x: number, z: number, salt: number) => {
 	const word = Math.imul((state >>> ((state >>> 28) + 4)) ^ state, 277803737);
 	return (((word >>> 22) ^ word) >>> 0) / 2 ** 32;
 };
-/**
- * By WebGL, how far the view turns or goes (its matrix's terms) before the blades worth drawing are sorted out again, and
- * how many more than needed are kept meanwhile
- */
-const SORTED = { within: 0.12, more: 0.03 };
+
+/** How far the view may go (units) before the blades worth drawing are sorted out again : as much more is kept all around it */
+const SORTED_WITHIN = 0.35;
 
 export type GroundInputs = {
 	press: RenderTarget;
@@ -127,7 +114,11 @@ export type GroundInputs = {
 	wind: Wind;
 };
 
-/** The lawn : a blade per cell of a grid fixed on the ground (the blades stay where they grow). A compute pass keeps those worth drawing, per level of detail, drawn indirectly ; by WebGL, which has none, the processor does (`sort`). */
+/**
+ * The lawn : a blade per cell of a grid fixed on the ground (the blades stay where they grow). The processor sorts out
+ * those worth drawing, per level of detail (`sort`). A compute pass did, every frame : in Safari it hung the GPU of a
+ * Mac within seconds, the whole system with it
+ */
 export class Grass {
 	public readonly mesh = new Group();
 	private readonly cellSize = uniform(0.025);
@@ -137,47 +128,39 @@ export class Grass {
 	private readonly trailNode: ReturnType<typeof texture>;
 	private readonly trackNode: ReturnType<typeof texture>;
 	public readonly snowing = uniform(0);
-	private readonly visible = new StorageBufferAttribute(new Uint32Array(CAPACITY * LODS.length), 1);
-	private readonly segments: number[];
-	private readonly drawArgs: IndirectStorageBufferAttribute;
-	private readonly cull: ComputeNode;
-	private readonly reset: ComputeNode;
-	private readonly geometries: BufferGeometry[] = [];
-	/** Each reads its own list : a per-object uniform on a shared material read the first list */
+	private readonly geometries: InstancedBufferGeometry[] = [];
 	private readonly materials: NodeMaterial[] = [];
-	/** By WebGL : the cells kept, a list per level of detail, and the view they were kept for */
+	/** The cells kept, a list per level of detail */
 	private readonly lists: InstancedBufferAttribute[] = [];
-	private readonly sortedFor = { view: new Float32Array(16), cells: '' };
+	/** What they were kept for : the view, where from, the ground */
+	private readonly sortedFor = {
+		view: new Matrix4(),
+		eye: new Vector3(),
+		origin: new Vector2(),
+		extent: new Vector2(),
+		cell: 0
+	};
 
 	constructor(
 		private readonly inputs: GroundInputs,
 		density: number,
-		private readonly modest = false,
-		private readonly webgl = false
+		private readonly modest = false
 	) {
-		this.segments = modest ? MODEST_LODS : LODS;
-		this.drawArgs = new IndirectStorageBufferAttribute(
-			new Uint32Array(this.segments.flatMap((segments) => [triangles(segments) * 3, 0, 0, 0, 0])),
-			1
-		);
 		this.baseCell = 1 / Math.sqrt(density);
 		this.trailNode = texture(inputs.trail());
 		this.trackNode = texture(inputs.track());
-		[this.reset, this.cull] = this.culling();
 		this.mesh.name = 'Grass';
-		this.segments.forEach((segments, lod) => {
-			const geometry = createBlade(segments, webgl ? new InstancedBufferGeometry() : undefined);
-			if (geometry instanceof InstancedBufferGeometry) {
-				const list = new InstancedBufferAttribute(new Uint32Array(CAPACITY), 1);
-				list.setUsage(DynamicDrawUsage);
-				this.lists.push(list);
-				geometry.setAttribute('cell', list);
-				geometry.instanceCount = 1;
-			} else geometry.setIndirect(this.drawArgs, lod * 5 * 4);
+		(modest ? MODEST_LODS : LODS).forEach((segments, lod) => {
+			const geometry = createBlade(segments);
+			const list = new InstancedBufferAttribute(new Uint32Array(CAPACITY), 1);
+			list.setUsage(DynamicDrawUsage);
+			this.lists.push(list);
+			geometry.setAttribute('cell', list);
+			geometry.instanceCount = 1;
 			this.geometries.push(geometry);
 			const material = new NodeMaterial();
 			material.side = DoubleSide;
-			this.build(material, lod * CAPACITY);
+			this.build(material);
 			this.materials.push(material);
 			const mesh = new Mesh(geometry, material);
 			mesh.name = `Grass${lod}`;
@@ -191,76 +174,122 @@ export class Grass {
 		this.baseCell = 1 / Math.sqrt(density);
 	}
 
-	public update() {
-		const origin = u.fieldOrigin.value;
-		const extent = u.fieldSize.value;
-		// (never more cells than the lists hold : coarser on a huge window)
-		const size = Math.max(this.baseCell, Math.sqrt((extent.x * extent.y) / CAPACITY) * 1.01);
-		this.cellSize.value = size;
-		const columns = Math.ceil(extent.x / size);
-		const rows = Math.ceil(extent.y / size);
-		this.columns.value = columns;
-		this.originCell.value.set(Math.floor(origin.x / size), Math.floor(origin.y / size));
-		this.cull.count = Math.max(1, Math.min(columns * rows, CAPACITY));
-	}
-
 	/** After `Field.update`, which turns the fields' buffers over */
 	public read() {
 		this.trailNode.value = this.inputs.trail();
 		this.trackNode.value = this.inputs.track();
 	}
 
-	public compute(renderer: Renderer) {
-		if (this.webgl) this.sort();
-		else renderer.compute([this.reset, this.cull]);
+	/** Whether all that shows is among the blades kept : the view, over the ground they were kept for, has hardly moved */
+	private isSorted(cell: number) {
+		const { view, eye, origin, extent, cell: size } = this.sortedFor;
+		const ground = u.fieldSize.value;
+		if (size !== cell || !extent.equals(ground)) return false;
+		const from = u.fieldOrigin.value;
+		if (Math.max(Math.abs(from.x - origin.x), Math.abs(from.y - origin.y)) > SORTED_WITHIN) return false;
+		if (eye.distanceTo(u.eye.value) > SORTED_WITHIN) return false;
+		// (a point's place on screen goes as its own on the ground : it moves the most at one of its corners)
+		const now = u.viewProjection.value.elements;
+		const then = view.elements;
+		return [0, 1, 3].every((row) => {
+			const off = (at: number) => now[at * 4 + row] - then[at * 4 + row];
+			const most = SORTED_WITHIN * Math.hypot(then[row], then[4 + row], then[8 + row]);
+			return [0, 1, 2, 3].every((corner) => {
+				const x = from.x + (corner & 1) * ground.x;
+				const z = from.y + (corner >> 1) * ground.y;
+				return Math.abs(off(0) * x + off(2) * z + off(3)) <= most;
+			});
+		});
 	}
 
 	/**
-	 * The culling, by the processor : the cells in view, thinned with the distance (the rest, under a sheet, under the snow,
-	 * where the lawn has not grown, is left out as it is drawn : `standing`). Only once the view has moved enough
+	 * The cells in view, thinned with the distance (the rest, under a sheet, under the snow, where the lawn has not grown,
+	 * is left out as it is drawn : `standing`). Only once the view has moved enough
 	 */
-	private sort() {
-		const view = u.viewProjection.value.elements;
-		const size = this.cellSize.value;
-		const columns = this.columns.value;
-		const { x: firstX, y: firstZ } = this.originCell.value;
-		const cells = `${size} ${columns} ${firstX} ${firstZ} ${this.cull.count}`;
+	public sort() {
+		const from = u.fieldOrigin.value;
+		const ground = u.fieldSize.value;
+		const wide = ground.x + SORTED_WITHIN * 2;
+		const deep = ground.y + SORTED_WITHIN * 2;
+		// (never more cells than the lists hold : coarser on a huge window)
+		const size = Math.max(this.baseCell, Math.sqrt((wide * deep) / CAPACITY) * 1.01);
+		if (this.isSorted(size)) return;
 		const last = this.sortedFor;
-		if (cells === last.cells && view.every((term, i) => Math.abs(term - last.view[i]) < SORTED.within)) return;
-		last.cells = cells;
-		last.view.set(view);
+		last.cell = size;
+		last.origin.copy(from);
+		last.extent.copy(ground);
+		last.eye.copy(u.eye.value);
+		last.view.copy(u.viewProjection.value);
 
-		const eye = u.eye.value;
+		const columns = Math.ceil(wide / size);
+		const firstX = Math.floor((from.x - SORTED_WITHIN) / size);
+		const firstZ = Math.floor((from.y - SORTED_WITHIN) / size);
+		const rows = Math.min(Math.ceil(deep / size), Math.floor(CAPACITY / columns));
+		this.cellSize.value = size;
+		this.columns.value = columns;
+		this.originCell.value.set(firstX, firstZ);
+
+		const view = last.view.elements;
+		const eye = last.eye;
 		const height = GRASS.length * 0.4;
 		const slack = GRASS.length * 1.6;
+		const most = (row: number) => SORTED_WITHIN * Math.hypot(view[row], view[4 + row], view[8 + row]);
+		const [mostX, mostY, mostW] = [most(0), most(1), most(3)];
 		const lists = this.lists.map(({ array }) => array as Uint32Array);
 		const counts = lists.map(() => 0);
-		const rows = Math.floor((this.cull.count as number) / columns);
+		const [finest] = lists;
+		const { near, falloff, farShare, lodNear, lodFar } = GRASS;
+		const whole = Math.min(near + SORTED_WITHIN, lodNear / 1.15);
 		for (let row = 0; row < rows; row++) {
 			const z = (firstZ + row + 0.5) * size;
 			const clipX = view[4] * height + view[8] * z + view[12];
 			const clipY = view[5] * height + view[9] * z + view[13];
 			const clipW = view[7] * height + view[11] * z + view[15];
+			// (each edge of the view crosses the row once : what lies between them, and nothing else, is gone through)
+			let left = (firstX + 0.5) * size;
+			let right = left + (columns - 1) * size;
+			const within = (slope: number, at: number) => {
+				if (slope > 0) left = Math.max(left, -at / slope);
+				else if (slope < 0) right = Math.min(right, -at / slope);
+				else if (at < 0) right = -Infinity;
+			};
+			within(view[3], clipW + slack + mostW);
+			const reachX = clipW + slack * 3 + mostW + mostX;
+			const reachY = clipW + slack * 3 + mostW + mostY;
+			within(view[3] - view[0], reachX - clipX);
+			within(view[3] + view[0], reachX + clipX);
+			within(view[3] - view[1], reachY - clipY);
+			within(view[3] + view[1], reachY + clipY);
+			if (right < left) continue;
+			const start = Math.max(0, Math.floor(left / size - 0.5) - firstX);
+			const end = Math.min(columns - 1, Math.ceil(right / size - 0.5) - firstX);
 			const away = (height - eye.y) ** 2 + (z - eye.z) ** 2;
-			for (let column = 0; column < columns; column++) {
-				const x = (firstX + column + 0.5) * size;
-				const w = clipW + view[3] * x;
-				const reach = w + slack * 3;
-				if (w < -slack || Math.abs(clipX + view[0] * x) > reach || Math.abs(clipY + view[1] * x) > reach)
-					continue;
-				const distance = Math.sqrt(away + (x - eye.x) ** 2);
-				if (distance > GRASS.near) {
-					const kept = Math.max((GRASS.near / distance) ** GRASS.falloff, GRASS.farShare) + SORTED.more;
+			const at = row * columns;
+			// (this near all are kept, at their finest : straight in, no blade looked at)
+			const half = Math.sqrt(Math.max(0, whole ** 2 - away));
+			const from = Math.min(end + 1, Math.max(start, Math.ceil((eye.x - half) / size - 0.5) - firstX));
+			const to = Math.max(from, Math.min(end + 1, Math.floor((eye.x + half) / size - 0.5) - firstX + 1));
+			for (let column = start; column <= end; column++) {
+				if (column === from && half) {
+					let count = counts[0];
+					for (; column < to; column++) finest[count++] = at + column;
+					counts[0] = count;
+					if (column > end) break;
+				}
+				const distance = Math.sqrt(away + ((firstX + column + 0.5) * size - eye.x) ** 2);
+				const nearest = distance - SORTED_WITHIN;
+				if (nearest > near) {
+					const kept = Math.max((near / nearest) ** falloff, farShare);
 					if (randomAt(firstX + column, firstZ + row, 16) >= kept) continue;
 				}
 				// (the bounds dithered so that no line pops)
 				const far = distance * (randomAt(firstX + column, firstZ + row, 17) * 0.3 + 0.85);
-				const lod = far < GRASS.lodNear ? 0 : far < GRASS.lodFar ? 1 : 2;
-				lists[lod][counts[lod]++] = row * columns + column;
+				const lod = far < lodNear ? 0 : far < lodFar ? 1 : 2;
+				lists[lod][counts[lod]++] = at + column;
 			}
 		}
 		this.lists.forEach((list, lod) => {
-			(this.geometries[lod] as InstancedBufferGeometry).instanceCount = counts[lod];
+			this.geometries[lod].instanceCount = counts[lod];
 			this.mesh.children[lod].visible = counts[lod] > 0;
 			if (!counts[lod]) return;
 			list.clearUpdateRanges();
@@ -296,81 +325,11 @@ export class Grass {
 		return pow(ratio, GRASS.falloff).max(GRASS.farShare);
 	}
 
-	private culling() {
-		const visible = storage(this.visible, 'uint', CAPACITY * LODS.length);
-		const args = storage(this.drawArgs, 'uint', 5 * LODS.length).toAtomic();
-
-		const reset = Fn(() => {
-			LODS.forEach((_, lod) => atomicStore(args.element(lod * 5 + 1), uint(0)));
-		})().compute(1);
-
-		const cull = Fn(() => {
-			const index = instanceIndex;
-			const { cell, root } = this.cellOf(index);
-			const coord = fieldUV(root);
-			If(fieldInside(coord).lessThan(0.02), () => {
-				Return();
-			});
-			// Deep under a sheet : no blade. By its near edge they stay, so what shows under it is grass, never bare
-			// ground
-			const press = texture(this.inputs.press.texture, coord);
-			If(press.r.greaterThan(cellRandom(cell, 21).mul(0.06).add(1.92)), () => {
-				Return();
-			});
-			// Under the snow only a few blades stand clear of it : many tips breaking its surface would speckle it
-			If(this.snowing.greaterThan(0.5), () => {
-				// (before the blanket rises, the grass still hides the earth)
-				const deep = smoothstep(0.24, 0.6, snowAt(root, seasonShare(root)));
-				const packed = (this.trackNode.sample(coord) as unknown as Vec4).r;
-				const keep = mix(float(1), float(SNOW_BLADES), deep).mul(
-					float(1).sub(smoothstep(0.1, 0.4, packed).mul(deep))
-				);
-				If(cellRandom(cell, 19).greaterThanEqual(keep), () => {
-					Return();
-				});
-			});
-			const grown = lawnAt(root).mul(1.35).sub(cellRandom(cell, 15).mul(0.35));
-			If(grown.lessThanEqual(0), () => {
-				Return();
-			});
-			const middle = vec3(root.x, GRASS.length * 0.4, root.y);
-			const clip = u.viewProjection.mul(vec4(middle, 1));
-			const slack = float(GRASS.length * 1.6);
-			const outside = abs(clip.x)
-				.greaterThan(clip.w.add(slack.mul(3)))
-				.or(abs(clip.y).greaterThan(clip.w.add(slack.mul(3))))
-				.or(clip.w.lessThan(slack.negate()));
-			If(outside, () => {
-				Return();
-			});
-			const distance = length(middle.sub(u.eye)).toVar();
-			const random = cellRandom(cell, 16).toVar();
-			If(random.greaterThanEqual(this.keep(distance)), () => {
-				Return();
-			});
-			// (the bounds dithered so that no line pops)
-			const lodDistance = distance.mul(cellRandom(cell, 17).mul(0.3).add(0.85));
-			const into = (lod: number) => {
-				const slot = atomicAdd(args.element(lod * 5 + 1), uint(1));
-				visible.element(slot.add(lod * CAPACITY)).assign(index);
-			};
-			If(lodDistance.lessThan(GRASS.lodNear), () => into(0))
-				.ElseIf(lodDistance.lessThan(GRASS.lodFar), () => into(1))
-				.Else(() => into(2));
-		})().compute(CAPACITY, [64]);
-
-		return [reset, cull.setName('GrassCulling')] as const;
-	}
-
-	private build(material: NodeMaterial, offset: number) {
+	private build(material: NodeMaterial) {
 		const t = attribute('t', 'float') as Float;
 		const side = attribute('side', 'float') as Float;
 
-		const index = this.webgl
-			? (attribute('cell', 'uint') as unknown as Node<'uint'>)
-			: storage(this.visible, 'uint', CAPACITY * LODS.length)
-					.toReadOnly()
-					.element(instanceIndex.add(uint(offset)));
+		const index = attribute('cell', 'uint') as unknown as Node<'uint'>;
 		const { cell, root } = this.cellOf(index);
 		const random = (salt: number) => cellRandom(cell, salt);
 
@@ -487,7 +446,7 @@ export class Grass {
 			.mul(mix(sqrt(keptLength).max(0.45), float(1.15), under))
 			.mul(mix(float(1), float(0.62), deepSnow))
 			.mul(saturate(growing.mul(4)))
-			// (the culling keeps fewer away : the survivors widen to cover as much)
+			// (fewer are kept away : the survivors widen to cover as much)
 			.mul(float(1).div(sqrt(kept)).min(2.2))
 			// (the ones about to go thin out first : none pops in or out as the camera moves)
 			.mul(saturate(kept.sub(random(16)).div(0.1)));
@@ -496,12 +455,10 @@ export class Grass {
 			.add(vec3(0, rise.mul(float(1).sub(flat.mul(0.55))).add(0.004), 0))
 			.add(toward.mul(reach))
 			.add(spread.mul(side.mul(width)));
-		// (by WebGL those that do not stand are folded into a point : nothing of them is drawn)
-		material.positionNode = this.webgl
-			? world.mul(
-					this.standing(cell as Vec2, root, press as unknown as Vec4, track as Float).mul(step(1e-4, grown))
-				)
-			: world;
+		// (those that do not stand are folded into a point : nothing of them is drawn)
+		material.positionNode = world.mul(
+			this.standing(cell as Vec2, root, press as unknown as Vec4, track as Float).mul(step(1e-4, grown))
+		);
 
 		const normal = normalize(cross(right, tangent));
 		const facing = select(dot(normal, cameraPosition.sub(world)).greaterThan(0), normal, normal.negate());

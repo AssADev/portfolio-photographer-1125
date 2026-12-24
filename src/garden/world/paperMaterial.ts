@@ -1,6 +1,4 @@
 import {
-	exp,
-	floor,
 	Discard,
 	Fn,
 	If,
@@ -8,7 +6,9 @@ import {
 	cameraPosition,
 	cos,
 	dot,
+	exp,
 	float,
+	floor,
 	frontFacing,
 	fwidth,
 	length,
@@ -37,12 +37,13 @@ import {
 	vec3,
 	vec4
 } from 'three/tsl';
-import { DoubleSide, NodeMaterial, type Texture, Vector2, Vector3, Vector4 } from 'three/webgpu';
+import { DoubleSide, type Mesh, NodeMaterial, type Texture, Vector2, Vector3, Vector4 } from 'three/webgpu';
 
 import {
 	type Float,
 	type Vec2,
 	type Vec3,
+	type Vec4,
 	cellRandom,
 	dapple,
 	fieldUV,
@@ -64,49 +65,108 @@ import {
  */
 const TIPS = { apart: 0.047, share: 0.42, width: 0.0075, reach: [0.4, 0.92], most: 0.1 } as const;
 
-const createPaperUniforms = () => ({
+/** What tells a sheet from another, drawn with the same material */
+const createSheet = () => ({
 	/** Size of the sheet (units) */
-	size: uniform(new Vector2(1, 1.5)),
+	size: { value: new Vector2(1, 1.5) },
 	/** The photo on it, in the sheet's uv : x0, y0, x1, y1 ; its crop (scale, offset) */
-	photoRect: uniform(new Vector4(0, 0, 1, 1)),
-	photoCrop: uniform(new Vector4(1, 1, 0, 0)),
+	photoRect: { value: new Vector4(0, 0, 1, 1) },
+	photoCrop: { value: new Vector4(1, 1, 0, 0) },
 	/** How far the photo has come out of the chemistry (0..1) */
-	develop: uniform(0),
+	develop: { value: 0 },
 	/** Bend along its height and its width, the flutter of a lifted sheet */
-	curl: uniform(0.4),
-	bow: uniform(0),
-	flex: uniform(0),
-	seed: uniform(0),
+	curl: { value: 0.4 },
+	bow: { value: 0 },
+	flex: { value: 0 },
+	seed: { value: 0 },
 	/**
 	 * Leaning toward the pointer without leaving its plane, drawn as it would show from the eye (a picture stacked a few
 	 * millimetres under others would else go through them) : its turns (rad), and the eye, as seen from the sheet
 	 */
-	lean: uniform(new Vector2()),
-	eye: uniform(new Vector3(0, 0, 1)),
+	lean: { value: new Vector2() },
+	eye: { value: new Vector3(0, 0, 1) },
 	/** 1 lying in the grass (in the dappled light), 0 held up to the camera */
-	lying: uniform(1),
+	lying: { value: 1 },
 	/** How far the grass comes over its edges (0..1) : none once it is held up, leant or slid aside, they slip off it */
-	tucked: uniform(0),
+	tucked: { value: 0 },
 	/** A local brightness (the hovered print a little brighter) */
-	lift: uniform(0),
+	lift: { value: 0 },
 	/** Winter's rime on its edges (0..1 : how far in it has crept) : it thaws where the sheet is warmed */
-	frost: uniform(0),
+	frost: { value: 0 },
 	/** A note's words left out (0..1) : the page draws them over it, sharp at any resolution of the scene */
-	inkless: uniform(0),
+	inkless: { value: 0 },
 	/** A tag's dots (the site's buttons) : the left one's size, the right one's (0..1), how far its text has slid */
-	dots: uniform(new Vector3(1, 0, 0))
+	dots: { value: new Vector3(1, 0, 0) }
 });
+
+type SheetValues = ReturnType<typeof createSheet>;
+/** The sheets on the lawn : what each shows and how it lies, by its mesh */
+const sheets = new WeakMap<object, { uniforms: SheetValues; map: { value: Texture } }>();
+
+/** The uniforms of the material, each taking the value of the sheet being drawn ; its picture with them */
+const createSheetUniforms = (map: Texture) => {
+	const mapNode = texture(map);
+	const own = createSheet();
+	const names = Object.keys(own) as (keyof SheetValues)[];
+	const nodes = names.map((name) => {
+		const node = uniform(own[name].value as number);
+		return node.onObjectUpdate(({ object }) => {
+			const sheet = object && sheets.get(object);
+			if (!sheet) return undefined;
+			if (name === 'size') mapNode.value = sheet.map.value;
+			return sheet.uniforms[name].value as number;
+		});
+	});
+	type NodeOf<V> = V extends number ? Float : V extends Vector2 ? Vec2 : V extends Vector3 ? Vec3 : Vec4;
+	type Nodes = { [K in keyof SheetValues]: NodeOf<SheetValues[K]['value']> };
+	return { mapNode, p: Object.fromEntries(names.map((name, i) => [name, nodes[i]])) as unknown as Nodes };
+};
+
+type Kind = 'print' | 'note' | 'tag';
+/** One material for all the sheets of a kind */
+const materials = new Map<Kind, { material: NodeMaterial; press?: Texture }>();
+
+/**
+ * A sheet's own values, and the material it shares with those of its kind. (A material each, its shader was written
+ * again for every sheet as it came on screen, five or six a project : ten milliseconds each, forty on a slow machine,
+ * the scroll stuttering all along)
+ */
+export function createPaper(map: Texture, kind: Kind, press?: Texture) {
+	let shared = materials.get(kind);
+	// (the garden made again : its lawn is another)
+	if (!shared || shared.press !== press) {
+		shared?.material.dispose();
+		materials.set(kind, (shared = { material: createPaperMaterial(map, kind, press), press }));
+	}
+	return { material: shared.material, uniforms: createSheet(), map: { value: map } };
+}
+export type Paper = ReturnType<typeof createPaper>;
+
+/** `mesh` is that sheet from now on */
+export const wear = (mesh: Mesh, paper: Paper) => {
+	mesh.material = paper.material;
+	sheets.set(mesh, paper);
+};
+
+/** Its sheet never to be drawn again : what the renderer keeps for it, freed (its material lives on in the others) */
+export const discard = (mesh: Mesh) =>
+	(mesh as unknown as { dispatchEvent(event: { type: 'dispose' }): void }).dispatchEvent({ type: 'dispose' });
+
+/** Once the garden is gone */
+export const disposePapers = () => {
+	materials.forEach(({ material }) => material.dispose());
+	materials.clear();
+};
 
 /**
  * A sheet of photo paper : a print (the photo inside its white frame, which comes out of the chemistry when it is
  * first seen) or a note (its canvas over the whole sheet). Slightly curled, glossy where the photo is ; its colours
  * are never graded, only lit.
  */
-export function createPaperMaterial(map: Texture, kind: 'print' | 'note' | 'tag', press?: Texture) {
-	const p = createPaperUniforms();
+function createPaperMaterial(map: Texture, kind: Kind, press?: Texture) {
+	const { p, mapNode } = createSheetUniforms(map);
 	const material = new NodeMaterial();
 	material.side = DoubleSide;
-	const mapNode = texture(map);
 
 	// The curled sheet : height along its local z, and its slopes for the normal
 	const local = positionGeometry.xy.mul(p.size);
@@ -221,7 +281,9 @@ export function createPaperMaterial(map: Texture, kind: 'print' | 'note' | 'tag'
 				p.inkless
 			);
 			const dot = (center: Vec2, size: Float) => {
-				const turn = float(1).sub(size).mul(Math.PI / 2);
+				const turn = float(1)
+					.sub(size)
+					.mul(Math.PI / 2);
 				const offset = at.sub(center);
 				const local = vec2(
 					offset.x.mul(cos(turn)).sub(offset.y.mul(sin(turn))),
@@ -232,7 +294,10 @@ export function createPaperMaterial(map: Texture, kind: 'print' | 'note' | 'tag'
 				return smoothstep(soft, soft.negate(), max(abs(local.x), abs(local.y)).sub(half)).mul(step(0.02, size));
 			};
 			// (as the site's : 4px squares, 10px from its ends, white as its text)
-			const dots = max(dot(vec2(0.34, 0.497) as Vec2, p.dots.x), dot(vec2(wide.sub(0.34), 0.497) as Vec2, p.dots.y));
+			const dots = max(
+				dot(vec2(0.34, 0.497) as Vec2, p.dots.x),
+				dot(vec2(wide.sub(0.34), 0.497) as Vec2, p.dots.y)
+			);
 			color = mix(text, vec3(1), dots);
 			gloss = float(0.05);
 		} else {
@@ -280,7 +345,9 @@ export function createPaperMaterial(map: Texture, kind: 'print' | 'note' | 'tag'
 		const pool = exp(dot(fromLamp, fromLamp).div(-5.5));
 		const night = mix(vec3(0.5, 0.56, 0.72), vec3(1.03, 0.96, 0.86), pool);
 		const daylight = mix(vec3(1.02, 1.0, 0.97), night, u.dusk);
-		const brightness = mix(float(0.86), float(1.03), ndl).mul(mix(dappled, float(1), u.dusk.mul(pool))).add(p.lift.mul(0.03));
+		const brightness = mix(float(0.86), float(1.03), ndl)
+			.mul(mix(dappled, float(1), u.dusk.mul(pool)))
+			.add(p.lift.mul(0.03));
 		const lit = color.mul(daylight.mul(brightness)).add(glowsAt(world).mul(0.25));
 
 		// A soft window reflected in the gloss, and the sheen of the paper :
@@ -328,14 +395,21 @@ export function createPaperMaterial(map: Texture, kind: 'print' | 'note' | 'tag'
 					const random = (salt: number) => cellRandom(id as Vec2, salt);
 					const foot = id.x.add(random(31)).mul(TIPS.apart);
 					// (out in the grass only : none grows out of another print lying under this edge, nor by a corner)
-					const out = mix(vec2(foot, half.y.add(0.05).mul(side)), vec2(half.x.add(0.05).mul(side), foot), upright);
+					const out = mix(
+						vec2(foot, half.y.add(0.05).mul(side)),
+						vec2(half.x.add(0.05).mul(side), foot),
+						upright
+					);
 					const outside = world.add(modelWorldMatrix.mul(vec4(out.sub(at), 0, 0)).xyz);
 					const lawn = texture(press, fieldUV(outside.xz as Vec2)).level(float(0)).r;
 					const there = step(random(32), narrow.oneMinus().mul(0.55).add(0.45).mul(TIPS.share))
 						.mul(step(lawn, 1.001))
 						.mul(step(abs(foot), span.sub(0.07)))
 						.mul(step(snowAt(outside.xz as Vec2, seasonShare(outside.xz as Vec2)), 0.3));
-					const reach = min(frame.mul(mix(float(TIPS.reach[0]), float(TIPS.reach[1]), random(33))), TIPS.most).mul(p.tucked);
+					const reach = min(
+						frame.mul(mix(float(TIPS.reach[0]), float(TIPS.reach[1]), random(33))),
+						TIPS.most
+					).mul(p.tucked);
 					const up = saturate(deep.div(reach.max(1e-4)));
 					const tilt = random(34).sub(0.5);
 					const lean = mix(tilt.mul(1.5), tilt.mul(2).add(sign(tilt).mul(1.3)), narrow);
@@ -359,10 +433,16 @@ export function createPaperMaterial(map: Texture, kind: 'print' | 'note' | 'tag'
 				}
 			});
 			const share = seasonShare(world.xz as Vec2);
-			const green = mix(seasonValue('mid', share) as Vec3, seasonValue('tip', share) as Vec3, tipward.mul(0.7).add(0.15))
+			const green = mix(
+				seasonValue('mid', share) as Vec3,
+				seasonValue('tip', share) as Vec3,
+				tipward.mul(0.7).add(0.15)
+			)
 				.mul(mix(vec3(0.8, 0.95, 1.05), vec3(1.15, 1.05, 0.75), tone))
 				.toVar();
-			green.assign(mix(green, vec3(0.8, 0.9, 1.02), (seasonValue('frost', share) as Float).mul(tipward).mul(0.6)));
+			green.assign(
+				mix(green, vec3(0.8, 0.9, 1.02), (seasonValue('frost', share) as Float).mul(tipward).mul(0.6))
+			);
 			const grass = grade(
 				foliageLight(
 					green as unknown as Vec3,
@@ -384,10 +464,8 @@ export function createPaperMaterial(map: Texture, kind: 'print' | 'note' | 'tag'
 		return vec4(shown.add(tint.mul(shine)), viewDistance());
 	})();
 
-	return { material, uniforms: p, map: mapNode };
+	return material;
 }
-
-export type PaperMaterial = ReturnType<typeof createPaperMaterial>;
 
 /** `rise` : which part shows of a picture too tall for it (0 its foot, 1 its top) */
 export const photoCrop = (photo: Vector2, imageAspect: number, rise = 0.5) => {

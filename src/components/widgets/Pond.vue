@@ -6,6 +6,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, wa
 
 import { reducedMotion } from '#utils/device.ts';
 import { isOnLawn, isOnPond } from '#utils/homePath.ts';
+import { onceHeadedFor } from '#utils/intent.ts';
 import { clamp } from '#utils/math.ts';
 import { onceQuiet, whenQuiet } from '#utils/stillness.ts';
 
@@ -14,7 +15,7 @@ import { $global } from '#stores/global.ts';
 import { $pondStatus, $pondWithdraws, $waterLanding, $waterRest, $waterTitle } from '#stores/pond.ts';
 import { $seamless } from '#stores/transit.ts';
 
-import { awaitGPU, isShaken, isWithheld, probeGPU, recoverGPU, settleForWebGL } from '../../garden/gpu';
+import { awaitGPU, isLaboured, isShaken, isWithheld, probeGPU, recoverGPU, settleForWebGL } from '../../garden/gpu';
 import { holdPaces, releasePaces } from '../../garden/paceHold';
 import type { Season } from '../../garden/seasons';
 import { startSky } from '../../garden/sky';
@@ -491,11 +492,16 @@ const WARM_REST = 2;
 const warmUp = () => {
 	// (a GPU lost here : one scene at a time)
 	if (creating || isShaken()) return;
-	onceQuiet(async () => {
+	const make = async () => {
 		const created = await ensure();
 		if (created && phase.value === 'off') await created.warm((held) => whenQuiet(held * WARM_REST));
-	}, WARM_WAIT);
+	};
+	unheed?.();
+	// (a machine that laboured over the garden : only once a link to it is about to be followed)
+	if (isLaboured()) unheed = onceHeadedFor(isOnPond, () => void make());
+	else onceQuiet(make, WARM_WAIT);
 };
+let unheed: (() => void) | null = null;
 
 watch(
 	() => garden.value.grown,
@@ -529,6 +535,7 @@ onBeforeUnmount(() => {
 	clearTimeout(giveUp);
 	clearTimeout(missing);
 	unwaitLoaded?.();
+	unheed?.();
 	unlisten?.();
 	unlistenSeamless?.();
 	unlistenTitle?.();

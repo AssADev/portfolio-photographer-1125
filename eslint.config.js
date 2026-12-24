@@ -8,7 +8,7 @@ import tseslint from 'typescript-eslint';
 /** @type {import('eslint').Linter.Config[]} */
 export default [
 	{
-		ignores: ['src/types/**/*', 'node_modules/**/*', '.astro/**/*', '.storyblok/**/*', 'dist/**/*']
+		ignores: ['src/types/**/*', 'node_modules/**/*', '.astro/**/*', '.storyblok/**/*', 'dist/**/*', '.vercel/**/*']
 	},
 	{
 		files: ['**/*.{js,mjs,cjs,ts,vue,astro}'],

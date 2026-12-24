@@ -1,19 +1,15 @@
 import { float, floor, texture, vec2 } from 'three/tsl';
-import { DataTexture, Texture } from 'three/webgpu';
+import type { Texture } from 'three/webgpu';
 
-import { isHandheld } from '../../utils/device';
+import type { Renderer } from '../Renderer';
 import type { Float, Vec2 } from '../shared';
-import { gardenImage, loadAtlas } from '../textures';
+import { gardenImage, loadAtlas, sendAtlas, standIn } from '../textures';
 
 /**
  * A transparent placeholder until an atlas is there, its own for each : three tells the textures of a shader apart by
  * what they hold as it is made, so two on the same placeholder stayed one (the leaves' relief read off their colours)
  */
-const empty = () => {
-	const map = new DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1);
-	map.needsUpdate = true;
-	return map;
-};
+const empty = () => standIn(0, 0, 0, 0);
 
 /**
  * The painted sheets of the garden, grids of cells baked by `scripts/garden` :
@@ -36,28 +32,31 @@ export const atlases = {
 
 const loaded: Texture[] = [];
 
-const load = async (url: string, colour: boolean, halved: boolean) => {
-	const map = await loadAtlas(url, colour, halved);
-	loaded.push(map);
-	return map;
-};
-
-/** Loads the atlases, for each garden made (`sharp` : at 4K, else 2K, half that on a phone : a leaf spans a hundred pixels there) ; each shows as soon as it is there */
-export function loadAtlases(sharp: boolean) {
+/**
+ * Loads the atlases, for each garden made ; each shows as soon as it is there. `fine` (a dense screen) : those of the
+ * lawn at 2K, a flower a hundred and seventy pixels wide there out of a cell of four hundred ; all the rest at 1K
+ */
+export function loadAtlases(renderer: Renderer, fine: boolean) {
 	disposeAtlases();
-	const size = sharp ? '' : '-2k';
-	const into = (node: (typeof atlases)[keyof typeof atlases], url: string, colour = true) =>
-		load(url, colour, isHandheld())
-			.then((map) => void (node.value = map))
-			.catch((error) => console.warn(`[Garden] ${url} could not be loaded`, error));
+	const into = async (node: (typeof atlases)[keyof typeof atlases], name: string, colour = true) => {
+		try {
+			const map = await loadAtlas(gardenImage(name), colour);
+			loaded.push(map);
+			await sendAtlas(renderer, map);
+			node.value = map;
+		} catch (error) {
+			console.warn(`[Garden] ${name} could not be loaded`, error);
+		}
+	};
+	const lawn = fine ? '-2k' : '-1k';
 	return Promise.all([
-		into(atlases.foliage, gardenImage(`foliage${size}`)),
-		into(atlases.foliageDetail, gardenImage('foliage-detail'), false),
-		into(atlases.litter, gardenImage(`litter${size}`)),
-		into(atlases.litterDetail, gardenImage('litter-detail'), false),
-		into(atlases.meadow, gardenImage(`meadow${size}`)),
-		into(atlases.meadowRelief, gardenImage('meadow-relief'), false),
-		into(atlases.insects, gardenImage('insects'))
+		into(atlases.litter, `litter${lawn}`),
+		into(atlases.litterDetail, 'litter-detail-1k', false),
+		into(atlases.meadow, `meadow${lawn}`),
+		into(atlases.meadowRelief, 'meadow-relief-1k', false),
+		into(atlases.foliage, 'foliage-1k'),
+		into(atlases.foliageDetail, 'foliage-detail-1k', false),
+		into(atlases.insects, 'insects-1k')
 	]);
 }
 

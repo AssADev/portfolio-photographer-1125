@@ -8,6 +8,7 @@
  * (On Windows, `astro build` ends on an error from Vercel's adapter, which links its function's packages and needs the
  * developer mode for it : `dist` is whole by then.)
  */
+import { existsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
@@ -22,7 +23,15 @@ keepStoryblok();
 const root = fileURLToPath(new URL('..', import.meta.url));
 const port = Number(process.argv[2] || 4322);
 const client = join(root, 'dist', 'client');
-const { default: entry } = await import(pathToFileURL(join(root, 'dist', 'server', 'entry.mjs')).href);
+// (the adapter moves the server's entry into its function as it ends, under one path or another)
+const entries = [
+	'dist/server/entry.mjs',
+	'.vercel/output/functions/_render.func/dist/server/entry.mjs',
+	'.vercel/output/functions/_render.func/entry.mjs'
+];
+const built = entries.map((path) => join(root, path)).find((path) => existsSync(path));
+if (!built) throw new Error('Nothing built yet : `npm run build` first');
+const { default: entry } = await import(pathToFileURL(built).href);
 
 const TYPES = {
 	'.html': 'text/html; charset=utf-8',

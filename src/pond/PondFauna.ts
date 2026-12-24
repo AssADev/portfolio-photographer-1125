@@ -22,8 +22,8 @@ import {
 	saturate,
 	select,
 	sin,
-	sqrt,
 	smoothstep,
+	sqrt,
 	step,
 	texture,
 	uniform,
@@ -37,7 +37,6 @@ import {
 	AdditiveBlending,
 	BufferAttribute,
 	BufferGeometry,
-	DataTexture,
 	DoubleSide,
 	Group,
 	InstancedBufferAttribute,
@@ -54,19 +53,19 @@ import {
 
 import { between, ease } from '#utils/math.ts';
 
-import { isHandheld } from '../utils/device';
+import { isDense } from '../garden/config';
 import { fireflyGlow, restingGlow } from '../garden/dusk';
 import type { Season } from '../garden/seasons';
-import { multiplied, type Float, type Vec2, type Vec3 } from '../garden/shared';
-import { gardenImage, loadAtlas } from '../garden/textures';
+import { type Float, type Vec2, type Vec3, multiplied } from '../garden/shared';
+import { gardenImage, loadAtlas, standIn } from '../garden/textures';
 import { cellUV, insideCell } from '../garden/world/atlases';
-
-import { iceAt } from './field';
+import { isHandheld } from '../utils/device';
 import type { Flora } from './Flora';
-import { MAX_GLOWS, MAX_STRIDERS, pu } from './looks';
 import type { Ripples } from './Ripples';
-import { casterMaterial, sunlightAt, type Shadows } from './Shadows';
-import { STRIDER_LEGS, STRIDER_SCALE, grade, shadeAt, type PondMaps } from './water';
+import { type Shadows, casterMaterial, sunlightAt } from './Shadows';
+import { iceAt } from './field';
+import { MAX_GLOWS, MAX_STRIDERS, pu } from './looks';
+import { type PondMaps, STRIDER_LEGS, STRIDER_SCALE, grade, shadeAt } from './water';
 
 const _v = new Vector3();
 const _a = new Vector3();
@@ -76,14 +75,13 @@ const _m = new Matrix4();
 const _q = new Quaternion();
 const _up = new Vector3(0, 1, 0);
 
-const EMPTY = new DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1);
-EMPTY.needsUpdate = true;
+const EMPTY = standIn(0, 0, 0, 0);
 /** The garden's painted insects (scripts/garden/insects.mjs) */
 const insects = texture(EMPTY);
 /** For each pond made (after a GPU lost, the one before has nothing left to send to the next) */
 const loadInsects = async () => {
 	try {
-		insects.value = await loadAtlas(gardenImage('insects'), true, isHandheld());
+		insects.value = await loadAtlas(gardenImage(isDense() && !isHandheld() ? 'insects' : 'insects-1k'));
 	} catch (error) {
 		console.warn('[Pond] insects could not be loaded', error);
 	}
@@ -187,7 +185,24 @@ class Striders {
 		this.mesh = new Mesh(geometry, this.material());
 		this.mesh.frustumCulled = false;
 		this.mesh.renderOrder = 2;
-		for (let i = 0; i < MAX_STRIDERS; i++) this.list.push({ wake: 0, x: 0, z: 0, vx: 0, vz: 0, heading: 0, turn: 0, next: 0, press: 0, fled: 0, on: false, air: 0, hop: 0, high: 0, rowed: 9 });
+		for (let i = 0; i < MAX_STRIDERS; i++)
+			this.list.push({
+				wake: 0,
+				x: 0,
+				z: 0,
+				vx: 0,
+				vz: 0,
+				heading: 0,
+				turn: 0,
+				next: 0,
+				press: 0,
+				fled: 0,
+				on: false,
+				air: 0,
+				hop: 0,
+				high: 0,
+				rowed: 9
+			});
 	}
 
 	public setCount(count: number) {
@@ -239,7 +254,12 @@ class Striders {
 		const c = Math.cos(s.heading);
 		const n = Math.sin(s.heading);
 		[STRIDER_LEGS[2], STRIDER_LEGS[3]].forEach(([lx, ly]) => {
-			this.ripples.push(s.x + c * lx + n * ly, s.z - n * lx + c * ly, leap ? 0.015 : 0.013, leap ? -0.0022 : -0.0017);
+			this.ripples.push(
+				s.x + c * lx + n * ly,
+				s.z - n * lx + c * ly,
+				leap ? 0.015 : 0.013,
+				leap ? -0.0022 : -0.0017
+			);
 		});
 		if (leap) {
 			s.hop = between(...STRIDE.hops.length);
@@ -312,9 +332,13 @@ class Striders {
 					// (its season over : off, stroke after stroke, out of sight)
 					_v.set(s.x, 0, s.z).project(camera);
 					const far = Math.max(Math.abs(_v.x), Math.abs(_v.y), 0.05);
-					_v.set((_v.x / far) * 1.8, (_v.y / far) * 1.8, 0.5).unproject(camera).sub(camera.position);
+					_v.set((_v.x / far) * 1.8, (_v.y / far) * 1.8, 0.5)
+						.unproject(camera)
+						.sub(camera.position);
 					const reach = -camera.position.y / Math.min(_v.y, -1e-3);
-					s.heading = Math.atan2(camera.position.x + _v.x * reach - s.x, camera.position.z + _v.z * reach - s.z) + between(-0.2, 0.2);
+					s.heading =
+						Math.atan2(camera.position.x + _v.x * reach - s.x, camera.position.z + _v.z * reach - s.z) +
+						between(-0.2, 0.2);
 					this.stroke(s, STRIDE.stroke[1]);
 					s.next = between(0.35, 0.6);
 				} else {
@@ -402,7 +426,11 @@ class Striders {
 		// (just over the water, under all that floats : it passes beneath the pads, the flowers, the fallen leaves)
 		const height = this.ripples.heightAt(at as Vec2, true).max(0);
 		// (never higher than the pads, even leaping : it always passes beneath them, never over a lily)
-		const world = vec3(at.x.add(c.mul(local.x)).add(n.mul(local.y)), height.add(0.001).add(lifted.min(0.0006)), at.y.sub(n.mul(local.x)).add(c.mul(local.y)));
+		const world = vec3(
+			at.x.add(c.mul(local.x)).add(n.mul(local.y)),
+			height.add(0.001).add(lifted.min(0.0006)),
+			at.y.sub(n.mul(local.x)).add(c.mul(local.y))
+		);
 		material.positionNode = world;
 		const vLocal = varying(corner.mul(reach / STRIDER_SCALE));
 		const row = varying(attribute('row', 'float'));
@@ -498,9 +526,20 @@ class Striders {
 			const dome = vec3(domeGrad.x, sqrt(float(1).sub(domeR.mul(domeR))).mul(2.2), domeGrad.y);
 			const across = legOffset.clamp(-0.97, 0.97);
 			// (flattened : a tube shaded too round read as plastic)
-			const rod = vec3(across.x.mul(0.45), sqrt(float(1).sub(dot(across, across)).max(0.03)).mul(1.4), across.y.mul(0.45));
+			const rod = vec3(
+				across.x.mul(0.45),
+				sqrt(float(1).sub(dot(across, across)).max(0.03)).mul(1.4),
+				across.y.mul(0.45)
+			);
 			const local = normalize(mix(rod, dome, bodyCover));
-			return { cover: max(legCover.mul(0.92), bodyCover), bodyCover, eye, p, local, rise: rise.mul(float(1).sub(bodyCover)) };
+			return {
+				cover: max(legCover.mul(0.92), bodyCover),
+				bodyCover,
+				eye,
+				p,
+				local,
+				rise: rise.mul(float(1).sub(bodyCover))
+			};
 		};
 
 		material.fragmentNode = Fn(() => {
@@ -509,31 +548,57 @@ class Striders {
 				Discard();
 			});
 			// (its folded wings meet along its back, a pale line down its thorax ; its flanks silvered with fine hairs)
-			const stripe = smoothstep(0.0007, 0.0002, abs(p.x)).mul(smoothstep(-0.004, 0.002, p.y)).mul(bodyCover);
+			const stripe = smoothstep(0.0007, 0.0002, abs(p.x))
+				.mul(smoothstep(-0.004, 0.002, p.y))
+				.mul(bodyCover);
 			const silver = smoothstep(0.0013, 0.0027, abs(p.x)).mul(bodyCover).mul(float(1).sub(eye));
 			// (a matte, velvety coat : grained, ringed down its abdomen, its thorax parted from it, darker along its sides)
-			const grain = texture(this.maps.noise, p.mul(260)).r.mul(0.55).add(texture(this.maps.noise, p.mul(90).add(0.31)).g.mul(0.45));
-			const rings = smoothstep(0.55, 1, sin(p.y.mul(2300)).abs()).mul(step(p.y, 0.003)).mul(0.25);
+			const grain = texture(this.maps.noise, p.mul(260))
+				.r.mul(0.55)
+				.add(texture(this.maps.noise, p.mul(90).add(0.31)).g.mul(0.45));
+			const rings = smoothstep(0.55, 1, sin(p.y.mul(2300)).abs())
+				.mul(step(p.y, 0.003))
+				.mul(0.25);
 			const waist = smoothstep(0.0009, 0, abs(p.y.sub(0.0035))).mul(0.35);
-			const wings = smoothstep(0.0005, 0.0001, abs(abs(p.x).sub(p.y.add(0.016).mul(0.085)))).mul(step(p.y, 0.001)).mul(0.35);
-			const coat = grain.mul(0.5).add(0.75).mul(float(1).sub(rings.add(waist).add(wings).mul(bodyCover)));
-			const back = mix(mix(vec3(0.07, 0.056, 0.043), vec3(0.32, 0.26, 0.17), stripe.mul(0.55)), vec3(0.27, 0.26, 0.235), silver.mul(0.6)).mul(coat);
+			const wings = smoothstep(0.0005, 0.0001, abs(abs(p.x).sub(p.y.add(0.016).mul(0.085))))
+				.mul(step(p.y, 0.001))
+				.mul(0.35);
+			const coat = grain
+				.mul(0.5)
+				.add(0.75)
+				.mul(float(1).sub(rings.add(waist).add(wings).mul(bodyCover)));
+			const back = mix(
+				mix(vec3(0.07, 0.056, 0.043), vec3(0.32, 0.26, 0.17), stripe.mul(0.55)),
+				vec3(0.27, 0.26, 0.235),
+				silver.mul(0.6)
+			).mul(coat);
 			const albedo = mix(back, vec3(0.018, 0.012, 0.01), eye);
 			// (read well off itself : never its own legs dotting it with their shade)
-			const sunlit = shadeAt(this.maps, positionWorld.xz as Vec2).mul(sunlightAt(positionWorld as unknown as Vec3, 0.006, 0.04));
+			const sunlit = shadeAt(this.maps, positionWorld.xz as Vec2).mul(
+				sunlightAt(positionWorld as unknown as Vec3, 0.006, 0.04)
+			);
 			const toEye = normalize(cameraPosition.sub(positionWorld));
 			// (its relief turned with it on the water)
 			const angle = attribute('strider', 'vec4').z;
 			const normal = normalize(
-				vec3(cos(angle).mul(local.x).add(sin(angle).mul(local.z)), local.y, cos(angle).mul(local.z).sub(sin(angle).mul(local.x)))
+				vec3(
+					cos(angle).mul(local.x).add(sin(angle).mul(local.z)),
+					local.y,
+					cos(angle).mul(local.z).sub(sin(angle).mul(local.x))
+				)
 			) as Vec3;
 			const half = normalize(pu.sunDirection.add(toEye));
 			// (its fine hairs : no gloss, a faint velvet catching the light at its edges, a broad dull sheen)
 			const velvet = pow(float(1).sub(saturate(dot(normal, toEye))), 3).mul(0.5);
-			const shine = pow(saturate(dot(normal, half)), 5).mul(sunlit).mul(0.25).add(velvet.mul(sunlit.mul(0.6).add(0.4)));
+			const shine = pow(saturate(dot(normal, half)), 5)
+				.mul(sunlit)
+				.mul(0.25)
+				.add(velvet.mul(sunlit.mul(0.6).add(0.4)));
 			const diffuse = saturate(dot(normal, pu.sunDirection).mul(0.8).add(0.2));
 			// (its legs a dark, dull brown, a shade paler up toward its knees, darker at its joints and feet ; grained too)
-			const joint = smoothstep(0.12, 0, rise.sub(1).abs()).add(smoothstep(0.1, 0, rise)).mul(0.35);
+			const joint = smoothstep(0.12, 0, rise.sub(1).abs())
+				.add(smoothstep(0.1, 0, rise))
+				.mul(0.35);
 			const legTone = mix(albedo, vec3(0.05, 0.04, 0.032).mul(grain.mul(0.5).add(0.75)), float(1).sub(bodyCover))
 				.mul(rise.mul(0.2).add(0.9))
 				.mul(float(1).sub(joint.mul(float(1).sub(bodyCover))));
@@ -541,7 +606,15 @@ class Striders {
 				.mul(pu.sunColor.mul(sunlit.mul(diffuse).mul(0.32)).add(pu.skyZenith.mul(normal.y.mul(0.2).add(0.18))))
 				.add(pu.sunColor.mul(0.5).add(pu.skyZenith.mul(0.5)).mul(shine.mul(0.05)));
 			// (its eyes : dark beads, one small glint of the sun in each)
-			const bead = vec3(0.02, 0.014, 0.012).add(pu.skyZenith.mul(0.03)).add(pu.sunColor.mul(pow(saturate(dot(normal, half)), 90).mul(sunlit).mul(0.22)));
+			const bead = vec3(0.02, 0.014, 0.012)
+				.add(pu.skyZenith.mul(0.03))
+				.add(
+					pu.sunColor.mul(
+						pow(saturate(dot(normal, half)), 90)
+							.mul(sunlit)
+							.mul(0.22)
+					)
+				);
 			return vec4(grade(mix(lit, bead, eye) as Vec3), cover);
 		})();
 		this.caster = casterMaterial(material.positionNode ?? undefined, () => {
@@ -581,15 +654,74 @@ type FlierLook = {
 
 const FLIERS = {
 	/** Libellule déprimée : a broad powder-blue body */
-	depressa: { wings: 5, body: 10, glass: true, tint: [0.36, 0.62, 1], bodySize: [0.26, 0.9], joint: 0.27, span: 0.078, beat: [-0.15, 0.4, 42], rest: 0.04, flight: 'dart', speed: 0.5 },
+	depressa: {
+		wings: 5,
+		body: 10,
+		glass: true,
+		tint: [0.36, 0.62, 1],
+		bodySize: [0.26, 0.9],
+		joint: 0.27,
+		span: 0.078,
+		beat: [-0.15, 0.4, 42],
+		rest: 0.04,
+		flight: 'dart',
+		speed: 0.5
+	},
 	/** Libellule écarlate : scarlet */
-	scarlet: { wings: 5, body: 10, glass: true, tint: [1, 0.16, 0.08], bodySize: [0.26, 0.9], joint: 0.27, span: 0.068, beat: [-0.15, 0.4, 44], rest: 0.04, flight: 'dart', speed: 0.48 },
+	scarlet: {
+		wings: 5,
+		body: 10,
+		glass: true,
+		tint: [1, 0.16, 0.08],
+		bodySize: [0.26, 0.9],
+		joint: 0.27,
+		span: 0.068,
+		beat: [-0.15, 0.4, 44],
+		rest: 0.04,
+		flight: 'dart',
+		speed: 0.48
+	},
 	/** Agrion élégant : black, a blue tail light */
-	elegans: { wings: 7, body: 15, glass: true, tint: [0.14, 0.5, 1], bodySize: [0.14, 1], joint: 0.35, span: 0.05, beat: [-0.1, 0.5, 30], rest: -1.35, flight: 'drift', speed: 0.24 },
+	elegans: {
+		wings: 7,
+		body: 15,
+		glass: true,
+		tint: [0.14, 0.5, 1],
+		bodySize: [0.14, 1],
+		joint: 0.35,
+		span: 0.05,
+		beat: [-0.1, 0.5, 30],
+		rest: -1.35,
+		flight: 'drift',
+		speed: 0.24
+	},
 	/** Agrion jouvencelle : blue ringed with black */
-	puella: { wings: 7, body: 15, glass: true, tint: [0.12, 0.6, 1], bodySize: [0.14, 1], joint: 0.35, span: 0.048, beat: [-0.1, 0.5, 30], rest: -1.35, flight: 'drift', speed: 0.22 },
+	puella: {
+		wings: 7,
+		body: 15,
+		glass: true,
+		tint: [0.12, 0.6, 1],
+		bodySize: [0.14, 1],
+		joint: 0.35,
+		span: 0.048,
+		beat: [-0.1, 0.5, 30],
+		rest: -1.35,
+		flight: 'drift',
+		speed: 0.22
+	},
 	/** Paon-du-jour, out on a mild winter day */
-	peacock: { wings: 2, body: 8, glass: false, bodySize: [0.24, 0.64], joint: 0.05, span: 0.06, beat: [-0.3, 1.75, 12], rest: 0.25, flight: 'flutter', speed: 0.32 }
+	peacock: {
+		wings: 2,
+		body: 8,
+		glass: false,
+		bodySize: [0.24, 0.64],
+		joint: 0.05,
+		span: 0.06,
+		beat: [-0.3, 1.75, 12],
+		rest: 0.25,
+		flight: 'flutter',
+		speed: 0.32
+	}
 } satisfies Record<string, FlierLook>;
 
 type FlierName = keyof typeof FLIERS;
@@ -603,7 +735,10 @@ const SEASON_FLIERS: Record<Season, FlierName[]> = {
 
 const sheet = (x0: number, x1: number) => {
 	const geometry = new BufferGeometry();
-	geometry.setAttribute('position', new BufferAttribute(new Float32Array([x0, -0.5, 0, x1, -0.5, 0, x1, 0.5, 0, x0, 0.5, 0]), 3));
+	geometry.setAttribute(
+		'position',
+		new BufferAttribute(new Float32Array([x0, -0.5, 0, x1, -0.5, 0, x1, 0.5, 0, x0, 0.5, 0]), 3)
+	);
 	geometry.setAttribute('normal', new BufferAttribute(new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]), 3));
 	geometry.setAttribute('uv', new BufferAttribute(new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), 2));
 	geometry.setIndex([0, 1, 2, 0, 2, 3]);
@@ -728,7 +863,12 @@ class Flier {
 			let up = 0;
 			if (flight === 'dart') {
 				// (a glide, a long hover, a glide down to the perch)
-				eased = t < 0.38 ? 0.55 * ease(t / 0.38) : t < 0.62 ? 0.55 + 0.04 * ease((t - 0.38) / 0.24) : 0.59 + 0.41 * ease((t - 0.62) / 0.38);
+				eased =
+					t < 0.38
+						? 0.55 * ease(t / 0.38)
+						: t < 0.62
+							? 0.55 + 0.04 * ease((t - 0.38) / 0.24)
+							: 0.59 + 0.41 * ease((t - 0.62) / 0.38);
 				side = (Math.sin(time * 1.7 + this.seed) * 0.012 + Math.sin(time * 5 + this.seed) * 0.003) * loose;
 				up = (0.05 + Math.sin(time * 1.3 + this.seed) * 0.01) * loose;
 			} else if (flight === 'drift') {
@@ -740,7 +880,10 @@ class Flier {
 			}
 			_a.copy(this.to).sub(this.from).setY(0).normalize();
 			_b.crossVectors(_a, _up);
-			this.group.position.lerpVectors(this.from, this.to, eased).addScaledVector(_b, side).addScaledVector(_up, up);
+			this.group.position
+				.lerpVectors(this.from, this.to, eased)
+				.addScaledVector(_b, side)
+				.addScaledVector(_up, up);
 			if (t >= 1) {
 				if (this.leaving) {
 					this.state = 'away';
@@ -756,8 +899,14 @@ class Flier {
 		// Facing where it flies, level once perched
 		const moved = _c.copy(this.group.position).sub(this.before);
 		this.before.copy(this.group.position);
-		if (flying && moved.lengthSq() > 1e-10) this.way.lerp(moved.setY(moved.y * 0.3).normalize(), 1 - Math.exp(-delta * 10)).normalize();
-		const forward = flying ? _a.copy(this.way).setY(this.way.y * 0.4).normalize() : _a.set(Math.sin(this.heading), 0, Math.cos(this.heading));
+		if (flying && moved.lengthSq() > 1e-10)
+			this.way.lerp(moved.setY(moved.y * 0.3).normalize(), 1 - Math.exp(-delta * 10)).normalize();
+		const forward = flying
+			? _a
+					.copy(this.way)
+					.setY(this.way.y * 0.4)
+					.normalize()
+			: _a.set(Math.sin(this.heading), 0, Math.cos(this.heading));
 		const right = _b.crossVectors(forward, _up).normalize();
 		const top = _c.crossVectors(right, forward).normalize();
 		_m.makeBasis(right, forward, top);
@@ -766,8 +915,11 @@ class Flier {
 
 		// Its wings : beating in flight, still (spread, or closed over it) once perched
 		const phase = time * beat[2] + this.seed * 7;
-		const glide = flight === 'flutter' ? MathUtils.smoothstep(Math.sin(time * 1.1 + this.seed * 11), 0.72, 0.95) : 0;
-		const swing = flying ? MathUtils.lerp(beat[0] + beat[1] * (0.5 + 0.5 * Math.sin(phase)), beat[0] + beat[1] * 0.7, glide) : this.look.rest;
+		const glide =
+			flight === 'flutter' ? MathUtils.smoothstep(Math.sin(time * 1.1 + this.seed * 11), 0.72, 0.95) : 0;
+		const swing = flying
+			? MathUtils.lerp(beat[0] + beat[1] * (0.5 + 0.5 * Math.sin(phase)), beat[0] + beat[1] * 0.7, glide)
+			: this.look.rest;
 		this.flap = MathUtils.damp(this.flap, swing, flying ? 80 : 6, delta);
 		this.right.rotation.set(0, -this.flap, 0);
 		this.left.rotation.set(0, this.flap, 0);
@@ -791,11 +943,15 @@ class Flier {
 		const toEye = normalize(cameraPosition.sub(positionWorld));
 		const facing = normalize(normalWorld);
 		const n = facing.mul(dot(facing, toEye).lessThan(0).select(-1, 1)) as Vec3;
-		const sunlit = shadeAt(this.maps, positionWorld.xz as Vec2).mul(sunlightAt(positionWorld as unknown as Vec3, 0.006, 0.008));
+		const sunlit = shadeAt(this.maps, positionWorld.xz as Vec2).mul(
+			sunlightAt(positionWorld as unknown as Vec3, 0.006, 0.008)
+		);
 		const sky = pu.skyZenith.mul(0.45).add(pu.skyHorizon.mul(0.45));
 		const sun = pu.sunColor.mul(saturate(dot(n, pu.sunDirection)).mul(sunlit).mul(0.4));
 		const half = normalize(pu.sunDirection.add(toEye));
-		const glint = pow(saturate(dot(n, half)), 14).mul(sheen).mul(sunlit);
+		const glint = pow(saturate(dot(n, half)), 14)
+			.mul(sheen)
+			.mul(sunlit);
 		return albedo.mul(sky.add(sun)).add(pu.sunColor.mul(glint).mul(0.25)) as Vec3;
 	}
 
@@ -841,7 +997,12 @@ class Chunks {
 	public readonly mesh: Mesh;
 	private readonly data = new Float32Array(CHUNKS * 4);
 	private readonly attribute = new InstancedBufferAttribute(this.data, 4);
-	private readonly list = Array.from({ length: CHUNKS }, () => ({ p: new Vector3(), v: new Vector3(), life: 0, size: 0 }));
+	private readonly list = Array.from({ length: CHUNKS }, () => ({
+		p: new Vector3(),
+		v: new Vector3(),
+		life: 0,
+		size: 0
+	}));
 	private next = 0;
 
 	constructor() {
@@ -938,7 +1099,12 @@ class Fireflies {
 		lit: 0,
 		leaving: false
 	}));
-	private readonly resting = Array.from({ length: RESTING }, () => ({ at: new Vector3(), seed: Math.random() * 100, lit: 0, placed: false }));
+	private readonly resting = Array.from({ length: RESTING }, () => ({
+		at: new Vector3(),
+		seed: Math.random() * 100,
+		lit: 0,
+		placed: false
+	}));
 	public wanted = 0;
 	private shown = 0;
 
@@ -972,7 +1138,10 @@ class Fireflies {
 			if (!fly.placed || (fly.leaving && fly.lit < 0.01)) {
 				// (somewhere in sight, low over the water)
 				_v.set(between(-0.9, 0.9), between(-0.8, 0.8), 0.5).unproject(camera).sub(camera.position).normalize();
-				fly.home.copy(camera.position).addScaledVector(_v, -camera.position.y / _v.y).setY(between(0.08, 0.4));
+				fly.home
+					.copy(camera.position)
+					.addScaledVector(_v, -camera.position.y / _v.y)
+					.setY(between(0.08, 0.4));
 				fly.placed = true;
 				fly.leaving = false;
 				fly.lit = 0;
@@ -992,7 +1161,10 @@ class Fireflies {
 		const perches = this.perches();
 		this.resting.forEach((fly, i) => {
 			// (on a perch of a plant in sight ; out of sight, or its plant gone, it goes out and lights elsewhere)
-			const gone = !fly.placed || !onScreen(fly.at, camera, 0.1) || !perches.some(([x, y, z]) => x === fly.at.x && y === fly.at.y && z === fly.at.z);
+			const gone =
+				!fly.placed ||
+				!onScreen(fly.at, camera, 0.1) ||
+				!perches.some(([x, y, z]) => x === fly.at.x && y === fly.at.y && z === fly.at.z);
 			if (gone && fly.lit < 0.01) {
 				const seen = perches.filter(([x, y, z]) => onScreen(_c.set(x, y, z), camera, 0.05));
 				const perch = seen.length ? seen[Math.floor(Math.random() * seen.length)] : null;
@@ -1029,7 +1201,9 @@ class Fireflies {
 		const vCorner = varying(corner);
 		material.fragmentNode = Fn(() => {
 			const r = length(vCorner as unknown as Vec2);
-			const light = pow(saturate(float(1).sub(r)), 4).mul(0.35).add(smoothstep(0.06, 0, r).mul(3));
+			const light = pow(saturate(float(1).sub(r)), 4)
+				.mul(0.35)
+				.add(smoothstep(0.06, 0, r).mul(3));
 			return vec4(vec3(1, 0.82, 0.36).mul(light.mul(glow.w)), 1);
 		})();
 		return material;
@@ -1076,7 +1250,12 @@ export class PondFauna {
 		shadows.cast(this.chunks.mesh, null);
 		shadows.cast(this.fireflies.mesh, null);
 		this.fliers = [new Flier(maps, shadows), new Flier(maps, shadows)];
-		this.group.add(this.striders.mesh, this.chunks.mesh, this.fireflies.mesh, ...this.fliers.map((flier) => flier.group));
+		this.group.add(
+			this.striders.mesh,
+			this.chunks.mesh,
+			this.fireflies.mesh,
+			...this.fliers.map((flier) => flier.group)
+		);
 	}
 
 	public setSeason(season: Season) {

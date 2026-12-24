@@ -19,7 +19,7 @@ const HIGHEST = 0.016;
  * before). The square tiles the plane (each texel is a fixed place, modulo the square) : moving it copies nothing, the
  * waves die out before its edges so the texels coming in are at rest (and are put at rest, should the camera leap). Where the pond is frozen nothing moves.
  *
- * Drawn, each step a pass over the square, as the garden's own fields are : no compute pass in the pond but winter's
+ * Drawn, each step a pass over the square, as the garden's own fields are (no compute pass : see `Grass`)
  */
 export class Ripples {
 	public readonly size: number;

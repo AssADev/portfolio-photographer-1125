@@ -10,6 +10,8 @@ import { heldRuns, starredRuns } from '#utils/richTextRuns.ts';
 import { easterOf, feastOf, isGreatDay } from '#utils/secrets.ts';
 import { assetSize } from '#utils/storyblokImage.ts';
 
+import { Flow } from '#garden/flow.ts';
+
 const ANSWERS = [
 	'Prestation Individuels',
 	'Prestation Animaliers',
@@ -115,4 +117,53 @@ test("the butterflies and the fireworks : New Year's, the 14th of July, Téo's b
 		days.map((day) => `${day.getDate()}/${day.getMonth() + 1}`),
 		['1/1', '14/7', '3/9', '6/12', '31/12']
 	);
+});
+
+test('a slow GPU is never given more than four frames at once', async () => {
+	const done = [];
+	const flow = new Flow({ onSubmittedWorkDone: () => new Promise((resolve) => done.push(resolve)) });
+	for (let i = 0; i < 4; i++) {
+		assert.equal(flow.isFull, false);
+		flow.sent();
+	}
+	assert.equal(flow.isFull, true);
+	done.shift()();
+	await Promise.resolve();
+	assert.equal(flow.isFull, false);
+	done.forEach((resolve) => resolve());
+	await Promise.resolve();
+});
+
+test('a GPU that hangs is told once, one still at its first shaders is not', async (t) => {
+	t.mock.timers.enable({ apis: ['setInterval'] });
+	let now = 0;
+	t.mock.method(performance, 'now', () => now);
+	const wait = (ms) => {
+		for (let at = 0; at < ms; at += 500) {
+			now += 500;
+			t.mock.timers.tick(500);
+		}
+	};
+	let answers = false;
+	const flow = new Flow({ onSubmittedWorkDone: () => (answers ? Promise.resolve() : new Promise(() => {})) });
+	let told = 0;
+	flow.onStuck.add(() => told++);
+	flow.sent();
+	wait(20_000);
+	assert.equal(told, 0);
+	answers = true;
+	for (let i = 0; i < 60; i++) {
+		flow.sent();
+		await Promise.resolve();
+	}
+	answers = false;
+	flow.sent();
+	wait(4000);
+	assert.equal(told, 0);
+	// (asleep : one look, however long)
+	now += 3_600_000;
+	t.mock.timers.tick(500);
+	assert.equal(told, 0);
+	wait(20_000);
+	assert.equal(told, 1);
 });

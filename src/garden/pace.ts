@@ -231,9 +231,7 @@ export class Pace {
 		this.measuring = true;
 		try {
 			const render = await this.renderer.resolveTimestampsAsync(TimestampQuery.RENDER);
-			const compute = await this.renderer.resolveTimestampsAsync(TimestampQuery.COMPUTE);
-			const total = (render ?? 0) + (compute ?? 0);
-			if (total > 0) this.gpuTime = this.gpuTime === null ? total : MathUtils.lerp(this.gpuTime, total, 0.35);
+			if (render) this.gpuTime = this.gpuTime === null ? render : MathUtils.lerp(this.gpuTime, render, 0.35);
 		} catch {
 			// (the timings are a hint : without them, the frames' pace alone decides)
 		}

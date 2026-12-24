@@ -1,7 +1,8 @@
 /** The garden's calibration. One world unit is 10 cm : a print is about one unit wide. */
 import { drawnBySoftware } from './gpu';
 
-export type Quality = 'high' | 'low';
+/** `light` : the slowest GPUs, or none */
+export type Quality = 'high' | 'low' | 'light';
 
 /**
  * `pixelRatio` : the finest it draws at (a phone : 2 on its ×3 screen, sharp where 1.5 was soft, at 60 frames a second
@@ -9,13 +10,48 @@ export type Quality = 'high' | 'low';
  * never go under the screen's own (`leastRatio`) : under them, all of it is blurred.
  */
 const TIERS = {
-	high: { density: 2600, pixelRatio: 2, pixels: 4.2e6, minDensity: 0.45, dofTaps: 48, samples: 4, press: 448 },
+	high: {
+		density: 2600,
+		pixelRatio: 2,
+		pixels: 4.2e6,
+		minDensity: 0.45,
+		dofTaps: 48,
+		occlusionTaps: 10,
+		samples: 4,
+		press: 448,
+		flying: 26,
+		motes: 260
+	},
 	// (`press` : the lawn's press under the sheets, texels across ; smooth as it is, a third of them on a phone, whose
 	// GPU spent more on it than on all the rest of the scene)
-	low: { density: 1300, pixelRatio: 2, pixels: 2.4e6, minDensity: 0.4, dofTaps: 20, samples: 4, press: 288 }
+	low: {
+		density: 1300,
+		pixelRatio: 2,
+		pixels: 2.4e6,
+		minDensity: 0.4,
+		dofTaps: 20,
+		occlusionTaps: 10,
+		samples: 4,
+		press: 288,
+		flying: 18,
+		motes: 140
+	},
+	// (its blades fewer, each wider ; no smoothing of their edges, what costs a PC's own chip the most)
+	light: {
+		density: 800,
+		pixelRatio: 1.5,
+		pixels: 1.4e6,
+		minDensity: 0.4,
+		dofTaps: 10,
+		occlusionTaps: 8,
+		samples: 1,
+		press: 192,
+		flying: 8,
+		motes: 40
+	}
 };
 
-type Tuning = Partial<(typeof TIERS)['low']> & { occlusionTaps?: number };
+type Tuning = Partial<(typeof TIERS)['low']>;
 
 /** (in development only : `localStorage['garden-tune']`, JSON over the tier's settings, to compare them on a device) */
 export const TUNING: Tuning = (() => {
@@ -29,7 +65,8 @@ export const TUNING: Tuning = (() => {
 
 export const QUALITY_SETTINGS = {
 	high: { ...TIERS.high, ...TUNING },
-	low: { ...TIERS.low, ...TUNING }
+	low: { ...TIERS.low, ...TUNING },
+	light: { ...TIERS.light, ...TUNING }
 } as const;
 
 /** Pixels drawn per CSS px where no GPU draws : blurred, but it moves */
@@ -44,6 +81,9 @@ export const AHEAD_RATIO = 0.25;
 /** The most pixels drawn per CSS px, on this screen, up to `most` */
 export const finestRatio = (most: number) =>
 	drawnBySoftware() ? SOFTWARE_RATIO : Math.min(window.devicePixelRatio || 1, most);
+
+/** Drawn finely enough for the larger pictures to show */
+export const isDense = () => finestRatio(2) >= 1.5;
 
 /** The fewest pixels drawn per CSS px, out of `finest` : the screen's own, or on a dense screen 0.6 of its finest */
 export const leastRatio = (finest: number) => Math.min(finest, Math.max(1, finest * 0.6));
@@ -165,15 +205,14 @@ export const WIND = {
 /**
  * Contact shadows from the view's depth : where something lies over the lawn (a print, a leaf, a clump), what is just
  * under and around it is a little darker. Reach (units), the depth step that counts (units : nearer than this is the
- * same surface, farther is not touching), how far behind the flowers are put to be left out of it (units), strength, taps
+ * same surface, farther is not touching), how far behind the flowers are put to be left out of it (units), strength
  */
 export const OCCLUSION = {
 	reach: 0.22,
 	touching: [0.008, 0.05],
 	apart: [0.35, 0.9],
 	aside: 1.2,
-	strength: 0.74,
-	taps: 16
+	strength: 0.74
 } as const;
 
 export const FIELD = {

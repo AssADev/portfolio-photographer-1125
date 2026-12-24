@@ -1,17 +1,16 @@
 import { type Camera, HalfFloatType, Mesh, RenderTarget, Scene } from 'three/webgpu';
 
 import type { Renderer } from '../garden/Renderer';
-
-import { createDepthsMaterial, type PondMaps } from './water';
 import type { Ripples } from './Ripples';
+import { type PondMaps, createDepthsMaterial } from './water';
 
 /** Their share of the pond's own resolution : a quarter of its pixels, all of it soft */
 const SHARE = 0.5;
 
 /**
- * What the water's face shows (its bottom, the sky in it) drawn first, coarser, for the GPUs the water is too much for :
- * whole in one shader it ran at seven frames a second on an Android phone (Mali), its parts together costing twice their
- * sum. The face, its ripples, its sparkles and the title stay as fine as the rest
+ * What the water's face shows (its bottom, the sky in it) drawn first, coarser : whole in one shader
+ * it ran at seven frames a second on an Android phone (Mali), at thirty-four on a Mac Studio's 5K screen (M1 Max), its
+ * parts together costing twice their sum ; and that shader, the longest of the site, held a PC up as it compiled. The face, its ripples, its sparkles and the title stay as fine as the rest
  */
 export class WaterDepths {
 	public readonly scene = new Scene();

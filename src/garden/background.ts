@@ -1,4 +1,4 @@
-import type { Camera, Material, Object3D, RenderTarget, Scene } from 'three/webgpu';
+import type { Camera, Line, Material, Mesh, Object3D, Points, RenderTarget, Scene } from 'three/webgpu';
 
 import { isStirring } from '../utils/stillness';
 import type { Renderer } from './Renderer';
@@ -147,3 +147,43 @@ export async function drawnInBackground(renderer: Renderer, draw: () => void) {
 	}
 	await Promise.all(made);
 }
+
+/** All that is drawn under `root` */
+export const drawables = (root: Object3D) => {
+	const list: Object3D[] = [];
+	root.traverse((object) => {
+		if ((object as Mesh).isMesh || (object as Points).isPoints || (object as Line).isLine) list.push(object);
+	});
+	return list;
+};
+
+/**
+ * Draws `object` into `target`, alone of `all` its scene holds, then all of them as they were : frames come in between.
+ * (The others by their layers : hidden, one of them would hide what it carries)
+ */
+export const drawnAlone = (
+	renderer: Renderer,
+	scene: Scene,
+	camera: Camera,
+	target: RenderTarget,
+	object: Object3D,
+	all: Object3D[]
+) => {
+	const layers = all.map((other) => [other, other.layers.mask] as const);
+	const lifted: Object3D[] = [];
+	for (let up: Object3D | null = object; up && up !== scene; up = up.parent)
+		if (!up.visible) {
+			up.visible = true;
+			lifted.push(up);
+		}
+	const { frustumCulled } = object;
+	all.forEach((other) => (other.layers.mask = other === object ? 1 : 0));
+	object.frustumCulled = false;
+	const before = renderer.getRenderTarget();
+	renderer.setRenderTarget(target);
+	renderer.render(scene, camera);
+	renderer.setRenderTarget(before);
+	object.frustumCulled = frustumCulled;
+	layers.forEach(([other, mask]) => (other.layers.mask = mask));
+	lifted.forEach((up) => (up.visible = false));
+};

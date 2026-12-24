@@ -1,3 +1,5 @@
+import { onceQuiet } from '#utils/stillness.ts';
+
 import { $garden } from '#stores/garden.ts';
 import { $global } from '#stores/global.ts';
 
@@ -60,24 +62,28 @@ const answer = (name: Cue, x?: number, far?: number) => {
 	scape?.play(name, x === undefined ? 0 : (x / innerWidth) * 2 - 1, far);
 };
 
-const load = () => import('./Soundscape');
+/** A gesture let it play once */
+let asked = false;
+const open = () => {
+	if (context) return context;
+	// (on an iPhone : under the visitor's own music, never instead of it, and silent as the phone is)
+	const { audioSession } = navigator as Navigator & { audioSession?: { type: string } };
+	if (audioSession) audioSession.type = 'ambient';
+	return (context = new AudioContext({ latencyHint: 'interactive' }));
+};
+const make = () =>
+	(making ??= import('./Soundscape').then(({ Soundscape }) => {
+		scape = new Soundscape(open());
+	}));
 
 /** Plays, from a gesture (browsers allow no sound before one ; Safari, only what is asked for in the gesture itself) */
 const play = () => {
 	if (away || document.hidden) return;
 	clearTimeout(resting);
-	if (!context) {
-		// (on an iPhone : under the visitor's own music, never instead of it, and silent as the phone is)
-		const { audioSession } = navigator as Navigator & { audioSession?: { type: string } };
-		if (audioSession) audioSession.type = 'ambient';
-		context = new AudioContext({ latencyHint: 'interactive' });
-	}
-	const resumed = context.resume();
+	asked = true;
+	const resumed = open().resume();
 	if (!ticking) setPlayer((name, x, far) => (missed = { name, x, far, at: performance.now() }));
-	making ??= load().then(({ Soundscape }) => {
-		scape = new Soundscape(context!);
-	});
-	void Promise.all([resumed, making])
+	void Promise.all([resumed, make()])
 		.then(() => {
 			if (!scape || away || document.hidden || ticking) return;
 			clearTimeout(resting);
@@ -175,8 +181,9 @@ export const startSound = () => {
 	$garden.listen(setTheScene);
 	$global.listen(setTheScene);
 	listenToTheInterface();
-	// (there before the first gesture : it answers that one too)
-	setTimeout(() => void load().catch(() => {}), 2500);
+	// (there before the first gesture, silent : it answers that one too, and made only then it held the page for a tenth of
+	// a second, right on the visitor's first click)
+	setTimeout(() => onceQuiet(() => void make().catch(() => (making = null)), 4000), 8000);
 
 	const leave = () => {
 		away = true;
@@ -186,7 +193,7 @@ export const startSound = () => {
 		if (document.hidden) return;
 		away = false;
 		// (not before a first gesture)
-		if (context) play();
+		if (asked) play();
 	};
 	document.addEventListener('visibilitychange', () => (document.hidden ? leave() : comeBack()));
 	addEventListener('pagehide', leave);

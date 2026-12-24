@@ -79,7 +79,7 @@ export const u = {
 	canopyBare: uniform(0),
 	exposure: uniform(1),
 
-	/** Read by the compute passes too, which have no camera */
+	/** The camera's, for the passes drawn without it */
 	viewProjection: uniform(new Matrix4()),
 	eye: uniform(new Vector3()),
 

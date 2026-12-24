@@ -1,5 +1,4 @@
 import {
-	DataTexture,
 	Euler,
 	Group,
 	ImageBitmapLoader,
@@ -33,8 +32,9 @@ import {
 } from '../layout';
 import { nearestOf } from '../path';
 import { MAX_RECTS, u } from '../shared';
+import { standIn } from '../textures';
 import { drawNote, drawTag, loadNoteFonts } from './noteTexture';
-import { type PaperMaterial, createPaperMaterial, photoCrop } from './paperMaterial';
+import { type Paper, createPaper, discard, disposePapers, photoCrop, wear } from './paperMaterial';
 import { printLook } from './printLook';
 import { drawProduct } from './productPhoto';
 
@@ -74,9 +74,8 @@ const _flierEye = new Vector3();
 const FLOWN_MARGIN = 0.32;
 
 /** A dark placeholder until the photo arrives */
-const placeholder = new DataTexture(new Uint8Array([40, 34, 30, 255]), 1, 1);
+const placeholder = standIn(40, 34, 30, 255);
 placeholder.colorSpace = SRGBColorSpace;
-placeholder.needsUpdate = true;
 
 /** Photos load at the size shown, never larger (a whole-screen file would cost twenty times the memory), in steps so like screens share files */
 const WIDTH_STEP = 160;
@@ -238,15 +237,16 @@ class Extra {
 	private turn = 0;
 	private asked = false;
 	public failed = false;
-	private readonly paper: PaperMaterial;
+	private readonly paper: Paper;
 
 	constructor(
 		public readonly picture: GardenPicture,
 		seed: number,
 		press: Texture
 	) {
-		this.paper = createPaperMaterial(placeholder, 'print', press);
-		this.mesh = new Mesh(geometry, this.paper.material);
+		this.paper = createPaper(placeholder, 'print', press);
+		this.mesh = new Mesh(geometry);
+		wear(this.mesh, this.paper);
 		this.mesh.visible = false;
 		this.mesh.renderOrder = 2;
 		this.paper.uniforms.seed.value = random(seed) * 10;
@@ -319,7 +319,7 @@ class Extra {
 	public dispose() {
 		this.turn++;
 		release(this.photo);
-		this.paper.material.dispose();
+		discard(this.mesh);
 	}
 }
 
@@ -377,15 +377,15 @@ class Print {
 	private detail = 400;
 	private noteMap: Texture | null = null;
 	private tagMap: Texture | null = null;
-	private tagPaper: PaperMaterial | null = null;
+	private tagPaper: Paper | null = null;
 	private lineMap: Texture | null = null;
-	private linePaper: PaperMaterial | null = null;
+	private linePaper: Paper | null = null;
 	public tagHover = 0;
 	/** Springs, as the site's buttons */
 	public readonly dotLeft: Spring = { value: 1, velocity: 0 };
 	public readonly dotRight: Spring = { value: 0, velocity: 0 };
-	public readonly printPaper: PaperMaterial;
-	private notePaper: PaperMaterial | null = null;
+	public readonly printPaper: Paper;
+	private notePaper: Paper | null = null;
 
 	constructor(
 		public readonly item: GardenItem,
@@ -395,14 +395,18 @@ class Print {
 	) {
 		this.along = index;
 		this.bare = !item.title;
-		this.printPaper = createPaperMaterial(placeholder, 'print', press);
-		this.print = new Mesh(geometry, this.printPaper.material);
-		this.note = new Mesh(geometry, this.printPaper.material);
-		this.tag = new Mesh(geometry, this.printPaper.material);
+		this.printPaper = createPaper(placeholder, 'print', press);
+		this.print = new Mesh(geometry);
+		wear(this.print, this.printPaper);
+		this.note = new Mesh(geometry);
+		wear(this.note, this.printPaper);
+		this.tag = new Mesh(geometry);
+		wear(this.tag, this.printPaper);
 		this.tag.name = `Tag ${item.number}`;
 		this.tag.visible = false;
 		this.tag.renderOrder = 2;
-		this.line = new Mesh(geometry, this.printPaper.material);
+		this.line = new Mesh(geometry);
+		wear(this.line, this.printPaper);
 		this.line.name = `Line ${item.number}`;
 		this.line.visible = false;
 		this.line.renderOrder = 2;
@@ -478,29 +482,29 @@ class Print {
 		const scale = MathUtils.clamp(this.detail, 420, this.inked ? 1000 : 1600);
 		if (!this.notePaper && !this.bare) {
 			this.noteMap = drawNote(this.item, noteLines, noteSize.x, noteSize.y, scale);
-			this.notePaper = createPaperMaterial(this.noteMap, 'note');
+			this.notePaper = createPaper(this.noteMap, 'note');
 			this.notePaper.uniforms.size.value.copy(noteSize);
 			this.notePaper.uniforms.curl.value = 0.08;
 			this.notePaper.uniforms.seed.value = random(this.index + 5) * 10;
-			this.note.material = this.notePaper.material;
+			wear(this.note, this.notePaper);
 		}
 		if (this.item.service && !this.tagPaper) {
 			this.tagMap = drawTag(this.item, 'service', tagSize.x, tagSize.y, Math.max(scale, 900));
-			this.tagPaper = createPaperMaterial(this.tagMap, 'tag');
+			this.tagPaper = createPaper(this.tagMap, 'tag');
 			this.tagPaper.uniforms.size.value.copy(tagSize);
 			this.tagPaper.uniforms.curl.value = 0.03;
 			this.tagPaper.uniforms.seed.value = random(this.index + 6) * 10;
-			this.tag.material = this.tagPaper.material;
+			wear(this.tag, this.tagPaper);
 		}
 		if (this.item.line && !this.bare && !this.linePaper) {
 			this.lineMap = drawTag(this.item, 'line', lineSize.x, lineSize.y, Math.max(scale, 900));
-			this.linePaper = createPaperMaterial(this.lineMap, 'tag');
+			this.linePaper = createPaper(this.lineMap, 'tag');
 			this.linePaper.uniforms.size.value.copy(lineSize);
 			this.linePaper.uniforms.curl.value = 0.03;
 			this.linePaper.uniforms.seed.value = random(this.index + 8) * 10;
 			// (no dot : it is no button)
 			this.linePaper.uniforms.dots.value.set(0, 0, 0);
-			this.line.material = this.linePaper.material;
+			wear(this.line, this.linePaper);
 		}
 
 		try {
@@ -576,11 +580,8 @@ class Print {
 		release(this.photo);
 		this.noteMap?.dispose();
 		this.tagMap?.dispose();
-		this.tagPaper?.material.dispose();
 		this.lineMap?.dispose();
-		this.linePaper?.material.dispose();
-		this.printPaper.material.dispose();
-		this.notePaper?.material.dispose();
+		[this.print, this.note, this.tag, this.line].forEach(discard);
 		this.extras.forEach((extra) => extra.dispose());
 	}
 }
@@ -1322,6 +1323,7 @@ export class Prints {
 	public dispose() {
 		[...this.prints, ...this.aside].forEach((print) => print.dispose());
 		this.prints = this.aside = [];
+		disposePapers();
 	}
 
 	private placeSheet(

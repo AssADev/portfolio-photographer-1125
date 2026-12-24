@@ -541,7 +541,7 @@ const depthsOf = (maps: PondMaps, { p, depth, surface, slope, n, toEye }: Return
 };
 
 /**
- * The same drawn beforehand, coarser, for the GPUs the water is too much for (`WaterDepths`) : two textures, the bottom
+ * The same drawn beforehand, coarser (`WaterDepths`) : two textures, the bottom
  * and the sun on the face, the sky and how clear it is
  */
 export function createDepthsMaterial(ripples: Ripples, maps: PondMaps) {
@@ -580,13 +580,13 @@ export function createWaterMaterial(
 	underDepth: Texture,
 	tracks: Tracks,
 	title: WaterTitle,
-	depths?: Texture[]
+	depths: Texture[]
 ) {
 	const material = new NodeMaterial();
 	material.fragmentNode = Fn(() => {
 		const face = faceOf(ripples, maps);
 		const { p, field, ice, open, surface, windy, slope, rings, n, toEye, fresnel } = face;
-		const { clearBody, sunOnSurface, sky, clear } = depths ? depthsFrom(depths) : depthsOf(maps, face);
+		const { clearBody, sunOnSurface, sky, clear } = depthsFrom(depths);
 		// (the fireflies' light on the surface, once : on the water and on the snow)
 		const glowHere = glowsAt(surface);
 

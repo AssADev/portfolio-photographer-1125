@@ -7,6 +7,7 @@ import {
 	dot,
 	exp,
 	float,
+	floor,
 	fract,
 	int,
 	interleavedGradientNoise,
@@ -27,6 +28,7 @@ import {
 	sin,
 	smoothstep,
 	sqrt,
+	textureSize,
 	uniform,
 	uniformArray,
 	vec2,
@@ -44,11 +46,11 @@ import {
 	type WebGPURenderer
 } from 'three/webgpu';
 
-import { CAMERA, OCCLUSION, TUNING } from '../config';
+import { CAMERA, OCCLUSION } from '../config';
 import { type Float, MAX_GLOWS, type Vec2, type Vec3, sampleNoise, u } from '../shared';
 import { FROST, Frost } from './Frost';
 
-type PostSettings = { taps: number; samples: number };
+type PostSettings = { taps: number; occlusionTaps: number; samples: number };
 
 /** How blurred the lawn is under a project's page (half-resolution px : the depth of field's own limit) */
 const VEIL_BLUR = 3.6;
@@ -92,7 +94,12 @@ export class Post {
 	/** What the scene is drawn into */
 	public readonly target: RenderTarget;
 
-	constructor(renderer: WebGPURenderer, scene: Scene, camera: Camera, { taps, samples }: PostSettings) {
+	constructor(
+		renderer: WebGPURenderer,
+		scene: Scene,
+		camera: Camera,
+		{ taps, occlusionTaps, samples }: PostSettings
+	) {
 		const scenePass = pass(scene, camera, { samples });
 		this.target = scenePass.renderTarget;
 		const source = scenePass.getTextureNode();
@@ -115,8 +122,18 @@ export class Post {
 				.mul(this.veil)
 				.mul(VEIL_BLUR);
 
-		// Ambient occlusion : around each pixel, how much of what is near stands a little nearer the eye (half resolution,
-		// a fixed spiral : smooth, never grainy)
+		// (0..1, another for each of sixteen pixels side by side, four by four)
+		const inTurn = () => {
+			const half = (at: Vec2) => fract(at.x.mul(0.5).add(at.y.mul(at.y).mul(0.75)));
+			const at = floor(screenCoordinate.xy) as Vec2;
+			return half(floor(at.mul(0.5)) as Vec2)
+				.mul(0.25)
+				.add(half(at));
+		};
+
+		// Ambient occlusion : around each pixel, how much of what is near stands a little nearer the eye (half resolution).
+		// Each pixel looks at other points of the same spiral than those around it, sixteen of them read together
+		// (`occludedAt`) : all at the same ones, a sheet's edge came out again and again beside it, squares within squares
 		const occlusion = rtt(
 			Fn(() => {
 				const uv = screenUV;
@@ -124,25 +141,21 @@ export class Post {
 				const radius = this.unitPixels.mul(OCCLUSION.reach).div(here.max(0.5));
 				const covered = float(0).toVar();
 				const counted = float(0).toVar();
-				Loop(
-					{ start: int(0), end: int(TUNING.occlusionTaps ?? OCCLUSION.taps), type: 'int', condition: '<' },
-					({ i }) => {
-						const k = float(i).add(0.5);
-						// (closer together near it : dark right where things touch, fading out wide)
-						const r = pow(k.div(TUNING.occlusionTaps ?? OCCLUSION.taps), 0.72)
-							.mul(radius)
-							.add(1.5);
-						const theta = k.mul(2.39996323);
-						const tap = source.sample(uv.add(vec2(cos(theta), sin(theta)).mul(r).mul(this.texel))).a;
-						const step = here.sub(tap);
-						counted.addAssign(step.greaterThan(OCCLUSION.aside * -0.7).select(1, 0));
-						covered.addAssign(
-							smoothstep(OCCLUSION.touching[0], OCCLUSION.touching[1], step).mul(
-								smoothstep(OCCLUSION.apart[1], OCCLUSION.apart[0], step)
-							)
-						);
-					}
-				);
+				const phase = inTurn().toVar();
+				Loop({ start: int(0), end: int(occlusionTaps), type: 'int', condition: '<' }, ({ i }) => {
+					const k = float(i).add(phase);
+					// (closer together near it : dark right where things touch, fading out wide)
+					const r = pow(k.div(occlusionTaps), 0.72).mul(radius).add(1.5);
+					const theta = k.mul(2.39996323);
+					const tap = source.sample(uv.add(vec2(cos(theta), sin(theta)).mul(r).mul(this.texel))).a;
+					const step = here.sub(tap);
+					counted.addAssign(step.greaterThan(OCCLUSION.aside * -0.7).select(1, 0));
+					covered.addAssign(
+						smoothstep(OCCLUSION.touching[0], OCCLUSION.touching[1], step).mul(
+							smoothstep(OCCLUSION.apart[1], OCCLUSION.apart[0], step)
+						)
+					);
+				});
 				const shade = float(1).sub(
 					covered.div(counted.max(4)).mul(OCCLUSION.strength).mul(1.6).min(OCCLUSION.strength)
 				);
@@ -155,10 +168,17 @@ export class Post {
 		// (read twice as large as it is drawn, only from what lies as far from the eye as here : the ground's shade spilt over
 		// the prints' edges, in black dashes along them)
 		const occludedAt = (uv: Vec2, here: Float) => {
-			const o = this.texel.mul(1.5);
+			// (from the corner between its texels nearest to here : four taps, each four texels, the sixteen once each)
+			const size = vec2(textureSize(occlusion, int(0)) as unknown as Vec2);
+			const corner = floor(uv.mul(size).add(0.5));
 			const total = vec2(0, 0).toVar();
-			for (const offset of [o, o.negate(), vec2(o.x, o.y.negate()), vec2(o.x.negate(), o.y)]) {
-				const tap = occlusion.sample(uv.add(offset as Vec2));
+			for (const [x, y] of [
+				[1, 1],
+				[-1, -1],
+				[1, -1],
+				[-1, 1]
+			]) {
+				const tap = occlusion.sample(corner.add(vec2(x, y)).div(size) as Vec2);
 				const weight = float(1).div(abs(tap.g.sub(here)).mul(60).add(0.05));
 				total.addAssign(vec2(tap.r.mul(weight), weight));
 			}

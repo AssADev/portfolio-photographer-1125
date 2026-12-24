@@ -4,7 +4,6 @@ import {
 	DepthTexture,
 	Group,
 	HalfFloatType,
-	type Line,
 	MathUtils,
 	Mesh,
 	NoToneMapping,
@@ -12,7 +11,6 @@ import {
 	PerspectiveCamera,
 	Plane,
 	PlaneGeometry,
-	type Points,
 	Raycaster,
 	RenderTarget,
 	SRGBColorSpace,
@@ -32,11 +30,11 @@ import { type Around, Dance } from '../garden/Dance';
 import { Glows } from '../garden/Glows';
 import { Midsummer } from '../garden/Midsummer';
 import { Renderer } from '../garden/Renderer';
-import { Slices, drawnInBackground, writtenInSlices } from '../garden/background';
+import { Slices, drawables, drawnAlone, drawnInBackground, writtenInSlices } from '../garden/background';
 import { AHEAD_RATIO, finestRatio, leastRatio } from '../garden/config';
 import { DUSK_TIME } from '../garden/dusk';
 import { eclipse } from '../garden/eclipse';
-import { isAppleGPU, isShaken, isSmallGPU } from '../garden/gpu';
+import { type FoundGPU, compiledIn, isShaken, isSmallGPU } from '../garden/gpu';
 import { Pace, remembered } from '../garden/pace';
 import type { Season } from '../garden/seasons';
 import type { Vec2 } from '../garden/shared';
@@ -133,6 +131,11 @@ const HOLD = { jitter: 0.07, step: 0.12 };
 const FEED = { after: 0.45, every: 0.62, pinch: [6, 11], around: 0.1, most: 84, still: 9, since: 20 } as const;
 /** Its page asked for and waited for : its shaders written for longer at a time (ms) */
 const HURRIED_SLICE = 10;
+/**
+ * And its objects made at once, at most : some fifty shaders asked for together, a small one drawing needs right away (a
+ * title's mipmaps) waited behind them all, the page held with it for a second and a half
+ */
+const HURRIED_AT_ONCE = 3;
 /** Digging the snow : how much a kick widens a hole (m), the widest it gets (a click each : held down, nothing) */
 const DIG = { step: 0.022, widest: 0.2 };
 /** As in the garden : a click, or the pointer resting `delay` (s) within `still` (m), and a few plants sprout around it */
@@ -205,7 +208,8 @@ export class Pond {
 	public readonly camera = new PerspectiveCamera(this.view.fov, 1, 0.05, 60);
 	private readonly ripples: Ripples;
 	private readonly water: Mesh;
-	private readonly depths?: WaterDepths;
+	/** Its bottom and its sky, drawn beforehand, coarser */
+	private readonly depths: WaterDepths;
 	/** The page's title, written in the water */
 	private readonly title: WaterTitle;
 	/** What lies under the water's face (the stems), drawn first from the same eye : the water shows it through itself */
@@ -329,7 +333,7 @@ export class Pond {
 	private constructor(
 		private readonly renderer: Renderer,
 		maps: PondMaps,
-		modest: boolean,
+		small: boolean,
 		private readonly shadows: Shadows,
 		parts: Parts,
 		creatures: Creatures
@@ -361,15 +365,14 @@ export class Pond {
 		// forty frames a second, scrolled, its first seconds stuttering until its pace brings it down. It refines from there)
 		const coarse = (this.handheld = isHandheld());
 		this.sharpness = MathUtils.clamp(
-			remembered('pond')?.level ?? (coarse || isShaken() ? 0.6 : 1),
+			remembered('pond')?.level ?? (coarse || small || isShaken() ? 0.6 : 1),
 			LEAST_SHARPNESS * this.pace.floor,
 			1
 		);
 		this.water = new Mesh(new PlaneGeometry(80, 80));
 		this.water.rotation.x = -Math.PI / 2;
 		this.water.frustumCulled = false;
-		// (its bottom and its sky drawn beforehand, coarser, where the whole of it is too much)
-		if (modest) this.depths = new WaterDepths(this.ripples, maps, this.water);
+		this.depths = new WaterDepths(this.ripples, maps, this.water);
 		this.water.material = createWaterMaterial(
 			this.ripples,
 			maps,
@@ -377,7 +380,7 @@ export class Pond {
 			this.under.depthTexture!,
 			this.drifts,
 			this.title,
-			this.depths?.target.textures
+			this.depths.target.textures
 		);
 		this.flora.castShadows();
 		this.fauna = new PondFauna(this.ripples, maps, this.flora, this.shadows);
@@ -457,7 +460,7 @@ export class Pond {
 	 */
 	public static async create(
 		canvas: HTMLCanvasElement,
-		gpu: { device: GPUDevice | null; vendor: string; architecture: string },
+		gpu: FoundGPU,
 		season: Season = 'spring',
 		options: { reducedMotion?: boolean } = {}
 	) {
@@ -482,15 +485,7 @@ export class Pond {
 		};
 		const creatures = await inTurn(shapeCreatures(maps));
 		const parts = await inTurn(shapeParts(maps, shadows));
-		const pond = new Pond(
-			renderer,
-			maps,
-			// (a Mac Studio, M1 Max, drew it whole at thirty-four frames a second on its 5K screen)
-			isSmallGPU(gpu.vendor, gpu.architecture) || isAppleGPU(gpu.vendor),
-			shadows,
-			parts,
-			creatures
-		);
+		const pond = new Pond(renderer, maps, isSmallGPU(gpu), shadows, parts, creatures);
 		pond.reducedMotion = options.reducedMotion ?? false;
 		await later();
 		const sowing = pond.flora.sowing(season);
@@ -610,7 +605,7 @@ export class Pond {
 		this.renderer.setPixelRatio(ratio);
 		this.renderer.setSize(this.width, this.height, false);
 		this.under.setSize(Math.round(this.width * ratio), Math.round(this.height * ratio));
-		this.depths?.setSize(this.width * ratio, this.height * ratio);
+		this.depths.setSize(this.width * ratio, this.height * ratio);
 		this.post.setSize(this.width, this.height, ratio);
 		const aspect = this.width / this.height;
 		this.camera.aspect = aspect;
@@ -989,6 +984,7 @@ export class Pond {
 	private async makeAll(pause?: (held: number) => Promise<void>) {
 		const device = (this.renderer.backend as unknown as { device?: GPUDevice }).device;
 		const making: Promise<unknown>[] = [];
+		let underWay = 0;
 		let held = 0;
 		const calm = new Slices();
 		const hasty = new Slices(HURRIED_SLICE, 1);
@@ -1003,12 +999,20 @@ export class Pond {
 			if (alone) await writtenInSlices(this.renderer, drawn, this.hurried && !this.running ? hasty : calm);
 			if (this.lost) return;
 			const from = performance.now();
-			making.push(drawnInBackground(this.renderer, drawn));
+			const made = drawnInBackground(this.renderer, drawn);
+			const done = () => void underWay--;
+			underWay++;
+			made.then(done, done);
+			making.push(made);
 			held = performance.now() - from;
 		};
 		const settle = async () => {
-			// (hurried : all of them being made at once, a task each, waited for together at the end)
-			if (this.hurried && !this.running) return sleep(0);
+			// (hurried : a few being made at once, a task each, waited for together at the end)
+			if (this.hurried && !this.running) {
+				do await sleep(0);
+				while (underWay >= HURRIED_AT_ONCE && !this.lost);
+				return;
+			}
 			await Promise.all(making.splice(0));
 			// (the pond there already : its frames in between)
 			if (this.running) return sleep(Math.max(16, held));
@@ -1019,48 +1023,21 @@ export class Pond {
 				else setTimeout(resolve, 16);
 			});
 		};
-		const drawn = (root: Object3D) => {
-			const list: Object3D[] = [];
-			root.traverse((object) => {
-				if ((object as Mesh).isMesh || (object as Points).isPoints || (object as Line).isLine)
-					list.push(object);
-			});
-			return list;
-		};
 		const first = new Set<Object3D>([this.water, this.drifts.mesh, this.air.mesh]);
 		const places: [Scene, RenderTarget][] = [
 			[this.scene, this.post.target],
 			[this.underScene, this.under]
 		];
-		this.waiting = places.flatMap(([scene]) => drawn(scene)).filter((object) => !first.has(object));
+		this.waiting = places.flatMap(([scene]) => drawables(scene)).filter((object) => !first.has(object));
 		this.keepOut(true);
 
 		const objects = async (scene: Scene, target: RenderTarget, wanted: (object: Object3D) => boolean) => {
-			const all = drawn(scene);
+			const all = drawables(scene);
 			for (const object of all) {
 				if (!wanted(object)) continue;
 				if (this.lost) return;
 				// (as it draws it, then all of them as they were : its frames come in between)
-				const alone = () => {
-					const states = all.map((other) => [other, other.visible, other.frustumCulled] as const);
-					const lifted: Object3D[] = [];
-					for (let up = object.parent; up && up !== scene; up = up.parent)
-						if (!up.visible) {
-							up.visible = true;
-							lifted.push(up);
-						}
-					all.forEach((other) => (other.visible = other === object));
-					object.frustumCulled = false;
-					const before = this.renderer.getRenderTarget();
-					this.renderer.setRenderTarget(target);
-					this.renderer.render(scene, this.camera);
-					this.renderer.setRenderTarget(before);
-					states.forEach(([other, visible, culled]) => {
-						other.visible = visible;
-						other.frustumCulled = culled;
-					});
-					lifted.forEach((up) => (up.visible = false));
-				};
+				const alone = () => drawnAlone(this.renderer, scene, this.camera, target, object, all);
 				await make(alone);
 				await settle();
 			}
@@ -1076,7 +1053,7 @@ export class Pond {
 		const isAfter = (object: Object3D) => !first.has(object);
 
 		await objects(this.scene, this.post.target, isFirst);
-		if (this.depths) await objects(this.depths.scene, this.depths.target, () => true);
+		await objects(this.depths.scene, this.depths.target, () => true);
 		await shadowsOf(isFirst);
 		const view = this.footprint();
 		const steps = [
@@ -1093,12 +1070,12 @@ export class Pond {
 			}
 		];
 		for (const step of steps) {
-			// (opened before all that, so long was it : its first frame has made them)
-			if (this.lost || this.running) break;
+			if (this.lost) break;
 			await step();
 			await settle();
 		}
 		await Promise.all(making.splice(0));
+		this.isAfloat = true;
 		this.setAfloat();
 
 		for (const [scene, target] of places) await objects(scene, target, isAfter);
@@ -1120,6 +1097,7 @@ export class Pond {
 	private hurried = false;
 	/** Its life asked for before it was made : it comes up as soon as it is */
 	private unfolding: (() => void) | null = null;
+	private isAfloat = false;
 	private setAfloat!: () => void;
 	private readonly afloat = new Promise<void>((resolve) => (this.setAfloat = resolve));
 
@@ -1131,7 +1109,9 @@ export class Pond {
 	public async hurry(most: number) {
 		this.hurried = true;
 		void this.warm();
+		const since = performance.now();
 		await Promise.race([this.afloat, sleep(most)]);
+		compiledIn(performance.now() - since);
 	}
 
 	public start() {
@@ -1173,16 +1153,23 @@ export class Pond {
 	}
 
 	private readonly draw = (now?: number) => {
+		const failed = (error: unknown) => {
+			console.error('[Pond]', error);
+			this.fail();
+		};
+		// (opened before its water was made, so long was it : what is not made yet is left out of its frames, never made in
+		// one go, the page frozen for seconds)
+		if (!this.isAfloat) return void drawnInBackground(this.renderer, () => this.frame(now)).catch(failed);
 		try {
 			this.frame(now);
 		} catch (error) {
-			console.error('[Pond]', error);
-			this.fail();
+			failed(error);
 		}
 	};
 
 	/** `now` : when the screen shows it, not when it is reached (that wavers by a few ms : so did all that moves) */
 	private frame(now = performance.now()) {
+		if (this.renderer.isSwamped) return;
 		const elapsed = Math.max(0, now - this.last) / 1000;
 		if (this.halved && elapsed < 1 / 40 && !this.resized) return;
 		this.resized = false;
@@ -1343,7 +1330,7 @@ export class Pond {
 		_focus.set(view.x, 0, view.z);
 		this.shadows.update(this.renderer, this.scene, _focus, view.extent * 1.3, pu.sunDirection.value, [this.water]);
 		this.renderUnder();
-		this.depths?.render(this.renderer, this.camera);
+		this.depths.render(this.renderer, this.camera);
 		// (the frost creeps in with the snow, and the pointer wipes it)
 		this.post.update(
 			delta,
@@ -1352,6 +1339,7 @@ export class Pond {
 		);
 		// (always through its pass : one set of shaders, made beforehand, whether the frost or the shore's round is on or not)
 		this.post.render();
+		this.renderer.drawn();
 	}
 
 	/** Some winter nights, the northern lights come and go in the water */
@@ -1488,7 +1476,7 @@ export class Pond {
 		this.boat?.dispose();
 		this.midsummer?.dispose();
 		this.water.geometry.dispose();
-		this.depths?.dispose();
+		this.depths.dispose();
 		this.renderer.dispose();
 	}
 }

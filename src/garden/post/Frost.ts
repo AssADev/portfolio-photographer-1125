@@ -14,10 +14,10 @@ import {
 	vec2,
 	vec3
 } from 'three/tsl';
-import { CanvasTexture, type Color, DataTexture, LinearFilter, NoColorSpace, type UniformNode } from 'three/webgpu';
+import { CanvasTexture, type Color, LinearFilter, NoColorSpace, type UniformNode } from 'three/webgpu';
 
 import type { Float, Vec2, Vec3 } from '../shared';
-import { gardenImage, loadTiled } from '../textures';
+import { gardenImage, loadTiled, standIn } from '../textures';
 
 /** The winter frost on the lens (the garden's and the pond's) : lengths in 1080p px. Ice creeps in from the edges, breaking and veiling the image along its cracks */
 export const FROST = {
@@ -47,8 +47,7 @@ export const FROST = {
 } as const;
 
 /** Until the ice is there : nothing frozen */
-const NO_ICE = new DataTexture(new Uint8Array([0, 255, 128, 128]), 1, 1);
-NO_ICE.needsUpdate = true;
+const NO_ICE = standIn(0, 255, 128, 128);
 
 /** The mask's size (texels, its width ; its height follows the screen) */
 const WIDTH = 192;

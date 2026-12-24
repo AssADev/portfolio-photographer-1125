@@ -5,7 +5,8 @@ import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 
 import { reducedMotion } from '#utils/device.ts';
 import { cancelFlight, flying, landFlightOn, rectPoints, reshape, startFlight, wearLook } from '#utils/flight.ts';
-import { isHomeUrl, isProjectUrl } from '#utils/homePath.ts';
+import { isHomeUrl, isOnLawn, isProjectUrl } from '#utils/homePath.ts';
+import { onceHeadedFor } from '#utils/intent.ts';
 import { frameFractions, stageLanding, stageSources } from '#utils/projectStage.ts';
 import { onceQuiet } from '#utils/stillness.ts';
 import { resized } from '#utils/storyblokImage.ts';
@@ -17,7 +18,7 @@ import { $seamless } from '#stores/transit.ts';
 
 import type { Garden, GardenItem } from '../../garden/Garden';
 import { PRINT, frameOf } from '../../garden/config';
-import { awaitGPU, isShaken, isWithheld, probeGPU, recoverGPU, settleForWebGL } from '../../garden/gpu';
+import { awaitGPU, isLaboured, isShaken, isWithheld, probeGPU, recoverGPU, settleForWebGL } from '../../garden/gpu';
 import { unitToQuad } from '../../garden/quad';
 import { startSky } from '../../garden/sky';
 import { cue } from '../../sound/cues';
@@ -87,7 +88,7 @@ const create = (ahead = false): Promise<Garden | null> =>
 			const created = await Garden.create(canvas.value, gpu.device, {
 				season: $garden.get().season,
 				front: covered($garden.get().items ?? [])[0],
-				gpu: { vendor: gpu.vendor, architecture: gpu.architecture },
+				gpu,
 				reducedMotion: reducedMotion(),
 				ahead,
 				onFrame: (quads) => {
@@ -132,8 +133,13 @@ const warmUp = () => {
 	clearTimeout(warming);
 	// (a GPU lost here : one scene at a time)
 	if (creating || isShaken()) return;
-	warming = setTimeout(() => onceQuiet(() => $garden.get().pond && !creating && void create(true)), POND_OPENS);
+	const make = () => $garden.get().pond && !creating && void create(true);
+	unheed?.();
+	// (a machine that laboured over the pond : only once a link to it is about to be followed)
+	if (isLaboured()) unheed = onceHeadedFor(isOnLawn, make);
+	else warming = setTimeout(() => onceQuiet(make), POND_OPENS);
 };
+let unheed: (() => void) | null = null;
 
 /** The GPU lost (the system restarted it) : the garden is made again on another device, its scene set as a first time */
 const comeBack = async () => {
@@ -737,6 +743,7 @@ onBeforeUnmount(() => {
 	document.removeEventListener('astro:before-preparation', onBeforePreparation);
 	document.removeEventListener('astro:page-load', onPageThere);
 	clearTimeout(warming);
+	unheed?.();
 	instance.value?.dispose();
 });
 </script>

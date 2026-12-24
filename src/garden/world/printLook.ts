@@ -2,7 +2,7 @@ import { MathUtils, type Matrix4, type Vector2, Vector3 } from 'three/webgpu';
 
 import { LOOK_GRID, type Look } from '../../utils/flight';
 import { u } from '../shared';
-import type { PaperMaterial } from './paperMaterial';
+import type { Paper } from './paperMaterial';
 
 /** The window reflected in a print's gloss, and the streak of light beside it (`paperMaterial`) */
 const WINDOW = new Vector3(-0.45, 0.75, 0.45).normalize();
@@ -32,7 +32,7 @@ const encode = (value: number) => (value <= 0.0031308 ? value * 12.92 : 1.055 * 
  * picture too pale or too dark by as much as a third of its blacks, and its light leapt as one gave way to the other
  */
 export function printLook(
-	sheet: { matrix: Matrix4; size: Vector2; paper: PaperMaterial['uniforms'] },
+	sheet: { matrix: Matrix4; size: Vector2; paper: Paper['uniforms'] },
 	view: { eye: Vector3; toScreen: Matrix4; aspect: number; vignette: number; lamp: { x: number; z: number } }
 ): Look {
 	const { size, paper } = sheet;
@@ -52,9 +52,13 @@ export function printLook(
 			.transformDirection(sheet.matrix);
 		_eye.subVectors(view.eye, _world).normalize();
 		const facing = _normal.dot(_eye);
-		_reflected.copy(_normal).multiplyScalar(2 * facing).sub(_eye);
+		_reflected
+			.copy(_normal)
+			.multiplyScalar(2 * facing)
+			.sub(_eye);
 		const shine =
-			(smoothstep(_reflected.dot(WINDOW), 0.86, 0.98) + smoothstep(_reflected.dot(STREAK), 0.9, 0.995) * 0.6) * gloss +
+			(smoothstep(_reflected.dot(WINDOW), 0.86, 0.98) + smoothstep(_reflected.dot(STREAK), 0.9, 0.995) * 0.6) *
+				gloss +
 			(1 - MathUtils.clamp(facing, 0, 1)) ** 4 * 0.25 * gloss * 2;
 
 		const pool = Math.exp(-((_world.x - view.lamp.x) ** 2 + (_world.z - view.lamp.z) ** 2) / 5.5);

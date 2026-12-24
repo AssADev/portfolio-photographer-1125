@@ -1,13 +1,20 @@
+import { powerOf } from './power';
+
 /**
  * The GPU's preflight, without three : WebGPU, else WebGL. Only a visitor with no GPU at all never downloads the scenes
  * (the pages show their plain fallback).
  */
-type GPUUnsupportedReason = 'no-api' | 'no-adapter' | 'software' | 'device' | 'timeout' | 'no-webgl';
+type GPUUnsupportedReason = 'hung' | 'no-api' | 'no-adapter' | 'software' | 'device' | 'timeout' | 'no-webgl';
 
-/** `device` : none, it draws by WebGL */
-type GPUProbe =
-	| { ok: true; device: GPUDevice | null; vendor: string; architecture: string }
-	| { ok: false; reason: GPUUnsupportedReason };
+/** `device` : none, it draws by WebGL ; `power` : how fast it is (`powerOf`), where it could be told */
+export type FoundGPU = {
+	ok: true;
+	device: GPUDevice | null;
+	vendor: string;
+	architecture: string;
+	power: number | null;
+};
+type GPUProbe = FoundGPU | { ok: false; reason: GPUUnsupportedReason };
 
 /** (long : a machine just woken takes seconds to give its GPU, and the loader waits) */
 const TIMEOUT = 12_000;
@@ -17,8 +24,15 @@ let bySoftware = false;
 /** No GPU draws here, the processor does (the browser's graphics acceleration switched off, or its driver missing) */
 export const drawnBySoftware = () => bySoftware;
 
-/** Those that draw far less in a frame than the others, by their maker */
-export const isSmallGPU = (vendor = '', architecture = '') =>
+/** Under these, a GPU is small, whoever made it ; so small that the scenes are made lighter still (`powerOf`) */
+const SMALL = 0.2;
+const FEEBLE = 0.08;
+
+type KnownGPU = Partial<Pick<FoundGPU, 'vendor' | 'architecture' | 'power'>>;
+
+/** Those that draw far less in a frame than the others : by their maker, or found slow */
+export const isSmallGPU = ({ vendor = '', architecture = '', power }: KnownGPU = {}) =>
+	(power ?? 1) < SMALL ||
 	/software|intel|qualcomm|arm|img|imagination|samsung|mediatek|broadcom/.test(vendor.toLowerCase()) ||
 	// (AMD's drawn by the processor's own chip, on most of its laptops)
 	(/amd/.test(vendor.toLowerCase()) && architecture.startsWith('gcn-5'));
@@ -45,6 +59,33 @@ export const isShaken = () => {
 		return false;
 	}
 };
+/**
+ * The GPU hung here (`Flow`) : once, the scenes come back lighter ; twice, no more of them for a while. Each time, the
+ * whole computer stops with it, its screen too
+ */
+const HUNG = { key: 'gpu:hung', most: 2 };
+let hangs: number[] = [];
+const recentHangs = () => {
+	try {
+		hangs = JSON.parse(sessionStorage.getItem(HUNG.key) ?? '[]') as number[];
+	} catch {
+		// (no storage : those of this page only)
+	}
+	return hangs.filter((at) => Date.now() - at < SHAKEN.lasts);
+};
+export const hung = () => {
+	// (both scenes tell it)
+	const before = recentHangs();
+	if (Date.now() - (before.at(-1) ?? 0) < 1000) return;
+	hangs = [...before, Date.now()];
+	try {
+		sessionStorage.setItem(HUNG.key, JSON.stringify(hangs));
+	} catch {
+		// (no storage)
+	}
+};
+const isTooMuch = () => recentHangs().length >= HUNG.most;
+
 let watched = false;
 const watchStart = () => {
 	if (watched) return;
@@ -60,8 +101,8 @@ const watchStart = () => {
 	}
 };
 
-/** Apple's : fast, but slowed far more than the others by one long shader holding much at once */
-export const isAppleGPU = (vendor = '') => /apple/.test(vendor.toLowerCase());
+/** The slowest of them, or none at all */
+export const isFeebleGPU = ({ power }: KnownGPU = {}) => bySoftware || (power ?? 1) < FEEBLE;
 
 /** Resolves once the page has been visible for `ms` : a tab opened in the background may get no adapter until shown */
 function visibleDelay(ms: number) {
@@ -87,6 +128,13 @@ function visibleDelay(ms: number) {
 	});
 }
 
+/** The first scene's shaders took so long to compile (ms) that the other is not made before it is asked for */
+const LABOURED = 5000;
+let laboured = false;
+export const compiledIn = (ms: number) => (laboured ||= ms > LABOURED);
+/** The other scene isn't made ahead here : it would hold up the one that is looked at */
+export const isLaboured = () => laboured || drawnBySoftware();
+
 let probing: Promise<GPUProbe> | null = null;
 
 /**
@@ -106,6 +154,18 @@ export const settleForWebGL = () => {
 const wanted = (): GPURequestAdapterOptions =>
 	/Windows/.test(navigator.userAgent) ? {} : { powerPreference: 'high-performance' };
 
+/**
+ * All it holds given back as its page is loaded again. Safari keeps the same process for the next one, and the last one's
+ * memory with it until it tidies up : six times over, the home held 950 MB on an iPhone, 450 so (it ends a page at
+ * 2.1 GB). (Kept to come back to, `persisted`, the page stays as it is)
+ */
+const freedOnLeaving = (device: GPUDevice) => {
+	window.addEventListener('pagehide', ({ persisted }) => {
+		if (!persisted) device.destroy();
+	});
+	return device;
+};
+
 /** A WebGPU core device. Compatibility-only adapters (Android on GLES) and software ones are left to WebGL */
 async function probeWebGPU(): Promise<GPUProbe> {
 	if (webglOnly || !('gpu' in navigator) || !navigator.gpu) return { ok: false, reason: 'no-api' };
@@ -124,7 +184,13 @@ async function probeWebGPU(): Promise<GPUProbe> {
 			.then((again) => again?.requestDevice() ?? null)
 			.catch(() => null));
 	return device
-		? { ok: true, device, vendor: info?.vendor ?? '', architecture: info?.architecture ?? '' }
+		? {
+				ok: true,
+				device: freedOnLeaving(device),
+				vendor: info?.vendor ?? '',
+				architecture: info?.architecture ?? '',
+				power: await powerOf(device)
+			}
 		: { ok: false, reason: 'device' };
 }
 
@@ -148,12 +214,13 @@ function probeWebGL(): GPUProbe {
 					? 'img'
 					: name;
 	bySoftware = vendor === SOFTWARE;
-	return { ok: true, device: null, vendor, architecture: '' };
+	return { ok: true, device: null, vendor, architecture: '', power: null };
 }
 
 /** What draws the scenes (once per visit) : WebGPU, or WebGL where it isn't to be had */
 export function probeGPU(timeout = TIMEOUT): Promise<GPUProbe> {
 	if (inPreloadFrame()) return Promise.resolve({ ok: false, reason: 'no-api' });
+	if (isTooMuch()) return Promise.resolve({ ok: false, reason: 'hung' });
 	const expired = visibleDelay(timeout).then((): GPUProbe => ({ ok: false, reason: 'timeout' }));
 	watchStart();
 	return (probing ??= Promise.race([probeWebGPU(), expired]).then((probe) => {
@@ -189,6 +256,7 @@ export function recoverGPU(): Promise<GPUProbe> {
 		losses = [...losses.filter((at) => now - at < LOSSES.within), now];
 		let probe: GPUProbe = { ok: false, reason: 'device' };
 		probing = null;
+		if (isTooMuch()) return probe;
 		if (losses.length > LOSSES.most) {
 			if (webglOnly) return probe;
 			losses = [];
@@ -212,7 +280,7 @@ export function recoverGPU(): Promise<GPUProbe> {
 export function awaitGPU(): Promise<GPUProbe> {
 	return (returning ??= (async () => {
 		let probe: GPUProbe = { ok: false, reason: 'device' };
-		if (losses.length > LOSSES.most) return probe;
+		if (losses.length > LOSSES.most || isTooMuch()) return probe;
 		for (let i = 0; i < LOSSES.patience && !probe.ok; i++) {
 			await visibleDelay(LOSSES.later);
 			probing = null;
