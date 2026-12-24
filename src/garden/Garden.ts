@@ -278,8 +278,6 @@ export class Garden {
 	private hovered: number | null = null;
 	private hoveredTag: number | null = null;
 	private hoveredNote: number | null = null;
-	private hoveredExtra: ScreenQuad | null = null;
-	private readonly extraCursor = new Vector2();
 	/** Its prints sent off to a project : the path holds still under them (the page may scroll as it goes) */
 	private still = false;
 	/** Where the path holds while `still` */
@@ -576,7 +574,7 @@ export class Garden {
 		const point = this.groundAt(x, y);
 		if (point && !this.reducedMotion) {
 			this.field.impulse(point.x, point.z, 0.62, 0.5);
-			this.visitor?.press(point.x, point.z, this.camera.position, (x / this.width) * 2 - 1);
+			this.visitor?.press(point.x, point.z, this.camera.position, x);
 			if (this.lawnEverywhere && !this.secrets?.press(point.x, point.z, x, y, this.camera))
 				this.fauna.plant(point.x, point.z);
 		}
@@ -1659,13 +1657,10 @@ export class Garden {
 				delta,
 				time: this.time,
 				pointer: this.pointerSmooth,
-				cursor: this.pointer,
 				hovered: this.hovered,
 				hoveredTag: this.hoveredTag,
 				hoveredNote: this.hoveredNote,
 				noteCursor: this.noteCursor,
-				hoveredExtra: this.hoveredExtra,
-				extraCursor: this.extraCursor,
 				speed,
 				winter: this.rime
 			},
@@ -1677,8 +1672,6 @@ export class Garden {
 		const hovered = under?.kind === 'print' ? under.index : null;
 		this.hoveredTag = under?.kind === 'tag' ? under.index : null;
 		this.leanNote(under);
-		this.hoveredExtra = under?.kind === 'extra' ? under : null;
-		if (this.hoveredExtra) this.pointerOn(this.hoveredExtra, this.extraCursor);
 		if (hovered !== this.hovered) {
 			this.hovered = hovered;
 			this.options.onHover?.(hovered);
@@ -1906,7 +1899,7 @@ export class Garden {
 		// (the page left : they go back down in the ground first)
 		if (this.visitor && (!this.meadowing || this.visitor.leaving)) {
 			if (!this.visitor.leaving) this.visitor.leave();
-			if (this.visitor.run(delta, this.time)) return;
+			if (this.visitor.run(delta, this.time, this.camera)) return;
 			this.scene.remove(this.visitor.group);
 			this.visitor.dispose();
 			this.visitor = null;
@@ -1941,7 +1934,8 @@ export class Garden {
 			middle,
 			this.tweens.meadow,
 			this.field.snowing,
-			this.pointerActive && this.pointerGroundValid ? this.pointerGround : null
+			this.pointerActive && this.pointerGroundValid ? this.pointerGround : null,
+			this.camera
 		);
 	}
 

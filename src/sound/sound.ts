@@ -33,7 +33,7 @@ let resting: ReturnType<typeof setTimeout> | undefined;
 let away = false;
 /** What happened as the sound was starting, on the very gesture that let it : heard as soon as it can be (ms) */
 const LATE = 600;
-let missed: { name: Cue; x?: number; far?: number; at: number } | null = null;
+let missed: { name: Cue; x?: number; at: number } | null = null;
 
 /** What is on screen : the garden once it has opened, the pond, or neither (the plain pages : what is done there alone) */
 const setTheScene = () => {
@@ -55,11 +55,11 @@ const rest = () => {
 };
 
 const lastPlayed = new Map<Cue, number>();
-const answer = (name: Cue, x?: number, far?: number) => {
+const answer = (name: Cue, x?: number) => {
 	const now = performance.now();
 	if (now - (lastPlayed.get(name) ?? -Infinity) < (GROUND[name] ?? 0)) return;
 	lastPlayed.set(name, now);
-	scape?.play(name, x === undefined ? 0 : (x / innerWidth) * 2 - 1, far);
+	scape?.play(name, x === undefined ? 0 : (x / innerWidth) * 2 - 1);
 };
 
 /** A gesture let it play once */
@@ -82,7 +82,7 @@ const play = () => {
 	clearTimeout(resting);
 	asked = true;
 	const resumed = open().resume();
-	if (!ticking) setPlayer((name, x, far) => (missed = { name, x, far, at: performance.now() }));
+	if (!ticking) setPlayer((name, x) => (missed = { name, x, at: performance.now() }));
 	void Promise.all([resumed, make()])
 		.then(() => {
 			if (!scape || away || document.hidden || ticking) return;
@@ -96,7 +96,7 @@ const play = () => {
 				last = now;
 			}, EVERY);
 			setPlayer(answer);
-			if (missed && last - missed.at < LATE) answer(missed.name, missed.x, missed.far);
+			if (missed && last - missed.at < LATE) answer(missed.name, missed.x);
 			missed = null;
 		})
 		.catch((error) => {

@@ -4,11 +4,9 @@ import { between } from '#utils/math.ts';
 import { asked, lucky } from '#utils/secrets.ts';
 
 import type { Season } from '../../garden/seasons';
-import { cue } from '../../sound/cues';
 import type { Flora } from '../Flora';
 import type { Ripples } from '../Ripples';
 import type { Shadows } from '../Shadows';
-import { iceAt } from '../field';
 import { pu } from '../looks';
 import type { PondMaps } from '../water';
 
@@ -33,22 +31,6 @@ const LURE = 5;
 
 /** The golden fish : one visit in so many, after how long (s) */
 const TREASURE = { odds: 8, after: [25, 70] } as const;
-/** The frog pressed this many times, others answer, each when (s), how far off (0..1) */
-const CONCERT = { presses: 3, within: 9 };
-const ANSWERS = [
-	[1.7, 0.3],
-	[2.6, 0.45],
-	[3.1, 0.6],
-	[4.4, 0.72],
-	[5, 0.85],
-	[6.7, 0.93],
-	[8.2, 1]
-] as const;
-
-/** By night, all of them : how long (s), how many of each voice */
-const CHOIR = { lasts: 15, toads: 5, frogs: 4 };
-type Singer = { voice: 'toad' | 'croak'; x: number; z: number; far: number; next: number; every: number; until: number };
-
 /** All that is to live in the water, shaped one after the other (each step one of them) */
 export function* shapeCreatures(maps: PondMaps) {
 	const fishes = new Fishes(maps);
@@ -91,11 +73,6 @@ export class PondLife {
 	private readonly ducks: Ducks;
 	/** Until the golden fish comes (s) ; never, most visits */
 	private treasure = Infinity;
-	/** The frog's presses, one after another ; the others' answers to come : when (s), how far */
-	private readonly presses: number[] = [];
-	private answers: [when: number, far: number][] = [];
-	/** By night, a whole choir : each its voice, from where, how far, when next, how often, until when (s) */
-	private singers: Singer[] = [];
 	private readonly around: Surroundings;
 	private readonly drops: { x: number; z: number; left: number }[] = [];
 	private readonly pointer = { x: 0, z: 0, left: 0 };
@@ -153,7 +130,6 @@ export class PondLife {
 		this.fishes.hold();
 		this.fry.clear();
 		this.crumbs.clear();
-		this.singers = [];
 		[...this.newts, this.frog, this.turtle].forEach((beast) => beast.hide());
 		this.otter.hold();
 		this.ducks.hold();
@@ -175,59 +151,9 @@ export class PondLife {
 	public startle(x: number, z: number) {
 		this.otter.startle(x, z);
 		this.ducks.startle(x, z);
-		this.tease(x, z);
 		this.drops.push({ x, z, left: LURE });
 		if (this.drops.length > 4) this.drops.shift();
 		return this.fishes.caught(x, z);
-	}
-
-	/** The frog pressed again and again : those of the ponds around answer it, farther and farther off */
-	private tease(x: number, z: number) {
-		const { frog, presses, around } = this;
-		if (!frog.present || !frog.places.some(([fx, fz]) => Math.hypot(fx - x, fz - z) < 0.16)) return;
-		presses.push(around.time);
-		while (presses.length && around.time - presses[0] > CONCERT.within) presses.shift();
-		if (presses.length < CONCERT.presses || this.answers.length || this.singers.length) return;
-		presses.length = 0;
-		if (pu.night.value > 0.6) return this.sing();
-		this.answers = ANSWERS.map(([when, far]) => [around.time + when + between(-0.2, 0.2), far]);
-	}
-
-	/**
-	 * The choir : a first toad, its one soft bell ; then the others, each in its turn from its own side, then the frogs over
-	 * them, nearer and nearer ; then one after the other they fall silent, the first the last
-	 */
-	private sing() {
-		const { around } = this;
-		const now = around.time + 1.1;
-		const count = CHOIR.toads + CHOIR.frogs;
-		for (let i = 0; i < count; i++) {
-			const voice = i === 0 || i % 2 || i > CHOIR.frogs * 2 ? 'toad' : 'croak';
-			const [x, z] = around.view.somewhere();
-			const t = i / (count - 1);
-			this.singers.push({
-				voice,
-				x,
-				z,
-				far: Math.max(0.05, 0.75 - t * 0.55 + between(-0.12, 0.12)),
-				next: now + t * CHOIR.lasts * 0.42,
-				every: voice === 'toad' ? between(1.15, 1.75) : between(2.3, 3),
-				until: now + CHOIR.lasts * (1 - t * 0.28)
-			});
-		}
-	}
-
-	private choir(time: number) {
-		const { view, ripples, threshold } = this.around;
-		this.singers = this.singers.filter((singer) => {
-			if (time < singer.next) return true;
-			const { voice, x, z, far, every } = singer;
-			cue(voice, view.across(x, z), far);
-			// (seen too : a ring where each one sings)
-			if (iceAt(x, z, threshold) < 0.2) ripples.push(x, z, voice === 'toad' ? 0.02 : 0.03, voice === 'toad' ? 0.0026 : 0.0036);
-			singer.next = time + every * between(0.97, 1.03);
-			return singer.next < singer.until;
-		});
 	}
 
 	/** A grain of food thrown at (x, z), from the hand over (fromX, fromZ) */
@@ -279,7 +205,6 @@ export class PondLife {
 			fish: this.fishes.census,
 			fry: this.fry.size,
 			crumbs: this.crumbs.size,
-			singers: this.singers.length,
 			newts: this.newts.filter((newt) => newt.present).length,
 			frog: this.frog.present,
 			turtle: this.turtle.present,
@@ -303,7 +228,6 @@ export class PondLife {
 			this.invited = false;
 			this.fishes.dismiss();
 		}
-		if (this.singers.length) this.choir(time);
 		pointer.left -= delta;
 		for (let i = drops.length - 1; i >= 0; i--) if ((drops[i].left -= delta) < 0) drops.splice(i, 1);
 		const last = drops[drops.length - 1];
@@ -339,11 +263,6 @@ export class PondLife {
 			this.treasure = Infinity;
 			this.fishes.treasure();
 		}
-		this.answers = this.answers.filter(([when, far]) => {
-			if (time < when) return true;
-			cue('croak', Math.random() * window.innerWidth, far);
-			return false;
-		});
 		shades.end();
 	}
 

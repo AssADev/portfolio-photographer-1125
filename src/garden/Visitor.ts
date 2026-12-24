@@ -1,4 +1,4 @@
-import { Group, Vector3 } from 'three/webgpu';
+import { Group, type PerspectiveCamera, Vector3 } from 'three/webgpu';
 
 import { between, ease } from '#utils/math.ts';
 
@@ -151,7 +151,7 @@ export class Visitor {
 	}
 
 	/** A frame of their going ; whether any of them is still there */
-	public run(delta: number, time: number) {
+	public run(delta: number, time: number, camera: PerspectiveCamera) {
 		this.going += delta;
 		if (!this.clock) return false;
 		let there = false;
@@ -159,7 +159,7 @@ export class Visitor {
 			there = this.dive(guest, delta, this.going < i * DIVES.apart) || there;
 			if (guest.y > 0) weighs(guest, this.tread);
 		});
-		this.critters.stand(this.guests, delta, time);
+		this.critters.stand(this.guests, delta, time, camera);
 		return there;
 	}
 
@@ -186,7 +186,7 @@ export class Visitor {
 	}
 
 	/** `middle` : the round's, on the ground ; `grown` : how much of it is there (0..1) ; `snowing` : under the snow ; `pointer` : on the ground */
-	public update(delta: number, time: number, middle: Vector3, grown: number, snowing: boolean, pointer: Vector3 | null) {
+	public update(delta: number, time: number, middle: Vector3, grown: number, snowing: boolean, pointer: Vector3 | null, camera: PerspectiveCamera) {
 		if (grown < 0.97 && this.clock === 0) return void (this.group.visible = false);
 		const first = this.clock === 0;
 		this.group.visible = true;
@@ -253,7 +253,7 @@ export class Visitor {
 			if (out < 1) guest.look = Math.sin((since - RISES.nose) * 4.6) * 0.9 * nose * (1 - out);
 			if (guest.y > 0) weighs(guest, this.tread);
 		}
-		this.critters.stand(this.guests, delta, time);
+		this.critters.stand(this.guests, delta, time, camera);
 		// (gone home : no one left)
 		if (this.guests.every(({ dives }) => dives >= 1)) {
 			this.group.visible = false;

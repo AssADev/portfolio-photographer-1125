@@ -4,6 +4,7 @@ import { between, ease } from '#utils/math.ts';
 import { type Spring, spring } from '#utils/spring.ts';
 
 import type { Float, Vec2 } from '../../garden/shared';
+import { cue } from '../../sound/cues';
 import { depthAt } from '../field';
 import { type PondMaps, hash2 } from '../water';
 
@@ -287,11 +288,18 @@ export class Turtle {
 		this.rise -= dt;
 		let wanted = 0;
 		if (this.rise < 0) {
+			const seen = !view.outside(this.x, this.z);
 			const t = -this.rise;
 			wanted = ease(t / 2) * (1 - ease((t - 2 - this.stays) / 2));
-			if (t - dt < 1.7 && t >= 1.7) ripples.push(this.x, this.z, 0.07, 0.0035);
+			if (t - dt < 1.7 && t >= 1.7) {
+				ripples.push(this.x, this.z, 0.07, 0.0035);
+				if (seen) cue('surface', view.across(this.x, this.z));
+			}
 			if (t > 4 + this.stays || (this.fright > 0.6 && t > 2) || leaving) {
-				if (this.lift.value > 0.4) ripples.push(this.x, this.z, 0.07, -0.004);
+				if (this.lift.value > 0.4) {
+					ripples.push(this.x, this.z, 0.07, -0.004);
+					if (seen) cue('sink', view.across(this.x, this.z));
+				}
 				this.rise = between(...LIFE.up);
 				this.stays = between(...LIFE.stays);
 			}

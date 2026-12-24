@@ -16,17 +16,30 @@ export type Cue =
 	| 'dig'
 	| 'grass'
 	| 'croak'
-	/** A midwife toad, by night : one soft bell ; a fish taking a crumb */
-	| 'toad'
+	/** A fish taking a crumb */
 	| 'sip'
+	/** The frog : falling in, springing out */
 	| 'plop'
+	| 'leap'
 	| 'plunge'
+	/** The turtle : its head coming up, going down again */
+	| 'surface'
+	| 'sink'
 	/** A camera's ; a duck, a drake, a duckling calling, one of them dipping its head */
 	| 'shutter'
 	| 'quack'
 	| 'rasp'
 	| 'peep'
 	| 'dabble'
+	/** A rabbit : landing, grazing */
+	| 'hop'
+	| 'graze'
+	/** A hedgehog : its steps, its nose at work (a little one's), rolling up, shaking its spines */
+	| 'step'
+	| 'sniff'
+	| 'snuffle'
+	| 'curl'
+	| 'bristle'
 	/** A robin : its few silver notes, its wings as it leaves */
 	| 'robin'
 	| 'flutter'
@@ -38,10 +51,10 @@ export type Cue =
 /** The gust that bends the grass now (0..1), and when it was last told (ms) : the wind heard is the one seen */
 export const air = { gust: 0.5, at: 0 };
 
-type Player = (name: Cue, x?: number, far?: number) => void;
+type Player = (name: Cue, x?: number) => void;
 let player: Player | null = null;
 
 export const setPlayer = (next: Player | null) => (player = next);
 
-/** Plays it, the sound being on ; `x` : where on screen (CSS px), it is heard from there ; `far` (0..1) : how far off */
-export const cue: Player = (name, x, far) => player?.(name, x, far);
+/** Plays it, the sound being on ; `x` : where on screen (CSS px), it is heard from there */
+export const cue: Player = (name, x) => player?.(name, x);

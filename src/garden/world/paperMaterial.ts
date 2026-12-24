@@ -79,15 +79,9 @@ const createSheet = () => ({
 	bow: { value: 0 },
 	flex: { value: 0 },
 	seed: { value: 0 },
-	/**
-	 * Leaning toward the pointer without leaving its plane, drawn as it would show from the eye (a picture stacked a few
-	 * millimetres under others would else go through them) : its turns (rad), and the eye, as seen from the sheet
-	 */
-	lean: { value: new Vector2() },
-	eye: { value: new Vector3(0, 0, 1) },
 	/** 1 lying in the grass (in the dappled light), 0 held up to the camera */
 	lying: { value: 1 },
-	/** How far the grass comes over its edges (0..1) : none once it is held up, leant or slid aside, they slip off it */
+	/** How far the grass comes over its edges (0..1) : none once it is held up or slid aside, they slip off it */
 	tucked: { value: 0 },
 	/** A local brightness (the hovered print a little brighter) */
 	lift: { value: 0 },
@@ -189,13 +183,8 @@ function createPaperMaterial(map: Texture, kind: Kind, press?: Texture) {
 				.mul(cos(wave).mul(2.4).mul(ny.add(1).mul(0.5)).add(sin(wave).mul(0.5)))
 				.div(p.size.y.mul(0.5))
 		);
-	// (turned about its middle, each point is brought back along the eye's ray to the plane the sheet lies in)
-	const [leanUp, leanAcross] = [sin(p.lean.x), sin(p.lean.y)];
-	const risen = local.y.mul(leanUp).sub(local.x.mul(leanAcross));
-	const turned = vec2(local.x.mul(cos(p.lean.y)), local.y.mul(cos(p.lean.x)));
-	const seen = turned.mul(p.eye.z).sub(p.eye.xy.mul(risen)).div(p.eye.z.sub(risen));
-	material.positionNode = vec3(seen, z);
-	const normalLocal = normalize(vec3(leanAcross.sub(dzdx), leanUp.negate().sub(dzdy), 1));
+	material.positionNode = vec3(local, z);
+	const normalLocal = normalize(vec3(dzdx.negate(), dzdy.negate(), 1));
 	const vNormal = varying(normalize(modelWorldMatrix.mul(vec4(normalLocal, 0)).xyz));
 
 	material.fragmentNode = Fn(() => {

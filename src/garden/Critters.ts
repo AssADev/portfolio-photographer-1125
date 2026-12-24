@@ -1,9 +1,10 @@
 import { Discard, Fn, abs, attribute, cameraPosition, cos, float, fwidth, mix, normalize, positionWorld, saturate, sin, smoothstep, step, varying, vec2, vec3, vec4 } from 'three/tsl';
-import { InstancedBufferAttribute, Matrix4, Mesh, NodeMaterial, Vector3 } from 'three/webgpu';
+import { InstancedBufferAttribute, Matrix4, Mesh, NodeMaterial, type PerspectiveCamera, Vector3 } from 'three/webgpu';
 
 import { between, ease } from '#utils/math.ts';
 
 import { Beast, type Light, type Tint } from '../pond/life/Beast';
+import { cue } from '../sound/cues';
 import { type Float, type Vec2, type Vec3, type Vec4, dapple, foliageLight, lawnBehind, multiplied, output, seasonShare, snowAt, u } from './shared';
 import { restingOn } from './world/Litter';
 import { createFan } from './world/fan';
@@ -240,6 +241,8 @@ export class Critters {
 	private readonly all: Bones[] = [];
 	/** Their shade in the grass : x, how high they are over it, z, how long ; which way */
 	private under: ReturnType<typeof createShade> | null = null;
+	/** What each was at the frame before : off the ground, how high, in a ball, busy with what, in which step */
+	private readonly before: { aloft: boolean; y: number; ball: number; does: string; step: number }[] = [];
 
 	/** Shaped bit by bit (thousands of hairs : in one go, a slow machine would hold the page) */
 	public *shape(kinds: Kind[], light: Light): Generator<undefined, void> {
@@ -885,7 +888,32 @@ export class Critters {
 		});
 	}
 
-	public stand(party: Critter[], dt: number, time: number) {
+	/** Heard as they move, each sound on its own gesture ; never one out of sight */
+	private tell({ kind, x, y, z, size, leap, ball }: Critter, i: number, camera: PerspectiveCamera) {
+		const { hare, hog, phase } = this.all[i];
+		const was = this.before[i];
+		const now = { aloft: leap > 0.05, y, ball, does: (hare ?? hog)?.does ?? 'rests', step: Math.floor(phase / (Math.PI * 2)) };
+		this.before[i] = now;
+		if (!was || size < 0.01) return;
+		_p.set(x, y, z).project(camera);
+		if (Math.abs(_p.x) > 1 || Math.abs(_p.y) > 1) return;
+		const across = (_p.x * 0.5 + 0.5) * innerWidth;
+		// (up out of its burrow, or down in it)
+		if (was.y > -1 && was.y < GRASS * 0.5 !== y < GRASS * 0.5) cue('grass', across);
+		if (y < GRASS * 0.5) return;
+		const begins = (what: string) => now.does === what && was.does !== what;
+		if (hare) {
+			if (was.aloft && !now.aloft) cue('hop', across);
+			if (begins('graze')) cue('graze', across);
+			return;
+		}
+		if (was.ball < 0.1 && ball >= 0.1 && kind === 'hedgehog') cue('curl', across);
+		if (begins('sniff') || begins('root')) cue(kind === 'hoglet' ? 'snuffle' : 'sniff', across);
+		if (begins('shake') && kind === 'hedgehog') cue('bristle', across);
+		if (now.step !== was.step && kind === 'hedgehog' && ball < 0.06) cue('step', across);
+	}
+
+	public stand(party: Critter[], dt: number, time: number, camera: PerspectiveCamera) {
 		party.forEach((critter, i) => {
 			const { x, y, z, size, heading, leap, ball } = critter;
 			const beast = this.all[i];
@@ -900,6 +928,7 @@ export class Critters {
 			this.under?.at.setXYZW(i, x, Math.max(0, leap * 0.2 * size + y - GRASS), z, shaded(critter) * (1 - round * 0.18));
 			this.under?.way.setX(i, heading);
 		});
+		party.forEach((critter, i) => this.tell(critter, i, camera));
 		passing(party.map(parting));
 		if (this.under) this.under.at.needsUpdate = this.under.way.needsUpdate = true;
 		this.body.pose(_still);

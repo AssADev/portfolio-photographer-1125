@@ -572,7 +572,7 @@ export class Robin {
 		this.does = 'stays';
 		this.clock = 0;
 		Object.assign(this.hop, { at: 1, rest: between(0.9, 1.5) });
-		cue('grass', ((_w.copy(at).project(camera).x + 1) / 2) * innerWidth, 0.6);
+		cue('grass', ((_w.copy(at).project(camera).x + 1) / 2) * innerWidth);
 		return false;
 	}
 

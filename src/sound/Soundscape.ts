@@ -43,9 +43,9 @@ const swellOf = ({ at, lasts, much }: Spell, time: number) => {
  * that never stops is a white noise, unbearable), and in it round notes, from afar, that swell and die away. The garden
  * : a breath of wind passing now and then, a brook heard for a moment ; dry leaves in autumn, crickets on a summer's
  * night, a muffled air over the snow. The pond : its water lapping once or twice, the brook that feeds it, a drop here
- * and there (frozen, it is silent). Over both from spring to autumn, a bird, the more so at dawn, and a frog from time
- * to time, the more so at night ; once a night, an owl. The frog and the otter are heard as they are seen (`croak`,
- * `plop`, `plunge`), the fireworks as they burst. Over them, the small sounds of what is done on the page.
+ * and there (frozen, it is silent). Over both from spring to autumn, a bird, the more so at dawn ; once a
+ * night, an owl. The frog (never one unseen), the otter, the turtle are heard as they are
+ * seen (`croak`, `plop`, `leap`, `plunge`, `surface`), the fireworks as they burst. Over them, the small sounds of what is done on the page.
  */
 export class Soundscape {
 	private readonly out: GainNode;
@@ -77,8 +77,7 @@ export class Soundscape {
 		drop: 4,
 		leaves: 5,
 		crickets: 4,
-		birds: 5,
-		frog: 14
+		birds: 5
 	};
 	/** Where the brook runs (-1, the left, to 1) */
 	private readonly brookSide = Math.random() < 0.5 ? -0.32 : 0.32;
@@ -169,12 +168,6 @@ export class Soundscape {
 			this.owl();
 		}
 
-		// (never in the cold : they sleep in the mud)
-		if (place && !winter && !veiled) {
-			const often: [number, number] = season === 'autumn' ? [70, 150] : night ? [16, 42] : [38, 95];
-			if (this.due('frog', delta, often)) this.frogs(night, place === 'garden' ? 0.93 : 0.8);
-		}
-
 		if (place === 'pond' && !winter && this.due('drop', delta, [6, 18])) this.droplets();
 		if (place === 'garden' && season === 'autumn' && this.due('leaves', delta, [9, 24])) this.leaves(gust);
 		if (
@@ -186,11 +179,10 @@ export class Soundscape {
 			this.crickets();
 	}
 
-	/** Answers a gesture ; `side` : where it is heard from (-1, the left, to 1), `far` : how far off (0..1) */
-	public play(name: Cue, side = 0, far = 0) {
+	/** Answers a gesture ; `side` : where it is heard from (-1, the left, to 1) */
+	public play(name: Cue, side = 0) {
 		const pan = side * WIDEST;
 		const now = this.context.currentTime;
-		const pitch = between(0.97, 1.03);
 		switch (name) {
 			case 'tap':
 				return this.felt(now, 392, 0.05, pan);
@@ -210,9 +202,7 @@ export class Soundscape {
 			case 'firework':
 				return this.firework(now, pan);
 			case 'croak':
-				return this.croaks(now, pan, far);
-			case 'toad':
-				return this.toad(now, pan, far);
+				return this.croaks(now, pan);
 			case 'sip':
 				this.drop(now, between(620, 940), 0.008, pan, 0.6);
 				return this.grain(now, 'lowpass', 900, 0.6, {
@@ -223,45 +213,45 @@ export class Soundscape {
 					wet: 0.4
 				});
 			case 'plop':
-				this.grain(now, 'lowpass', 1100, 0.6, { level: 0.034, attack: 0.008, decay: 0.05, pan, wet: 0.5 });
-				this.tone(now, 190, 130, { level: 0.03, attack: 0.008, decay: 0.05, pan, wet: 0.4 });
-				return this.drop(now + 0.07, between(400, 520), 0.024, pan, 0.8);
+				this.grain(now, 'bandpass', 820, 0.35, { level: 0.036, attack: 0.014, decay: 0.045, pan, wet: 0.12 });
+				this.bubble(now + 0.035, between(330, 430), 0.034, pan, 0.06);
+				return this.stream(now + 0.03, 0.7, 30, 0.015, pan);
+			case 'leap':
+				// (the water torn open by its legs, then what it took up with it falling back)
+				this.grain(now, 'bandpass', 1050, 0.35, { level: 0.028, attack: 0.03, decay: 0.05, pan, wet: 0.12 });
+				this.stream(now + 0.02, 0.2, 9, 0.013, pan);
+				return this.stream(now + 0.2, 0.7, 14, 0.011, pan);
 			case 'plunge':
-				this.tone(now, 120, 74, { level: 0.045, attack: 0.02, decay: 0.12, pan, wet: 0.3 });
-				this.grain(now, 'lowpass', 850, 0.5, { level: 0.055, attack: 0.04, decay: 0.18, pan, wet: 0.6 });
-				this.grain(now + 0.12, 'bandpass', 1500, 0.4, {
-					level: 0.018,
-					attack: 0.05,
-					decay: 0.22,
-					pan,
-					wet: 0.5
-				});
-				// (the air it takes down with it comes up again)
-				for (let i = 0; i < 5; i++)
-					this.drop(now + 0.3 + i * between(0.09, 0.17), between(320, 620), between(0.004, 0.012), pan, 0.8);
-				return;
+				return this.plunge(now, pan);
+			case 'surface':
+				// (the water sliding off its shell, a few drops falling back)
+				this.grain(now, 'bandpass', 760, 0.35, { level: 0.012, attack: 0.15, decay: 0.09, pan, wet: 0.12 });
+				return this.stream(now + 0.15, 1.1, 14, 0.008, pan);
+			case 'sink':
+				this.bubble(now + 0.05, between(340, 440), 0.012, pan, 0.06);
+				return this.stream(now + 0.05, 1.3, 22, 0.008, pan);
 			case 'shutter':
 				// (its mirror up, its curtain, its mirror down)
 				this.touch(now, 0.055, pan);
 				this.grain(now + 0.012, 'bandpass', 2600, 0.6, { level: 0.026, attack: 0.002, decay: 0.014, pan });
 				this.grain(now + 0.085, 'bandpass', 2100, 0.7, { level: 0.026, attack: 0.002, decay: 0.018, pan });
 				return this.touch(now + 0.09, 0.046, pan);
-			case 'quack': {
-				// (« coin coin » : the first the loudest, the next ones falling)
-				const times = Math.random() < 0.2 ? 3 : 2;
-				for (let i = 0; i < times; i++)
-					this.quack(now + i * between(0.27, 0.33), 0.9 - i * 0.05, 0.03 * (1 - i * 0.28), pan);
-				return;
-			}
+			// (each as its bill opens : `Ducks.ts`, twice a call)
+			case 'quack':
+				this.quack(now + 0.1, 238, 0.021, pan);
+				return this.quack(now + 0.47, 224, 0.014, pan);
 			case 'rasp':
-				return this.quack(now, 0.68, 0.015, pan, 0.2);
+				this.quack(now + 0.1, 150, 0.009, pan, 0.85);
+				return this.quack(now + 0.47, 144, 0.007, pan, 0.85);
 			case 'peep':
-				for (let i = 0; i < 2 + Math.round(Math.random()); i++)
-					this.whistle(now + i * between(0.17, 0.24), [2900 * pitch, 3300 * pitch, 3050 * pitch], 0.09, {
-						level: 0.0085,
+				for (const after of [0.05, 0.225]) {
+					const own = between(0.93, 1.07);
+					this.whistle(now + after, [2150 * own, 2750 * own, 2500 * own], between(0.06, 0.08), {
+						level: between(0.004, 0.006),
 						pan,
-						wet: 0.9
+						wet: 0.5
 					});
+				}
 				return;
 			case 'robin': {
 				// (silvery, unhurried, falling, no two phrases alike)
@@ -277,6 +267,35 @@ export class Soundscape {
 				}
 				return;
 			}
+			case 'hop':
+				// (its fore paws, then its long hind feet : the grass pressed, hardly the ground under it)
+				this.brush(now, 0.05, 0.011, pan);
+				this.grain(now + 0.06, 'lowpass', 520, 0.4, {
+					level: 0.009,
+					attack: 0.012,
+					decay: 0.028,
+					pan,
+					wet: 0.1
+				});
+				return this.brush(now + 0.06, 0.09, 0.015, pan);
+			case 'graze':
+				// (a few blades pulled, one after the other, taking its time)
+				for (let i = 0, at = now + 0.4; i < 4; i++, at += between(0.32, 0.6)) this.brush(at, 0.09, 0.017, pan);
+				return;
+			case 'step':
+				return this.brush(now, 0.05, 0.011, pan);
+			case 'sniff':
+				return this.sniffs(now, 1, 0.028, pan);
+			case 'snuffle':
+				return this.sniffs(now, 1.45, 0.014, pan);
+			case 'curl':
+				// (a huff, its spines drawn up all round it)
+				this.sniff(now, 760, 0.024, 0.07, pan);
+				return this.brush(now + 0.08, 0.34, 0.009, pan);
+			case 'bristle':
+				// (side to side, quicker than its spines can follow)
+				for (let i = 0; i < 5; i++) this.brush(now + i * 0.085, 0.1, 0.012 * (1 - i * 0.13), pan);
+				return;
 			case 'flutter':
 				for (let i = 0; i < 8; i++)
 					this.grain(now + i * 0.062, 'bandpass', 820 - i * 40, 0.6, {
@@ -288,9 +307,14 @@ export class Soundscape {
 					});
 				return;
 			case 'dabble':
-				this.drop(now + 0.25, between(420, 520), 0.018, pan, 0.8);
-				this.grain(now + 0.22, 'lowpass', 900, 0.6, { level: 0.018, attack: 0.03, decay: 0.08, pan, wet: 0.5 });
-				return this.drop(now + 0.42, between(620, 800), 0.009, pan, 0.8);
+				this.grain(now + 0.2, 'bandpass', 950, 0.35, {
+					level: 0.009,
+					attack: 0.07,
+					decay: 0.06,
+					pan,
+					wet: 0.1
+				});
+				return this.stream(now + 0.24, 0.8, 24, 0.0065, pan);
 			case 'found':
 				// (a glass rung with a finger : a fifth, that lingers)
 				[587, 880].forEach((note, i) =>
@@ -310,7 +334,7 @@ export class Soundscape {
 			case 'snow':
 				return this.crunch(now, pan);
 			case 'grass':
-				return this.rustle(now, pan);
+				return this.brush(now, between(0.34, 0.46), 0.014, pan);
 		}
 	}
 
@@ -368,19 +392,6 @@ export class Soundscape {
 		hoot(4.22, 1.1, 0.008);
 	}
 
-	/** One of them far off, another perhaps answering it from elsewhere : the frog, by night the toad and its bell */
-	private frogs(night: boolean, far: number) {
-		const side = between(-1, 1);
-		const now = this.context.currentTime + 0.02;
-		const calls = Math.random() < 0.45 ? 2 : 1;
-		for (let i = 0; i < calls; i++) {
-			const pan = (i ? -side : side) * WIDEST;
-			const at = now + i * between(1.9, 3.2);
-			if (night && Math.random() < 0.5) this.toad(at, pan, far);
-			else this.croaks(at, pan, Math.min(1, far + i * 0.05));
-		}
-	}
-
 	/**
 	 * Heard the instant it bursts (from so far it should come later : it only seemed late), from behind the trees : a muffled roll that swells (never a sharp blow : a gunshot), then its
 	 * sparks, a faint rain of them. Several at once : their rolls melt into one, their sparks thin out
@@ -414,73 +425,85 @@ export class Soundscape {
 		sparks.start(now + SPARKLES);
 	}
 
-	/** The green frog : three rattles, each a run of quick beats, as its sacs swell */
-	private croaks(start: number, pan: number, far = 0) {
-		const pitch = between(0.94, 1.06) * (1 - far * 0.08);
-		const near = 1 - far * 0.82;
-		const wet = 0.7 + far * 1.6;
+	/** The green frog : three rattles, each as its sacs swell (`Frog.ts`) */
+	private croaks(start: number, pan: number) {
+		const own = between(0.94, 1.06);
 		for (let i = 0; i < 3; i++)
-			for (let j = 0; j < 9; j++) {
-				const at = start + 0.06 + i * 0.5 + j * 0.026;
-				const swell = Math.sin(((j + 1) / 10) * Math.PI);
-				this.tone(at, 610 * pitch, 575 * pitch, {
-					level: 0.0085 * swell * near,
-					attack: 0.005,
-					decay: 0.006,
-					pan,
-					wet
-				});
-				this.tone(at, 1290 * pitch, 1220 * pitch, {
-					level: 0.0038 * swell * near,
-					attack: 0.004,
-					decay: 0.005,
-					pan,
-					wet
-				});
-			}
+			this.throat(start + 0.02 + i * 0.5, between(0.25, 0.29), {
+				rate: (open) => (31 + open * 13) * own,
+				rough: 0.12,
+				notes: (open) => [
+					[(560 + open * 70) * own, 75, 1],
+					[(1230 + open * 90) * own, 130, 0.6],
+					[2150 * own, 260, 0.18]
+				],
+				voice: { level: 0.034, pan, wet: 0.35 }
+			});
 	}
 
-	/** The midwife toad : one soft bell. Each its own note, always the same : told by where it sings */
-	private toad(at: number, pan: number, far: number) {
-		const note = 1180 + ((Math.abs(pan) * 1000) % 7) * 46 + (pan > 0 ? 24 : 0);
-		const near = 1 - far * 0.72;
-		this.tone(at, note, note * 0.996, {
-			level: 0.012 * near,
-			attack: 0.02,
-			decay: 0.055,
-			pan,
-			wet: 0.5 + far * 1.3
+	/** A duck's call, its bill opening, then closing (« coin »). `rough` (0..1) : a drake has hardly any voice left */
+	private quack(at: number, pitch: number, level: number, pan: number, rough = 0.25) {
+		const own = pitch * between(0.95, 1.05);
+		this.throat(at, between(0.17, 0.21), {
+			rate: (open) => own * (0.88 + open * 0.16),
+			rough,
+			notes: (open) => [
+				[690 + open * 380, 210, 1],
+				[1560 + open * 320, 280, 0.5],
+				[2650, 420, 0.16]
+			],
+			voice: { level, pan, wet: 0.35 }
 		});
-		this.tone(at, note * 2, note * 1.99, { level: 0.0009 * near, attack: 0.012, decay: 0.035, pan, wet: 0.5 });
 	}
 
-	/** A duck's call : a reed's buzz through its throat, opening then closing (« coin »), a breath of air in it */
-	private quack(at: number, pitch: number, level: number, pan: number, lasts = 0.15) {
-		const own = pitch * between(0.96, 1.05);
-		const reed = this.context.createOscillator();
-		const out = this.voice(at, { level, attack: 0.026, decay: lasts * 0.4, pan, wet: 0.8 });
-		reed.type = 'sawtooth';
-		reed.frequency.setValueAtTime(250 * own, at);
-		reed.frequency.linearRampToValueAtTime(305 * own, at + lasts * 0.3);
-		reed.frequency.exponentialRampToValueAtTime(205 * own, at + lasts * 1.5);
-		// (its throat : two resonances, sliding up from « oi » to « in »)
-		for (const [from, to, q, much] of [
-			[640, 980, 2.2, 1.5],
-			[1500, 1900, 2.6, 0.5]
-		]) {
-			const throat = this.context.createBiquadFilter();
-			const share = this.context.createGain();
-			throat.type = 'bandpass';
-			throat.Q.value = q;
-			throat.frequency.setValueAtTime(from * own, at);
-			throat.frequency.linearRampToValueAtTime(to * own, at + lasts * 0.55);
-			throat.frequency.linearRampToValueAtTime(to * 0.72 * own, at + lasts * 1.5);
-			share.gain.value = much;
-			reed.connect(throat).connect(share).connect(out);
+	/**
+	 * An animal's voice : no steady note but small puffs of air (`rate` a second), none quite like the last (`rough`, 0..1),
+	 * each ringing for an instant in its throat (`notes` : how high, how wide, how much), that opens then closes (0..1..0)
+	 */
+	private throat(
+		at: number,
+		lasts: number,
+		{
+			rate,
+			rough,
+			notes,
+			voice
+		}: {
+			rate: (open: number) => number;
+			rough: number;
+			notes: (open: number) => [note: number, wide: number, much: number][];
+			voice: Omit<Voice, 'decay'>;
 		}
-		reed.start(at);
-		reed.stop(at + lasts * 3);
-		this.grain(at, 'bandpass', 1500 * own, 1.2, { level: level * 0.2, attack: 0.01, decay: lasts * 0.3, pan });
+	) {
+		const { sampleRate } = this.context;
+		const buffer = this.context.createBuffer(1, Math.floor((lasts + 0.03) * sampleRate), sampleRate);
+		const data = buffer.getChannelData(0);
+		for (let t = 0; t < lasts;) {
+			const open = Math.sin((t / lasts) ** 0.75 * Math.PI);
+			const puff = open ** 0.7 * between(1 - rough * 0.7, 1);
+			const from = Math.floor(t * sampleRate);
+			for (const [note, wide, much] of notes(open)) {
+				const rings = Math.min(data.length - from, Math.floor((1.6 / wide) * sampleRate));
+				const phase = rough * Math.random() * 6;
+				for (let i = 0; i < rings; i++) {
+					const s = i / sampleRate;
+					data[from + i] +=
+						puff *
+						much *
+						Math.min(1, s / 0.0005) *
+						Math.exp(-Math.PI * wide * s) *
+						Math.sin(Math.PI * 2 * note * s + phase);
+				}
+			}
+			t += between(1 - rough * 0.3, 1 + rough * 0.3) / rate(open);
+		}
+		// (cut short, its end would click)
+		const tail = Math.floor(0.012 * sampleRate);
+		for (let i = 0; i < tail; i++) data[data.length - 1 - i] *= i / tail;
+		const source = this.context.createBufferSource();
+		source.buffer = buffer;
+		source.connect(this.voice(at, { ...voice, attack: 0.004, decay: 9 }));
+		source.start(at);
 	}
 
 	/** One of the garden's birds, far off in the trees around, one phrase then a long silence */
@@ -676,17 +699,72 @@ export class Soundscape {
 		}
 	}
 
-	/** Fingers through the grass : a few blades brushed, one after the other, none of them struck */
-	private rustle(at: number, pan: number) {
-		const blades = 6 + Math.floor(Math.random() * 4);
-		for (let i = 0; i < blades; i++) {
-			const t = i / blades;
-			this.grain(at + t * 0.26 + between(0, 0.03), 'bandpass', between(2300, 4200), 0.8, {
-				level: between(0.009, 0.02) * Math.sin((0.2 + t * 0.75) * Math.PI),
-				attack: between(0.015, 0.03),
-				decay: between(0.014, 0.03),
-				pan: pan + between(-0.06, 0.06)
-			});
+	/** Air let go under the water : `count` bubbles in `lasts` (s), thick at first, then fewer and smaller */
+	private stream(at: number, lasts: number, count: number, level: number, pan: number) {
+		for (let i = 0; i < count; i++) {
+			const t = Math.random() ** 1.7;
+			this.bubble(
+				at + t * lasts,
+				480 * 4.6 ** Math.random(),
+				level * between(0.2, 1) * (1 - t * 0.75),
+				pan + between(-0.1, 0.1),
+				0.1
+			);
+		}
+	}
+
+	/**
+	 * The otter going under : it slips in, it does not fall. The water parts along its back, closes over it with a gulp or
+	 * two, and the air held in its coat comes up behind it
+	 */
+	private plunge(at: number, pan: number) {
+		this.grain(at, 'bandpass', 720, 0.35, { level: 0.034, attack: 0.16, decay: 0.11, pan, wet: 0.15 });
+		this.grain(at + 0.34, 'bandpass', 1250, 0.35, { level: 0.017, attack: 0.09, decay: 0.12, pan, wet: 0.15 });
+		for (let i = 0; i < 4; i++)
+			this.bubble(at + 0.2 + i * between(0.05, 0.13), between(270, 460), between(0.013, 0.023), pan, 0.06);
+		this.stream(at + 0.12, 1.7, 64, 0.011, pan);
+	}
+
+	/**
+	 * Something going through the grass for `lasts` (s) : one soft stroke that swells and dies away, its tufts giving way
+	 * one into the next (apart from one another, they crackle), a little air over them
+	 */
+	private brush(at: number, lasts: number, level: number, pan: number) {
+		const own = between(0.88, 1.14);
+		[0.7, 1, 0.6].forEach((share, i) =>
+			this.grain(at + lasts * 0.2 * i, 'bandpass', [900, 1350, 1050][i] * own * between(0.94, 1.06), 0.7, {
+				level: level * share * between(0.8, 1),
+				attack: lasts * between(0.2, 0.28),
+				decay: lasts * 0.13,
+				pan: pan + (i - 1) * 0.05
+			})
+		);
+		this.grain(at + lasts * 0.12, 'bandpass', 2500 * own, 0.6, {
+			level: level * 0.28,
+			attack: lasts * 0.3,
+			decay: lasts * 0.12,
+			pan
+		});
+	}
+
+	/** One breath through a small wet nose (`note` : how high) */
+	private sniff(at: number, note: number, level: number, lasts: number, pan: number) {
+		this.grain(at, 'bandpass', note, 1.6, { level, attack: lasts * 0.45, decay: lasts * 0.3, pan, wet: 0.08 });
+		this.grain(at, 'bandpass', note * 2.3, 1.2, {
+			level: level * 0.3,
+			attack: lasts * 0.4,
+			decay: lasts * 0.2,
+			pan
+		});
+	}
+
+	/** Its nose at work : quick breaths, in and out, by twos and threes, a rest between */
+	private sniffs(start: number, pitch: number, level: number, pan: number) {
+		let at = start + 0.1;
+		for (let i = 0; i < 6 + Math.floor(Math.random() * 3); i++) {
+			const own = (i % 2 ? 860 : 1180) * pitch * between(0.94, 1.06);
+			this.sniff(at, own, level * between(0.6, 1), 0.055 / pitch, pan);
+			at += between(0.13, 0.17) / pitch + (Math.random() < 0.28 ? between(0.18, 0.34) : 0);
 		}
 	}
 

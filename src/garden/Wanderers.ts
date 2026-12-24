@@ -186,7 +186,7 @@ export class Wanderers {
 			this.does === 'goes' &&
 			Math.abs(last.x - focus.x) > reachAside(camera, focus, Math.abs(seen.y) > 1 ? 0 : seen.y) + last.size;
 		if (gone || Math.abs(seen.y) > 1.5) return this.leave();
-		this.critters.stand(this.party, dt, time);
+		this.critters.stand(this.party, dt, time, camera);
 	}
 
 	private come(night: boolean, snowing: boolean, focus: Vector3, camera: PerspectiveCamera) {

@@ -51,6 +51,7 @@ import { asked, feast, hasButterflies, isChristmas, lucky } from '#utils/secrets
 
 import { cue } from '../sound/cues';
 import { type Around, type Box, Dance } from './Dance';
+import { PATH } from './config';
 import { createEgg, eggNormal, eggPaint } from './eggs';
 import {
 	type Float,
@@ -379,16 +380,43 @@ class LawnEggs {
 	}
 }
 
+const _v = new Vector3();
+const _ahead = new Vector3();
+
 const CLOUD = 44;
+/** How long each takes to cross the screen (s), how far past its edges it comes and goes (1 : the edge itself) */
+const CROSSES = [5.5, 8.5] as const;
+const PAST = 1.25;
+/** How much nearer to the eye than the print held up to it (units ; farther before it, they would be out of focus) */
+const BEFORE = 0.35;
+/** They set off within so long, and from then on those gone out of sight do not come back (s) */
+const SETS_OFF = 5;
+const LASTS = 14;
 const KINDS = [0, 1, 2, 3, 6];
 
-/** On the great days, a cloud of butterflies rises out of the lawn, turns round the print and is gone */
+/**
+ * On the great days, a cloud of butterflies takes flight : in from under the screen, up over all of it, out by its top.
+ * They fly over the lawn, not over the screen : the page scrolled, they go by with the grass, and those it leaves behind
+ * come in again by its other edge, unseen (tied to the screen, they slid along with it, as if on a pane of glass)
+ */
 class Butterflies {
 	public readonly mesh: Mesh;
 	private readonly geometry = new InstancedBufferGeometry();
 	private readonly at = new InstancedBufferAttribute(new Float32Array(CLOUD * 4), 4);
 	private readonly way = new InstancedBufferAttribute(new Float32Array(CLOUD * 4), 4);
-	private readonly flies = Array.from({ length: CLOUD }, (_, i) => ({ seed: Math.random() * 100, late: Math.random() * 2.6, high: Math.random(), kind: KINDS[i % KINDS.length], last: new Vector3(), heading: 0 }));
+	private readonly flies = Array.from({ length: CLOUD }, (_, i) => ({
+		seed: Math.random() * 100,
+		late: Math.random() ** 1.4 * SETS_OFF,
+		lasts: between(...CROSSES),
+		high: Math.random(),
+		kind: KINDS[i % KINDS.length],
+		lane: ((i + Math.random()) / CLOUD) * 2 - 1,
+		/** Before it sets off, in the air (since when, s), gone for good */
+		state: 'waits' as 'waits' | 'flies' | 'gone',
+		age: 0,
+		x: 0,
+		z: 0
+	}));
 	private clock = -1.5;
 
 	constructor() {
@@ -425,7 +453,9 @@ class Butterflies {
 		const world = at.xyz.add(vec3(pitched.x.mul(hc).add(pitched.z.mul(hs)), pitched.y, pitched.z.mul(hc).sub(pitched.x.mul(hs))).mul(at.w)) as Vec3;
 		const material = new NodeMaterial();
 		material.side = DoubleSide;
-		material.positionNode = world;
+		// (never behind a print, even the one held up over the lawn : drawn nearer along the eye's ray, and as much smaller,
+		// each stays exactly where it is on the screen)
+		material.positionNode = mix(cameraPosition, world, way.w);
 		const vIn = varying(attribute('inCell', 'vec2')) as Vec2;
 		const vCell = varying(mix(float(8), way.y, abs(side))) as Float;
 		material.fragmentNode = Fn(() => {
@@ -445,31 +475,49 @@ class Butterflies {
 		this.mesh.visible = false;
 	}
 
-	public update({ delta, time, open, focus }: Moment) {
+	public update({ delta, time, open, camera, focus }: Moment) {
 		if (!open && this.clock < 0) return;
 		this.clock += delta;
-		const lasts = 17;
-		this.mesh.visible = this.clock > 0 && this.clock < lasts + 3;
+		this.mesh.visible = this.clock > 0 && this.flies.some(({ state }) => state !== 'gone');
 		if (!this.mesh.visible) return;
+		/** What lies at (across, up) of the screen, `y` high over the lawn */
+		const over = (across: number, up: number, y: number) => {
+			_v.set(across, up, 0.5).unproject(camera).sub(camera.position);
+			return _v.multiplyScalar((y - camera.position.y) / _v.y).add(camera.position);
+		};
+		const near = camera.position.distanceTo(focus) - PATH.rest - PATH.lift - BEFORE;
+		camera.getWorldDirection(_ahead);
 		this.flies.forEach((fly, i) => {
-			const t = (this.clock - fly.late) / lasts;
-			const rise = ease(t / 0.22);
-			const gone = ease((t - 0.62) / 0.3);
-			const angle = fly.seed + t * (7 + (fly.seed % 1) * 4);
-			// (up in a whirl, wide round the print, then away over the top of the screen)
-			const wide = 0.35 + rise * (0.75 + fly.high * 0.75) + gone * 2.2;
-			const x = focus.x + Math.cos(angle) * wide * 1.25 + Math.sin(time * 1.9 + fly.seed) * 0.12;
-			const z = focus.z + Math.sin(angle) * wide * 0.8 + 0.5 * (1 - rise) + Math.cos(time * 1.6 + fly.seed * 2) * 0.1 - gone * 2.6;
-			const y = LAWN + rise * (0.28 + fly.high * 0.95) + gone * 1.4 + Math.sin(time * 3.1 + fly.seed * 3) * 0.05;
-			const moved = Math.hypot(x - fly.last.x, z - fly.last.z);
-			if (moved > 1e-5) {
-				const want = Math.atan2(x - fly.last.x, z - fly.last.z);
-				fly.heading += Math.atan2(Math.sin(want - fly.heading), Math.cos(want - fly.heading)) * (1 - Math.exp(-delta * 7));
+			const { seed, high } = fly;
+			const height = () => LAWN + 0.2 + high * 0.35 + ease(fly.age / 7) * (0.3 + high * 0.5) + Math.sin(time * 3.1 + seed * 3) * 0.04;
+			/** In by an edge of the screen, just out of sight, on a way of its own */
+			const comesIn = (edge: 1 | -1, lane: number) => {
+				fly.lane = lane;
+				fly.age = edge < 0 ? 0 : between(2, 7);
+				({ x: fly.x, z: fly.z } = over(lane, edge * PAST * 0.999, height()));
+			};
+			if (fly.state === 'waits' && this.clock > fly.late) {
+				fly.state = 'flies';
+				comesIn(-1, fly.lane);
 			}
-			fly.last.set(x, y, z);
-			const size = (0.105 + (fly.seed % 0.05)) * ease(t / 0.05) * (1 - ease((t - 0.94) / 0.06));
-			this.at.setXYZW(i, x, y, z, Math.max(0, size));
-			this.way.setXYZW(i, fly.heading, fly.kind, fly.seed % 1, 0);
+			if (fly.state !== 'flies') return void this.at.setXYZW(i, 0, 0, 0, 0);
+			fly.age += delta;
+			const top = over(0, PAST, height()).z;
+			const long = over(0, -PAST, height()).z - top;
+			// (swaying on its own way, in little rushes, never in a straight line)
+			const aside = Math.cos(time * (1.1 + (seed % 1) * 0.9) + seed) * (0.14 + high * 0.16) + fly.lane * 0.05;
+			const ahead = (-long / fly.lasts) * (1 + Math.sin(time * 1.7 + seed * 3) * 0.35);
+			fly.x += aside * delta;
+			fly.z += ahead * delta;
+			// (out of sight, by its own wings or by the page's scroll : in again by the other edge)
+			const along = (fly.z - top) / long;
+			if (along < 0 || along > 1.02) {
+				if (this.clock > LASTS) fly.state = 'gone';
+				comesIn(along < 0 ? -1 : 1, between(-1, 1));
+			}
+			this.at.setXYZW(i, fly.x, height(), fly.z, 0.105 + (seed % 0.05));
+			const far = _v.set(fly.x, height(), fly.z).sub(camera.position).dot(_ahead);
+			this.way.setXYZW(i, Math.atan2(aside, ahead), fly.kind, seed % 1, Math.min(1, near / far));
 		});
 		this.at.needsUpdate = this.way.needsUpdate = true;
 	}
@@ -479,8 +527,6 @@ class Butterflies {
 		(this.mesh.material as NodeMaterial).dispose();
 	}
 }
-
-const _v = new Vector3();
 
 type Secret = { mesh: Mesh; update: (moment: Moment) => void; dispose: () => void };
 
@@ -535,7 +581,7 @@ export class GardenSecrets {
 		if (this.wanderers.press(x, z, camera, this.focus)) return true;
 		if (this.robin?.press(x, z, this.focus, camera)) return true;
 		if (!this.clover?.press(x, z, camera)) return false;
-		cue('found', (left / innerWidth) * 2 - 1);
+		cue('found', left);
 		$find.set({ what: 'clover', x: left, y: top, prints: this.boxes() });
 		return true;
 	}

@@ -518,7 +518,10 @@ export class Frog {
 			// Afloat : its eyes out, its legs hanging, drifting to a stop
 			const rising = ease(this.clock / 1.1);
 			wantY = -0.09 + (AFLOAT * SIZE + 0.09) * rising + Math.sin(around.time * 1.3) * 0.0012;
-			if (this.clock > 0.9 && this.clock - dt <= 0.9) ripples.push(this.x + Math.sin(this.heading) * 0.02, this.z + Math.cos(this.heading) * 0.02, 0.02, 0.0024);
+			if (this.clock > 0.9 && this.clock - dt <= 0.9) {
+				ripples.push(this.x + Math.sin(this.heading) * 0.02, this.z + Math.cos(this.heading) * 0.02, 0.02, 0.0024);
+				if (!view.outside(this.x, this.z)) cue('sip', view.across(this.x, this.z));
+			}
 			this.speed *= Math.exp(-dt * 2);
 			this.x += Math.sin(this.heading) * this.speed * dt;
 			this.z += Math.cos(this.heading) * this.speed * dt;
@@ -540,6 +543,7 @@ export class Frog {
 				if (pad) {
 					this.leapTo(pad[0], pad[3] + 0.005, pad[1], pad);
 					ripples.push(this.x, this.z, 0.035, -0.004);
+					cue('leap', view.across(this.x, this.z));
 				} else {
 					const far = this.padNear(around, this.x, this.z, 2);
 					const a = far ? Math.atan2(far[0] - this.x, far[1] - this.z) : Math.random() * Math.PI * 2;
@@ -566,7 +570,8 @@ export class Frog {
 		let sac = 0;
 		if (this.croak < 0) {
 			const t = -this.croak;
-			if (still && t <= dt) cue('croak', view.across(this.x, this.z));
+			// (only seen : a voice from nowhere is but confusing)
+			if (still && t <= dt && !view.outside(this.x, this.z)) cue('croak', view.across(this.x, this.z));
 			sac = still && t < 1.5 ? Math.max(0, Math.sin(t * Math.PI * 4) * 0.35 + 0.65) * ease(t * 8) * (1 - ease((t - 1.25) * 4)) : 0;
 			if (this.state === 'floating' && sac > 0.6 && Math.random() < dt * 8) ripples.push(this.x, this.z, 0.03, 0.0008);
 			if (t > 1.5) this.croak = between(...LIFE.croak);
