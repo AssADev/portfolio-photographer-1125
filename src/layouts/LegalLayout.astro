@@ -67,6 +67,9 @@ const heading = title.replace(/ (\S+)$/, ' <em>$1</em>');
 		padding: clamp(88px, 17vh, 190px) var(--gutter) calc(var(--header-height) + var(--gutter) * 2 + 48px);
 		color: $ink;
 
+		// (never left so, were its script not to come : `BaseLayout`)
+		animation: show-app 0s 6s forwards;
+
 		// (its lines ready to come : `legalPassage`)
 		&:global(.is-here) {
 			visibility: visible;
