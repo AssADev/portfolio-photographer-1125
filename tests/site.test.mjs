@@ -53,17 +53,17 @@ test('a page that does not exist says so, the old list of services leads to the 
 	assert.equal(new URL(services.headers.get('location'), SITE).pathname, '/');
 });
 
-test('the legal pages, in both languages, each one leading to the other', async () => {
+test('the legal pages, in both languages', async () => {
 	for (const [path, title] of [
-		['/legal-notice', 'Mentions légales'],
+		['/legal-notice', 'Mentions <em>légales</em>'],
 		['/privacy', 'Confidentialité'],
-		['/en/legal-notice', 'Legal notice'],
+		['/en/legal-notice', 'Legal <em>notice</em>'],
 		['/en/privacy', 'Privacy']
 	]) {
 		const response = await get(path);
 		const html = await response.text();
 		assert.equal(response.status, 200, path);
-		assert.match(html, new RegExp(`<h1[^>]*aria-label="${title}"`), path);
+		assert.match(html, new RegExp(`<h1[^>]*>${title.replace('<em>', '<em[^>]*>')}</h1>`), path);
 		assert.ok(html.includes(path.startsWith('/en') ? path.slice(3) : `/en${path}`), path);
 		assert.ok(!html.includes('{email}'), path);
 	}

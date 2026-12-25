@@ -127,11 +127,16 @@ export const writeOn = (timeline: gsap.core.Timeline, root: HTMLElement, at: num
 	return ready.split;
 };
 
-/** The same words going : their lines go on rising, each behind its own head */
-export const clearWords = (timeline: gsap.core.Timeline, words: ArrayLike<Element>, at: number) => {
-	const split = splitLines(words);
+/** The same words going (or their lines, told apart already) : they go on rising, each behind its own head */
+export const clearWords = (
+	timeline: gsap.core.Timeline,
+	words: ArrayLike<Element> | SplitText,
+	at: number,
+	motion: gsap.TweenVars = TURNING
+) => {
+	const split = words instanceof SplitText ? words : splitLines(words);
 	know(split.lines);
 	gsap.set(split.lines, { transformOrigin });
-	timeline.to(split.lines, { yPercent: -AWAY, rotation: -TURNED, ...TURNING }, at);
+	timeline.to(split.lines, { yPercent: -AWAY, rotation: -TURNED, overwrite: true, ...motion }, at);
 	return split;
 };

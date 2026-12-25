@@ -1,6 +1,7 @@
 import type { TransitionBeforePreparationEvent } from 'astro:transitions/client';
 
 import { reducedMotion } from '#utils/device.ts';
+import { holdSwap } from '#utils/holdSwap.ts';
 import { sheetsIn, sheetsUp } from '#utils/sheets.ts';
 
 import { $garden } from '#stores/garden.ts';
@@ -23,11 +24,7 @@ export const startPlainPassages = () => {
 	document.addEventListener('astro:before-preparation', (event: TransitionBeforePreparationEvent) => {
 		const page = plainPage() ?? errorPage();
 		if (!page) return;
-		const gone = sheetsUp(page);
-		const load = event.loader;
-		event.loader = async () => {
-			await Promise.all([gone, load()]);
-		};
+		holdSwap(event, sheetsUp(page));
 	});
 	document.addEventListener('astro:after-swap', () => sheetsIn(plainPage()));
 };

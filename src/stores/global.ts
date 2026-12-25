@@ -26,3 +26,17 @@ export const $global = map<GlobalStore>({
 	booking: undefined,
 	isSiteLoaded: false
 });
+
+/** Runs once the loader has gone (at once if it has already) ; returns what gives it up */
+export const onceSiteLoaded = (run: () => void) => {
+	if ($global.get().isSiteLoaded) {
+		run();
+		return;
+	}
+	const unwait = $global.listen(({ isSiteLoaded }) => {
+		if (!isSiteLoaded) return;
+		unwait();
+		run();
+	});
+	return unwait;
+};

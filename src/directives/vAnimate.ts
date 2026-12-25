@@ -3,7 +3,7 @@ import type { Directive } from 'vue';
 
 import { type AnimationOptions, animations, killSplits } from '#utils/Animations.ts';
 
-import { $global } from '#stores/global.ts';
+import { onceSiteLoaded } from '#stores/global.ts';
 
 type AnimateElement = HTMLElement & { _gsapAnim?: gsap.core.Animation; _unwait?: () => void };
 type Animate = { type: string; options?: AnimationOptions };
@@ -15,12 +15,7 @@ const vAnimate: Directive<AnimateElement, Animate> = {
 			el._gsapAnim = animations[type](el, options);
 			el.removeAttribute('data-v-animate');
 		};
-		if ($global.get().isSiteLoaded) return play();
-		el._unwait = $global.listen(({ isSiteLoaded }) => {
-			if (!isSiteLoaded) return;
-			el._unwait?.();
-			play();
-		});
+		el._unwait = onceSiteLoaded(play);
 	},
 	unmounted(el) {
 		el._unwait?.();

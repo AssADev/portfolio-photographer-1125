@@ -2,12 +2,9 @@
 import type { ISbStoryData } from '@storyblok/astro';
 
 import { setState } from '#utils/astro-state.ts';
-import { pagePath } from '#utils/homePath.ts';
 import { t } from '#utils/i18n.ts';
 import { type LegalPage, UPDATED, legal } from '#utils/legal.ts';
 import { typeset } from '#utils/typeset.ts';
-
-import Icon from '#components/utils/Icon.vue';
 
 import type { PageContentTypes } from '#types/utils.ts';
 
@@ -36,70 +33,64 @@ const said = (text: string) => (language === 'fr' ? typeset(text) : text).replac
 const updated = new Date(UPDATED).toLocaleDateString(language, { dateStyle: 'long' });
 
 // (its last word in italics, as the titles of the pond)
-const words = title.split(' ');
-const other = (Object.keys(legal[language]) as LegalPage[]).find((key) => key !== page)!;
+const heading = title.replace(/ (\S+)$/, ' <em>$1</em>');
 ---
 
 <BaseLayout language={language} story={story} noindex>
 	<article class="legal">
-		<h1 aria-label={title}>
-			{words.map((word, index) => (
-				<span class="legal-word" aria-hidden="true">
-					<span class:list={{ 'is-em': index > 0 }} style={`--rank: ${index}`}>
-						{word}
-					</span>
-				</span>
-			))}
-		</h1>
-		{sections.map((section, index) => (
-			<section style={`--rank: ${index}`}>
-				<h2>{section.title}</h2>
+		<h1 data-written set:html={heading} />
+		{sections.map((section) => (
+			<section data-rule>
+				<h2 data-written>{section.title}</h2>
 				<div class="legal-text">
 					{section.text.map((text) => (
-						<p set:html={said(text)} />
+						<p data-written set:html={said(text)} />
 					))}
 				</div>
 			</section>
 		))}
-		<footer style={`--rank: ${sections.length}`}>
-			<p>{t('legalUpdated', { date: updated }, language)}</p>
-			<a href={pagePath(other, language)}>
-				<Icon name="square-small" />
-				<span>{legal[language][other].title}</span>
-			</a>
+		<footer data-rule>
+			<p data-written>{t('legalUpdated', { date: updated }, language)}</p>
 		</footer>
 	</article>
 </BaseLayout>
 
+<script>
+	import { startLegalPassages } from '#utils/legalPassage.ts';
+
+	startLegalPassages();
+</script>
+
 <style lang="scss">
 	.legal {
+		visibility: hidden;
 		padding: clamp(88px, 17vh, 190px) var(--gutter) calc(var(--header-height) + var(--gutter) * 2 + 48px);
 		color: $ink;
+
+		// (its lines ready to come : `legalPassage`)
+		&:global(.is-here) {
+			visibility: visible;
+		}
+
+		@media (scripting: none) {
+			visibility: visible;
+		}
 	}
 
 	h1 {
 		@include romie(400, none, -0.03em);
 
-		display: flex;
-		flex-wrap: wrap;
-		column-gap: 0.22em;
 		margin-bottom: clamp(56px, 8vw, 128px);
 		font-size: clamp(48px, 11.6vw, 230px);
-		line-height: 0.94;
-	}
+		line-height: 1;
 
-	// (its letters' tails and accents are not cut by what hides them as they rise)
-	.legal-word {
-		padding: 0.16em 0.06em 0.36em;
-		margin: -0.16em -0.06em -0.36em;
-		overflow: hidden;
-
-		span {
-			display: block;
+		:global(em) {
+			font-style: italic;
 		}
 
-		.is-em {
-			font-style: italic;
+		// (so large, its letters' tails go lower than the others')
+		:global(.pond-words-mask) {
+			clip-path: inset(-0.14em -0.1em -0.34em);
 		}
 	}
 
@@ -122,7 +113,6 @@ const other = (Object.keys(legal[language]) as LegalPage[]).find((key) => key !=
 
 		font-size: clamp(26px, 2.5vw, 44px);
 		line-height: 1.1;
-		text-wrap: balance;
 	}
 
 	.legal-text {
@@ -134,7 +124,6 @@ const other = (Object.keys(legal[language]) as LegalPage[]).find((key) => key !=
 			font-size: clamp(16px, 1.25vw, 20px);
 			line-height: 1.55;
 			color: rgba($ink, 0.82);
-			text-wrap: pretty;
 
 			& + p {
 				margin-top: 1em;
@@ -157,79 +146,6 @@ const other = (Object.keys(legal[language]) as LegalPage[]).find((key) => key !=
 			@include roobert-14;
 
 			color: rgba($ink, 0.72);
-		}
-
-		a {
-			@include a11y-focus(-8px);
-			@include romie(400, none, -0.02em);
-
-			position: relative;
-			display: flex;
-			align-items: center;
-			justify-self: start;
-			font-size: clamp(34px, 4.4vw, 80px);
-			font-style: italic;
-			line-height: 1.1;
-
-			span {
-				transition: transform 0.6s $power4Out;
-			}
-
-			:global(svg) {
-				position: absolute;
-				left: 0;
-				width: 0.14em;
-				height: 0.14em;
-				transform: scale(0) rotate(90deg);
-				transition: transform 0.4s $power2Out;
-			}
-
-			@include hover {
-				span {
-					transform: translate3d(0.32em, 0, 0);
-				}
-
-				:global(svg) {
-					transform: none;
-				}
-			}
-		}
-	}
-
-	// Once the loader has gone : the title rises, the lines are drawn, the texts come after them
-	:global(html:not(.is-site-loading)) .legal {
-		@media (prefers-reduced-motion: no-preference) {
-			.legal-word span {
-				animation: legal-rise 1.2s $power4Out calc(0.1s + var(--rank) * 0.09s) backwards;
-			}
-
-			section,
-			footer {
-				animation: legal-draw 1.4s $power4Out calc(0.35s + var(--rank) * 0.09s) backwards;
-
-				& > * {
-					animation: legal-show 0.9s $power2Out calc(0.5s + var(--rank) * 0.09s) backwards;
-				}
-			}
-		}
-	}
-
-	@keyframes legal-rise {
-		from {
-			transform: translate3d(0, 115%, 0);
-		}
-	}
-
-	@keyframes legal-draw {
-		from {
-			--drawn: 0;
-		}
-	}
-
-	@keyframes legal-show {
-		from {
-			opacity: 0;
-			transform: translate3d(0, 14px, 0);
 		}
 	}
 </style>
