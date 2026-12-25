@@ -22,7 +22,7 @@ export const legal: Record<string, Record<LegalPage, LegalText>> = {
 				{
 					title: 'Éditeur du site',
 					text: [
-						'Ce site est édité par Téo Gravel, personne physique, également responsable de la publication.',
+						'Ce site est édité par Téo Gravel, personne physique, également directeur de la publication.',
 						'Contact : {email}'
 					]
 				},
@@ -72,7 +72,8 @@ export const legal: Record<string, Record<LegalPage, LegalText>> = {
 					title: 'Qui les reçoit',
 					text: [
 						'Téo Gravel, et le service qui achemine les messages : Web3Forms (Web3Creative), établi en Inde et dont les serveurs se trouvent notamment aux États-Unis. Il peut aussi enregistrer votre adresse IP, votre navigateur, l’heure et la page d’envoi. Par défaut, il efface ces données au bout de trois ans.',
-						'Si vous préférez ne pas passer par ce service, écrivez directement à {email}'
+						'Hostinger, qui héberge la boîte e-mail de Téo Gravel, où arrivent tous les messages.',
+						'Si vous préférez ne pas passer par Web3Forms, écrivez directement à {email}'
 					]
 				},
 				{
@@ -85,7 +86,7 @@ export const legal: Record<string, Record<LegalPage, LegalText>> = {
 				{
 					title: 'Vos droits',
 					text: [
-						'Vous pouvez demander à consulter, corriger, recevoir ou effacer vos informations, ou vous opposer à leur utilisation, en écrivant à {email}. Une réponse vous est donnée dans un délai d’un mois.',
+						'Vous pouvez demander à consulter, corriger, recevoir ou effacer vos informations, ou vous opposer à leur utilisation, en écrivant à {email}. Vous pouvez aussi demander à en limiter l’utilisation, le temps de régler une question par exemple, et retirer à tout moment un accord que vous avez donné, comme celui de publier votre témoignage. Une réponse vous est donnée dans un délai d’un mois.',
 						'Si cette réponse ne vous convient pas, vous pouvez adresser une réclamation à la <a href="https://www.cnil.fr/fr/plaintes" target="_blank" rel="noopener noreferrer">CNIL</a>.'
 					]
 				}
@@ -151,7 +152,8 @@ export const legal: Record<string, Record<LegalPage, LegalText>> = {
 					title: 'Who receives it',
 					text: [
 						'Téo Gravel, and the service that delivers the messages: Web3Forms (Web3Creative), based in India, with servers in the United States among other places. It may also record your IP address, your browser, the time and the page the form was sent from. By default, it deletes this data after three years.',
-						'If you would rather not use this service, write directly to {email}'
+						'Hostinger, which hosts Téo Gravel’s mailbox, where all the messages arrive.',
+						'If you would rather not use Web3Forms, write directly to {email}'
 					]
 				},
 				{
@@ -164,7 +166,7 @@ export const legal: Record<string, Record<LegalPage, LegalText>> = {
 				{
 					title: 'Your rights',
 					text: [
-						'You can ask to see, correct, receive or erase your information, or object to its use, by writing to {email}. You will get an answer within one month.',
+						'You can ask to see, correct, receive or erase your information, or object to its use, by writing to {email}. You can also ask for its use to be restricted, while a question is being settled for instance, and withdraw at any time a consent you have given, such as the one to publish your testimonial. You will get an answer within one month.',
 						'If that answer does not suit you, you can file a complaint with the French data protection authority, the <a href="https://www.cnil.fr/en/complaints" target="_blank" rel="noopener noreferrer">CNIL</a>.'
 					]
 				}
