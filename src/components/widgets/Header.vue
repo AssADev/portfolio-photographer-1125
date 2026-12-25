@@ -25,6 +25,7 @@ import { useRouter } from '#composables/useRouter.ts';
 import { useTrap } from '#composables/useTrap.ts';
 import { $garden } from '#stores/garden.ts';
 import { $global } from '#stores/global.ts';
+import { $pondOpening } from '#stores/pond.ts';
 
 // Props :
 const { siteConfig, menuServices, language, languageAlternates } = defineProps<{
@@ -51,6 +52,7 @@ const { location } = useRouter();
 
 const globalStore = useStore($global);
 const garden = useStore($garden);
+const pondOpening = useStore($pondOpening);
 
 const contactFormId = useVModel($global, 'contactFormId');
 const isContactToggled = useVModel($global, 'isContactToggled');
@@ -72,6 +74,8 @@ const hydrated = ref(false);
 const came = ref(false);
 const away = computed(() => {
 	if (!hydrated.value || came.value) return false;
+	// (nor before the pond opens)
+	if (pondOpening.value) return true;
 	const { status, visible, grown, meadow, items, backdrop } = garden.value;
 	if (status !== 'ready' || isContactToggled.value || isMenuToggled.value) return false;
 	return meadow || (((visible && !!items?.length) || backdrop) && !grown);

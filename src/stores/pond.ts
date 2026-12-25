@@ -26,6 +26,12 @@ export const $waterRest = atom<{ left: number; top: number; width: number; heigh
 /** Something is laid on the water : its box on screen (CSS px), the rings leave from its edges */
 export const $waterLanding = atom<{ left: number; top: number; width: number; height: number } | null>(null);
 
+/**
+ * The site's first page is one of the pond's, and it has not started opening for good yet : the site's buttons wait
+ * for it (as they do for the lawn)
+ */
+export const $pondOpening = atom(false);
+
 /** The pond stays under the page left, withdrawing from the middle as the lawn spreads there (`$lawnCircle`) */
 export const $pondWithdraws = atom(false);
 

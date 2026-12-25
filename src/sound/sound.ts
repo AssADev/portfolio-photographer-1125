@@ -62,6 +62,8 @@ const answer = (name: Cue, x?: number) => {
 	scape?.play(name, x === undefined ? 0 : (x / innerWidth) * 2 - 1);
 };
 
+/** How long after the loader it is made ready (ms) : its first page has come in */
+const ONCE_IN = 4500;
 /** A gesture let it play once */
 let asked = false;
 const open = () => {
@@ -183,7 +185,12 @@ export const startSound = () => {
 	listenToTheInterface();
 	// (there before the first gesture, silent : it answers that one too, and made only then it held the page for a tenth of
 	// a second, right on the visitor's first click)
-	setTimeout(() => onceQuiet(() => void make().catch(() => (making = null)), 4000), 8000);
+	// (a while after the loader has gone : that same tenth of a second would be seen on the first page coming in)
+	const unwait = $global.subscribe(({ isSiteLoaded }) => {
+		if (!isSiteLoaded) return;
+		queueMicrotask(() => unwait());
+		setTimeout(() => onceQuiet(() => void make().catch(() => (making = null)), 4000), ONCE_IN);
+	});
 
 	const leave = () => {
 		away = true;

@@ -197,6 +197,8 @@ const LAWN_LIFE = 16;
 const SPREAD_DURATION = 4.2;
 /** It covers nearly all the screen by then, slowing to its edges */
 const GROWN_AT = 0.5;
+/** The home opening from its first print : a little sooner, the site's buttons came late */
+const GROWN_AT_HOME = 0.4;
 /** It covers the middle of the screen by then, round the print it spreads from : what is written there may come */
 const ROOTED_AT = 0.2;
 const LEAF_FALL = 34;
@@ -611,7 +613,7 @@ export class Garden {
 			this.tweens.spread = Math.max(this.tweens.spread, this.frontEdge());
 			gsap.to(this.tweens, { spread: SPREAD.full, duration: SPREAD_DURATION, ease: 'power2.out' });
 			gsap.to(this.tweens, { vignette: 1, duration: SPREAD_DURATION, ease: 'sine.inOut' });
-			this.growIn(SPREAD_DURATION);
+			this.growIn(SPREAD_DURATION, GROWN_AT_HOME);
 		});
 	}
 
@@ -623,9 +625,9 @@ export class Garden {
 		this.setRooted(false);
 	}
 
-	private growIn(duration: number) {
+	private growIn(duration: number, grownAt = GROWN_AT) {
 		this.grownCall?.kill();
-		this.grownCall = gsap.delayedCall(duration * GROWN_AT, () => this.setGrown(true));
+		this.grownCall = gsap.delayedCall(duration * grownAt, () => this.setGrown(true));
 		this.rootedCall?.kill();
 		this.rootedCall = gsap.delayedCall(duration * ROOTED_AT, () => this.setRooted(true));
 	}

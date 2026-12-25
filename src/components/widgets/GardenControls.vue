@@ -9,6 +9,7 @@ import { isOnLawn, isOnPond, isProjectUrl } from '#utils/homePath.ts';
 import { resized } from '#utils/storyblokImage.ts';
 
 import { $garden, setGardenSeason } from '#stores/garden.ts';
+import { $pondOpening } from '#stores/pond.ts';
 
 import { $eclipsed, endEclipse, pressSky } from '../../garden/eclipse';
 import { SEASONS, type Season, seasonOf } from '../../garden/seasons';
@@ -19,6 +20,7 @@ import { SEASONS, type Season, seasonOf } from '../../garden/seasons';
  */
 const garden = useStore($garden);
 const eclipsed = useStore($eclipsed);
+const pondOpening = useStore($pondOpening);
 const hydrated = ref(false);
 onMounted(() => (hydrated.value = true));
 const listed = computed(() => (hydrated.value ? garden.value.items || [] : []));
@@ -28,7 +30,8 @@ watch(listed, (next) => next.length && (items.value = next), { immediate: true }
 const pond = computed(() => hydrated.value && garden.value.pond);
 const there = computed(
 	() =>
-		pond.value ||
+		// (once the pond opens)
+		(pond.value && !pondOpening.value) ||
 		(!!listed.value.length &&
 			garden.value.status === 'ready' &&
 			garden.value.opened &&

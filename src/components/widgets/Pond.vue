@@ -12,7 +12,7 @@ import { onceQuiet, whenQuiet } from '#utils/stillness.ts';
 
 import { $garden, $lawnCircle, type LawnCircle } from '#stores/garden.ts';
 import { $global } from '#stores/global.ts';
-import { $pondStatus, $pondWithdraws, $waterLanding, $waterRest, $waterTitle } from '#stores/pond.ts';
+import { $pondOpening, $pondStatus, $pondWithdraws, $waterLanding, $waterRest, $waterTitle } from '#stores/pond.ts';
 import { $seamless } from '#stores/transit.ts';
 
 import { awaitGPU, isLaboured, isShaken, isWithheld, probeGPU, recoverGPU, settleForWebGL } from '../../garden/gpu';
@@ -340,10 +340,37 @@ const OPEN_DURATION = 4.2;
 /** How long it takes to withdraw so (s) */
 const RECEDE_DURATION = 2.4;
 const opening = { front: 0 };
+/** How long after it starts opening the site's buttons come (s) : its page's first prints there, the water nearly out to them */
+const BUTTONS_AFTER = 1.8;
+/** How long they wait for it at most, the loader gone (ms) */
+const BUTTONS_WAIT = 9000;
+let unwaitButtons: (() => void) | undefined;
+/** The site's first page is its own : the buttons come as it opens, or once it is known not to be had */
+const keepButtons = () => {
+	if (!wanted() || reducedMotion()) return;
+	$pondOpening.set(true);
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const stops = [
+		$pondOpening.listen((waiting) => !waiting && unwaitButtons?.()),
+		$pondStatus.subscribe((now) => ['unsupported', 'lost'].includes(now) && $pondOpening.set(false)),
+		$global.subscribe(({ isSiteLoaded }) => {
+			if (isSiteLoaded) timer ??= setTimeout(() => $pondOpening.set(false), BUTTONS_WAIT);
+		})
+	];
+	unwaitButtons = () => {
+		clearTimeout(timer);
+		stops.forEach((stop) => stop());
+		unwaitButtons = undefined;
+	};
+	if (!$pondOpening.get()) unwaitButtons();
+};
+// (left before that)
+watch(phase, (next) => next !== 'plain' && $pondOpening.set(false));
 
 /** On its own (no lawn withdrawing for it) : it opens from the middle in its ragged round, out past the corners */
 const openRound = (created: Pond) => {
 	if (reducedMotion()) return created.shore(0);
+	gsap.delayedCall(BUTTONS_AFTER, () => $pondOpening.set(false));
 	drawRound(created, 1, { duration: OPEN_DURATION, ease: 'power2.out', onComplete: () => created.shore(0) });
 };
 const drawRound = (created: Pond, mode: 1 | -1, options: gsap.TweenVars) => {
@@ -395,6 +422,7 @@ const isThere = () => ['plain', 'shown', 'arriving'].includes(phase.value);
 const onPage = async () => {
 	onWater.value = wanted();
 	if (!wanted()) {
+		$pondOpening.set(false);
 		if (active() && phase.value !== 'leaving' && phase.value !== 'receding') recede();
 		return;
 	}
@@ -526,10 +554,12 @@ onMounted(() => {
 	unlistenSeamless = $seamless.listen((now) => {
 		if (phase.value === 'arriving' && now !== 'pond') settle('shown');
 	});
+	keepButtons();
 	void onPage();
 });
 
 onBeforeUnmount(() => {
+	$pondOpening.set(false);
 	$garden.setKey('pond', false);
 	clearTimeout(giveUp);
 	clearTimeout(missing);
