@@ -69,6 +69,14 @@ export const QUALITY_SETTINGS = {
 	light: { ...TIERS.light, ...TUNING }
 } as const;
 
+/**
+ * Over its tier's, where the GPU is small (`isSmallGPU` : an average phone, a PC with only its processor's own chip). Its
+ * frame spent as long on its blur as on its grass, on an Android phone (Mali) ; and there, how many blades it draws is what
+ * costs, not their shape : half as many, each `wider`, fewer leaves and flowers (`litter`, a share), some six more frames
+ * a second as the home scrolls, its lawn as full
+ */
+export const MODEST_SETTINGS = { dofTaps: 10, occlusionTaps: 6, density: 650, wider: 1.3, litter: 0.6 } as const;
+
 /** Pixels drawn per CSS px where no GPU draws : blurred, but it moves */
 const SOFTWARE_RATIO = 0.5;
 

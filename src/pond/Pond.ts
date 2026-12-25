@@ -7,6 +7,7 @@ import {
 	MathUtils,
 	Mesh,
 	NoToneMapping,
+	type NodeMaterial,
 	type Object3D,
 	PerspectiveCamera,
 	Plane,
@@ -72,6 +73,7 @@ import {
 	dawnOf,
 	eclipsedOf,
 	goldenOf,
+	isRareSky,
 	mixLook,
 	nightOf,
 	pu,
@@ -217,6 +219,8 @@ export class Pond {
 	/** All that lives in the water, under its face */
 	private readonly life: PondLife;
 	private readonly under = new RenderTarget(1, 1, { type: HalfFloatType, depthTexture: new DepthTexture(1, 1) });
+	/** Its face, and the same with the rare sights in it, taken only while there are any ; whether that one is `made` */
+	private readonly faces: { plain: NodeMaterial; rare: NodeMaterial; made: boolean };
 	private readonly drifts: SnowDrifts;
 	private readonly flora: Flora;
 	/** Rooted in its bed */
@@ -372,16 +376,21 @@ export class Pond {
 		this.water = new Mesh(new PlaneGeometry(80, 80));
 		this.water.rotation.x = -Math.PI / 2;
 		this.water.frustumCulled = false;
-		this.depths = new WaterDepths(this.ripples, maps, this.water);
-		this.water.material = createWaterMaterial(
-			this.ripples,
-			maps,
-			this.under.texture,
-			this.under.depthTexture!,
-			this.drifts,
-			this.title,
-			this.depths.target.textures
-		);
+		this.depths = new WaterDepths(this.ripples, maps, this.water, small);
+		const face = (rare: boolean) =>
+			createWaterMaterial(
+				this.ripples,
+				maps,
+				this.under.texture,
+				this.under.depthTexture!,
+				this.drifts,
+				this.title,
+				this.depths.target.textures,
+				rare,
+				small
+			);
+		this.faces = { plain: face(false), rare: face(true), made: false };
+		this.water.material = this.faces.plain;
 		this.flora.castShadows();
 		this.fauna = new PondFauna(this.ripples, maps, this.flora, this.shadows);
 		const world = new Group();
@@ -1078,6 +1087,16 @@ export class Pond {
 		this.isAfloat = true;
 		this.setAfloat();
 
+		// (its other face, before anything rare may come)
+		if (this.lost) return;
+		await make(() => {
+			this.water.material = this.faces.rare;
+			drawnAlone(this.renderer, this.scene, this.camera, this.post.target, this.water, drawables(this.scene));
+			this.water.material = this.faces.plain;
+		});
+		await Promise.all(making.splice(0));
+		this.faces.made = true;
+
 		for (const [scene, target] of places) await objects(scene, target, isAfter);
 		await shadowsOf(isAfter);
 		await Promise.all(making);
@@ -1327,6 +1346,7 @@ export class Pond {
 		this.ripples.update(this.renderer, delta, view.x, view.z);
 		// (wider than the view : seen in perspective, the far edge of the screen takes in more than its footprint)
 		this.drifts.update(this.renderer, delta, view.x, view.z, view.extent * 1.45);
+		this.water.material = this.faces.made && isRareSky() ? this.faces.rare : this.faces.plain;
 		_focus.set(view.x, 0, view.z);
 		this.shadows.update(this.renderer, this.scene, _focus, view.extent * 1.3, pu.sunDirection.value, [this.water]);
 		this.renderUnder();

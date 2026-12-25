@@ -1,5 +1,6 @@
 import {
 	Fn,
+	If,
 	Loop,
 	abs,
 	clamp,
@@ -52,9 +53,6 @@ import { FROST, Frost } from './Frost';
 
 type PostSettings = { taps: number; occlusionTaps: number; samples: number };
 
-/** How blurred the lawn is under a project's page (half-resolution px : the depth of field's own limit) */
-const VEIL_BLUR = 3.6;
-
 /** (ice that never freezes, until the baked one is there) */
 
 /** After the scene : depth of field (the scene's alpha is its view distance), firefly halos, vignette, frost, grain, dither */
@@ -80,9 +78,6 @@ export class Post {
 	public readonly golden = uniform(0);
 	/** 1 while some of the loader's paper lies bare (its own colour kept there), 0 once the lawn is over all of it */
 	public readonly papered = uniform(1);
-	/** A project's page over the lawn : how much (0..1), and its band (screen uv, down : soft in, whole, whole, soft out) */
-	public readonly veil = uniform(0);
-	public readonly veilBand = uniform(new Vector4(0, 0, 1, 1));
 	public readonly frost = new Frost();
 	/** Its mip level on this screen (about one texel per 1080p px) */
 	private readonly texel = uniform(new Vector2(1, 1));
@@ -115,13 +110,6 @@ export class Post {
 			);
 		};
 
-		// (the page's band : blurred as far out of focus, however near ; half-resolution px)
-		const veiled = (uv: Vec2) =>
-			smoothstep(this.veilBand.x, this.veilBand.y, uv.y)
-				.mul(smoothstep(this.veilBand.w, this.veilBand.z, uv.y))
-				.mul(this.veil)
-				.mul(VEIL_BLUR);
-
 		// (0..1, another for each of sixteen pixels side by side, four by four)
 		const inTurn = () => {
 			const half = (at: Vec2) => fract(at.x.mul(0.5).add(at.y.mul(at.y).mul(0.75)));
@@ -134,6 +122,10 @@ export class Post {
 		// Ambient occlusion : around each pixel, how much of what is near stands a little nearer the eye (half resolution).
 		// Each pixel looks at other points of the same spiral than those around it, sixteen of them read together
 		// (`occludedAt`) : all at the same ones, a sheet's edge came out again and again beside it, squares within squares
+		const touching = (step: Float) =>
+			smoothstep(OCCLUSION.touching[0], OCCLUSION.touching[1], step).mul(
+				smoothstep(OCCLUSION.apart[1], OCCLUSION.apart[0], step)
+			);
 		const occlusion = rtt(
 			Fn(() => {
 				const uv = screenUV;
@@ -147,14 +139,19 @@ export class Post {
 					// (closer together near it : dark right where things touch, fading out wide)
 					const r = pow(k.div(occlusionTaps), 0.72).mul(radius).add(1.5);
 					const theta = k.mul(2.39996323);
-					const tap = source.sample(uv.add(vec2(cos(theta), sin(theta)).mul(r).mul(this.texel))).a;
-					const step = here.sub(tap);
+					const aside = vec2(cos(theta), sin(theta)).mul(r).mul(this.texel);
+					const step = here.sub(source.sample(uv.add(aside)).a);
 					counted.addAssign(step.greaterThan(OCCLUSION.aside * -0.7).select(1, 0));
-					covered.addAssign(
-						smoothstep(OCCLUSION.touching[0], OCCLUSION.touching[1], step).mul(
-							smoothstep(OCCLUSION.apart[1], OCCLUSION.apart[0], step)
-						)
-					);
+					covered.addAssign(touching(step));
+					// (a sheet held well over the ground hides what lies there : taken to go on as it comes, from the other
+					// side of here. Left out, the ground was paler all around a print, a light that went and came at once
+					// with it, as its picture flew off to its project and back)
+					If(step.greaterThan(OCCLUSION.apart[0]), () => {
+						const across = source.sample(uv.sub(aside)).level(int(0)).a;
+						covered.addAssign(
+							touching(across.sub(here)).mul(smoothstep(OCCLUSION.apart[0], OCCLUSION.apart[1], step))
+						);
+					});
 				});
 				const shade = float(1).sub(
 					covered.div(counted.max(4)).mul(OCCLUSION.strength).mul(1.6).min(OCCLUSION.strength)
@@ -200,7 +197,7 @@ export class Post {
 				const cd = coc(d.a);
 				const nearest = min(min(ca, cb), min(cc, cd));
 				const farthest = max(max(ca, cb), max(cc, cd));
-				const chosen = max(mix(farthest, nearest, float(nearest.lessThan(0))), veiled(uv));
+				const chosen = mix(farthest, nearest, float(nearest.lessThan(0)));
 				// (weighted by their own blur : sharp pixels don't darken the bokeh around them)
 				const w = (cocValue: Float) => float(1).div(abs(cocValue.sub(chosen)).add(1));
 				const wa = w(ca);
@@ -279,7 +276,7 @@ export class Post {
 				);
 
 				const sharp = source.sample(uv);
-				const cocHere = max(coc(sharp.a), veiled(uv));
+				const cocHere = coc(sharp.a);
 				const contact = occludedAt(uv, sharp.a);
 
 				const t = this.texel.mul(1);

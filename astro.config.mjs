@@ -1,4 +1,3 @@
-import vercel from '@astrojs/vercel';
 import vue from '@astrojs/vue';
 import { storyblok } from '@storyblok/astro';
 import basicSsl from '@vitejs/plugin-basic-ssl';
@@ -9,6 +8,7 @@ import { argv, cwd, env } from 'node:process';
 import { loadEnv } from 'vite';
 import svgLoader from 'vite-svg-loader';
 
+import localizedNotFound from './integrations/localizedNotFound';
 import storyblokLocales from './integrations/storyblokLocales';
 import { remoteControl } from './tools/perf/remoteControl.mjs';
 import { freshen, keepStoryblok } from './tools/storyblokLocalCache.mjs';
@@ -27,6 +27,9 @@ const storyblokComponents = Object.fromEntries(
 		return match ? [match[1].split('/').pop(), `storyblok/${match[1]}`] : [];
 	})
 );
+
+// Whether the site is being built, rather than developed :
+const building = argv.slice(2).includes('build');
 
 // Load environment variables based on current NODE_ENV :
 const { SITE_URL, STORYBLOK_TOKEN } = loadEnv(env.NODE_ENV, cwd(), '');
@@ -58,16 +61,18 @@ export default defineConfig({
 			filepath: './src/utils/locales.json',
 			translationsFolder: './src/assets/locales/'
 		}),
-		vue({ appEntrypoint: '/src/scripts/_vueApp.ts', devtools: false })
+		vue({ appEntrypoint: '/src/scripts/_vueApp.ts', devtools: false }),
+		localizedNotFound()
 	],
 
 	// Pages are fetched ahead of a click (the `ClientRouter` already does it on hover, written here so the home can ask
 	// for the print in the middle too : `astro:prefetch`) :
 	prefetch: { prefetchAll: true, defaultStrategy: 'hover' },
 
-	// Configure server-side rendering :
-	output: 'server',
-	adapter: vercel(),
+	// Built as plain files, every page written once and for all : what changes in Storyblok goes online with the next
+	// build. In development, each page is rendered as it is asked for, so a draft shows at once :
+	output: building ? 'static' : 'server',
+	trailingSlash: building ? 'never' : 'ignore',
 
 	// Keep the HTML-aware whitespace handling (Astro 7 defaults to 'jsx', which strips spaces between elements) :
 	compressHTML: true,

@@ -38,7 +38,7 @@ import { depthAt, iceAt } from '../field';
 import { pu } from '../looks';
 import { hash2, type PondMaps } from '../water';
 
-import type { Crumb } from './Crumbs';
+import { type Crumb, Crumbs } from './Crumbs';
 import { DIVE, type Surroundings, apart, backIn, deepWay, wrapAngle } from './common';
 import { gilded, underWater, veiled } from './light';
 import { paperGeometry, paperMaterial, partSheets, turnPage } from './PaperFish';
@@ -483,9 +483,10 @@ export class Fishes {
 			let nearest: Crumb | null = null;
 			let least = Infinity;
 			for (const crumb of around.crumbs) {
+				if (crumb.course !== 'floats') continue;
 				const far = Math.hypot(crumb.x - mouthX, crumb.z - mouthZ);
 				if (far < FEED.mouth && fish.depth < 0.1) {
-					crumb.eaten = true;
+					Crumbs.take(crumb, mouthX, mouthZ);
 					ripples.push(crumb.x, crumb.z, 0.022, 0.0016);
 					cue('sip', view.across(crumb.x, crumb.z));
 					continue;

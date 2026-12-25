@@ -1,6 +1,5 @@
 /**
- * TEMPORARY, to take out for the final release (this file, its plugin in `astro.config.mjs`, its lines in
- * `tools/serve.mjs`).
+ * TEMPORARY, to take out for the final release (this file, its plugin in `astro.config.mjs`).
  *
  * On this computer only : Storyblok's answers are kept ten minutes, in `node_modules/.cache/storyblok`. The pages are
  * drafts here, which its client never caches : each visit asked for everything again, out of the 100,000 requests a

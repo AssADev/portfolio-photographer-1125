@@ -228,8 +228,11 @@ export class Soundscape {
 				this.grain(now, 'bandpass', 760, 0.35, { level: 0.012, attack: 0.15, decay: 0.09, pan, wet: 0.12 });
 				return this.stream(now + 0.15, 1.1, 14, 0.008, pan);
 			case 'sink':
-				this.bubble(now + 0.05, between(340, 440), 0.012, pan, 0.06);
-				return this.stream(now + 0.05, 1.3, 22, 0.008, pan);
+				// (the water closing over its shell, a gulp, then the air it lets go)
+				this.grain(now, 'bandpass', 820, 0.35, { level: 0.024, attack: 0.07, decay: 0.09, pan, wet: 0.12 });
+				this.bubble(now + 0.09, between(340, 440), 0.02, pan, 0.06);
+				this.bubble(now + 0.21, between(420, 560), 0.014, pan, 0.06);
+				return this.stream(now + 0.08, 1.3, 32, 0.012, pan);
 			case 'shutter':
 				// (its mirror up, its curtain, its mirror down)
 				this.touch(now, 0.055, pan);
@@ -238,11 +241,11 @@ export class Soundscape {
 				return this.touch(now + 0.09, 0.046, pan);
 			// (each as its bill opens : `Ducks.ts`, twice a call)
 			case 'quack':
-				this.quack(now + 0.1, 238, 0.021, pan);
-				return this.quack(now + 0.47, 224, 0.014, pan);
+				this.quack(now + 0.09, 262, 0.24, 0.013, pan);
+				return this.quack(now + 0.46, 240, 0.16, 0.008, pan);
 			case 'rasp':
-				this.quack(now + 0.1, 150, 0.009, pan, 0.85);
-				return this.quack(now + 0.47, 144, 0.007, pan, 0.85);
+				this.quack(now + 0.09, 176, 0.2, 0.0055, pan, 0.45);
+				return this.quack(now + 0.46, 168, 0.15, 0.004, pan, 0.45);
 			case 'peep':
 				for (const after of [0.05, 0.225]) {
 					const own = between(0.93, 1.07);
@@ -269,33 +272,32 @@ export class Soundscape {
 			}
 			case 'hop':
 				// (its fore paws, then its long hind feet : the grass pressed, hardly the ground under it)
-				this.brush(now, 0.05, 0.011, pan);
-				this.grain(now + 0.06, 'lowpass', 520, 0.4, {
-					level: 0.009,
-					attack: 0.012,
-					decay: 0.028,
+				this.brush(now, 0.12, 0.022, pan);
+				this.grain(now + 0.05, 'lowpass', 340, 0.3, {
+					level: 0.03,
+					attack: 0.022,
+					decay: 0.045,
 					pan,
 					wet: 0.1
 				});
-				return this.brush(now + 0.06, 0.09, 0.015, pan);
+				return this.brush(now + 0.07, 0.24, 0.03, pan);
 			case 'graze':
 				// (a few blades pulled, one after the other, taking its time)
-				for (let i = 0, at = now + 0.4; i < 4; i++, at += between(0.32, 0.6)) this.brush(at, 0.09, 0.017, pan);
+				for (let i = 0, at = now + 0.4; i < 4; i++, at += between(0.32, 0.6)) this.brush(at, 0.2, 0.026, pan);
 				return;
 			case 'step':
-				return this.brush(now, 0.05, 0.011, pan);
+				return this.brush(now, 0.5, 0.012, pan);
 			case 'sniff':
-				return this.sniffs(now, 1, 0.028, pan);
+				return this.snuffles(now, 1, 0.03, pan);
 			case 'snuffle':
-				return this.sniffs(now, 1.45, 0.014, pan);
+				return this.snuffles(now, 1.4, 0.016, pan);
 			case 'curl':
 				// (a huff, its spines drawn up all round it)
-				this.sniff(now, 760, 0.024, 0.07, pan);
-				return this.brush(now + 0.08, 0.34, 0.009, pan);
+				this.grain(now, 'bandpass', 620, 0.6, { level: 0.022, attack: 0.09, decay: 0.09, pan, wet: 0.1 });
+				return this.brush(now + 0.1, 0.6, 0.014, pan);
 			case 'bristle':
-				// (side to side, quicker than its spines can follow)
-				for (let i = 0; i < 5; i++) this.brush(now + i * 0.085, 0.1, 0.012 * (1 - i * 0.13), pan);
-				return;
+				// (one long shiver, all its spines settling back together)
+				return this.brush(now, 0.55, 0.018, pan);
 			case 'flutter':
 				for (let i = 0; i < 8; i++)
 					this.grain(now + i * 0.062, 'bandpass', 820 - i * 40, 0.6, {
@@ -441,35 +443,42 @@ export class Soundscape {
 			});
 	}
 
-	/** A duck's call, its bill opening, then closing (« coin »). `rough` (0..1) : a drake has hardly any voice left */
-	private quack(at: number, pitch: number, level: number, pan: number, rough = 0.25) {
-		const own = pitch * between(0.95, 1.05);
-		this.throat(at, between(0.17, 0.21), {
-			rate: (open) => own * (0.88 + open * 0.16),
+	/**
+	 * A duck's call, from across the water : it opens at once, holds, falls a little, then its bill shuts on it. All in its
+	 * nose (hardly any low note), the second one shorter. `rough` (0..1) : a drake has hardly any voice left
+	 */
+	private quack(at: number, pitch: number, lasts: number, level: number, pan: number, rough = 0.1) {
+		const own = pitch * between(0.96, 1.04);
+		this.throat(at, lasts * between(0.94, 1.06), {
+			shape: (t) => Math.min(1, t / 0.14) * (t < 0.62 ? 1 : Math.cos(((t - 0.62) / 0.38) * Math.PI * 0.5)),
+			rate: (_, t) => own * (0.95 + Math.sin(Math.min(1, t * 2.4) * Math.PI) * 0.07 - t * 0.16),
 			rough,
 			notes: (open) => [
-				[690 + open * 380, 210, 1],
-				[1560 + open * 320, 280, 0.5],
-				[2650, 420, 0.16]
+				[560 + open * 230, 170, 0.5],
+				[1180 + open * 260, 210, 1],
+				[2380 + open * 160, 330, 0.42]
 			],
-			voice: { level, pan, wet: 0.35 }
+			voice: { level, pan, wet: 0.9 }
 		});
 	}
 
 	/**
 	 * An animal's voice : no steady note but small puffs of air (`rate` a second), none quite like the last (`rough`, 0..1),
-	 * each ringing for an instant in its throat (`notes` : how high, how wide, how much), that opens then closes (0..1..0)
+	 * each ringing for an instant in its throat (`notes` : how high, how wide, how much), that opens then closes (0..1..0,
+	 * along `shape`)
 	 */
 	private throat(
 		at: number,
 		lasts: number,
 		{
+			shape = (t) => Math.sin(t ** 0.75 * Math.PI),
 			rate,
 			rough,
 			notes,
 			voice
 		}: {
-			rate: (open: number) => number;
+			shape?: (t: number) => number;
+			rate: (open: number, t: number) => number;
 			rough: number;
 			notes: (open: number) => [note: number, wide: number, much: number][];
 			voice: Omit<Voice, 'decay'>;
@@ -479,7 +488,7 @@ export class Soundscape {
 		const buffer = this.context.createBuffer(1, Math.floor((lasts + 0.03) * sampleRate), sampleRate);
 		const data = buffer.getChannelData(0);
 		for (let t = 0; t < lasts;) {
-			const open = Math.sin((t / lasts) ** 0.75 * Math.PI);
+			const open = Math.max(0, shape(t / lasts));
 			const puff = open ** 0.7 * between(1 - rough * 0.7, 1);
 			const from = Math.floor(t * sampleRate);
 			for (const [note, wide, much] of notes(open)) {
@@ -495,7 +504,7 @@ export class Soundscape {
 						Math.sin(Math.PI * 2 * note * s + phase);
 				}
 			}
-			t += between(1 - rough * 0.3, 1 + rough * 0.3) / rate(open);
+			t += between(1 - rough * 0.3, 1 + rough * 0.3) / rate(open, t / lasts);
 		}
 		// (cut short, its end would click)
 		const tail = Math.floor(0.012 * sampleRate);
@@ -718,11 +727,11 @@ export class Soundscape {
 	 * two, and the air held in its coat comes up behind it
 	 */
 	private plunge(at: number, pan: number) {
-		this.grain(at, 'bandpass', 720, 0.35, { level: 0.034, attack: 0.16, decay: 0.11, pan, wet: 0.15 });
-		this.grain(at + 0.34, 'bandpass', 1250, 0.35, { level: 0.017, attack: 0.09, decay: 0.12, pan, wet: 0.15 });
+		this.grain(at, 'bandpass', 720, 0.35, { level: 0.044, attack: 0.07, decay: 0.13, pan, wet: 0.15 });
+		this.grain(at + 0.24, 'bandpass', 1250, 0.35, { level: 0.022, attack: 0.09, decay: 0.12, pan, wet: 0.15 });
 		for (let i = 0; i < 4; i++)
-			this.bubble(at + 0.2 + i * between(0.05, 0.13), between(270, 460), between(0.013, 0.023), pan, 0.06);
-		this.stream(at + 0.12, 1.7, 64, 0.011, pan);
+			this.bubble(at + 0.12 + i * between(0.05, 0.13), between(270, 460), between(0.02, 0.032), pan, 0.06);
+		this.stream(at + 0.06, 1.7, 64, 0.016, pan);
 	}
 
 	/**
@@ -747,25 +756,43 @@ export class Soundscape {
 		});
 	}
 
-	/** One breath through a small wet nose (`note` : how high) */
-	private sniff(at: number, note: number, level: number, lasts: number, pan: number) {
-		this.grain(at, 'bandpass', note, 1.6, { level, attack: lasts * 0.45, decay: lasts * 0.3, pan, wet: 0.08 });
-		this.grain(at, 'bandpass', note * 2.3, 1.2, {
-			level: level * 0.3,
-			attack: lasts * 0.4,
-			decay: lasts * 0.2,
-			pan
-		});
-	}
-
-	/** Its nose at work : quick breaths, in and out, by twos and threes, a rest between */
-	private sniffs(start: number, pitch: number, level: number, pan: number) {
-		let at = start + 0.1;
-		for (let i = 0; i < 6 + Math.floor(Math.random() * 3); i++) {
-			const own = (i % 2 ? 860 : 1180) * pitch * between(0.94, 1.06);
-			this.sniff(at, own, level * between(0.6, 1), 0.055 / pitch, pan);
-			at += between(0.13, 0.17) / pitch + (Math.random() < 0.28 ? between(0.18, 0.34) : 0);
+	/**
+	 * A small nose at work in the grass : breaths in and out, one running into the next (cut apart, they crackle), low and
+	 * soft. `pitch` : a little one's is higher, quicker
+	 */
+	private snuffles(at: number, pitch: number, level: number, pan: number) {
+		const { context } = this;
+		const breaths = 4 + Math.floor(Math.random() * 3);
+		const each = Array.from({ length: breaths }, (_, i) => ({
+			much: between(0.55, 1) * (i % 2 ? 0.7 : 1),
+			note: (i % 2 ? 430 : 610) * pitch * between(0.95, 1.05)
+		}));
+		const lasts = (breaths * between(0.24, 0.3)) / pitch;
+		const steps = Math.ceil(lasts * 120);
+		const loud = new Float32Array(steps);
+		const note = new Float32Array(steps);
+		for (let i = 0; i < steps; i++) {
+			const t = (i / (steps - 1)) * breaths;
+			const k = Math.min(breaths - 1, Math.floor(t));
+			const swell = Math.sin((t - k) * Math.PI) ** 2;
+			loud[i] = (0.14 + 0.86 * swell * each[k].much) * Math.min(1, t * 2, (breaths - t) * 1.4);
+			note[i] = each[k].note * (0.9 + swell * 0.14);
 		}
+		const source = context.createBufferSource();
+		const filter = context.createBiquadFilter();
+		const breath = context.createGain();
+		source.buffer = this.noise;
+		filter.type = 'bandpass';
+		filter.Q.value = 0.9;
+		filter.frequency.setValueCurveAtTime(note, at, lasts);
+		breath.gain.value = 0;
+		breath.gain.setValueCurveAtTime(loud, at, lasts);
+		source
+			.connect(filter)
+			.connect(breath)
+			.connect(this.voice(at, { level, attack: 0.02, decay: 9, pan, wet: 0.1 }));
+		source.start(at, Math.random() * (NOISE - 3));
+		source.stop(at + lasts);
 	}
 
 	/** Fresh snow pressed by a finger : its fine crystals giving way, no thud under them */

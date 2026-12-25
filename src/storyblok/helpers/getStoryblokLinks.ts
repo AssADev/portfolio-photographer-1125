@@ -122,6 +122,25 @@ export function getRoutePathsFromLinks(links: ProcessedLink[]): string[] {
 	return [...new Set(routeList)];
 }
 
+/**
+ * Every page's path, in every language, for the build : the links that are pages (not the forms, the config...)
+ */
+export async function getPagePaths(): Promise<string[]> {
+	const [links, stories] = await Promise.all([
+		getStoryblokLinks(),
+		storyblokApi.getAll('cdn/stories', { version: 'published' }) as Promise<ISbStoryData[]>
+	]);
+	const pages = new Set(
+		stories
+			.filter(({ content }) => pageContentTypes.includes(content.component ?? ''))
+			.map(({ full_slug }) => full_slug.replace(/^\/*|\/*$/g, ''))
+	);
+
+	return getRoutePathsFromLinks(
+		links.filter(({ slug, trimmedPath }) => pages.has(slug) || pages.has(trimmedPath || HOME_SLUG))
+	);
+}
+
 interface SitemapEntry {
 	url: string;
 	links?: Array<{

@@ -10,7 +10,9 @@
 	"scripts": {
 		"dev": "astro dev --host",
 		"build": "astro build",
-		"preview": "node --env-file .env tools/serve.mjs",
+		"build:site": "SITE_URL=https://www.teogravel.com/ astro build",
+		"preview": "node tools/serve.mjs",
+		"deploy": "npm run build:site && npx wrangler@4 deploy",
 		"astro": "astro",
 		"eslint": "eslint './**/*.+(ts|mts|js|mjs|vue|astro)'",
 		"stylelint": "stylelint './src/**/*.+(css|scss|vue|astro)'",
@@ -35,14 +37,11 @@
 		"sb-types": "npm run sb-types:pull && npm run sb-types:generate && npm run sb-types:resolve && npm run sb-types:format"
 	},
 	"dependencies": {
-		"@astrojs/vercel": "^12.0.2",
 		"@astrojs/vue": "~7.1.7",
 		"@nanostores/vue": "^1.1.0",
 		"@storyblok/astro": "^10.4.0",
 		"@storyblok/js": "^4.4.5",
 		"@storyblok/vue": "^9.4.5",
-		"@vercel/analytics": "^2.0.1",
-		"@vercel/speed-insights": "^2.1.1",
 		"@vueuse/core": "^15.1.0",
 		"@vueuse/integrations": "^15.1.0",
 		"astro": "~7.5.2",

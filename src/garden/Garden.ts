@@ -29,6 +29,7 @@ import {
 	AHEAD_RATIO,
 	CAMERA,
 	FIELD,
+	MODEST_SETTINGS,
 	PATH,
 	QUALITY_SETTINGS,
 	type Quality,
@@ -58,7 +59,6 @@ import {
 } from './shared';
 import { sky } from './sky';
 import { gardenImage, loadTiled } from './textures';
-import { lawnVeil } from './veil';
 import { Air } from './world/Air';
 import { Fauna } from './world/Fauna';
 import { Field } from './world/Field';
@@ -358,7 +358,10 @@ export class Garden {
 		this.quality = options.quality ?? (renderer.webgl && quality === 'high' ? 'low' : quality);
 		this.reducedMotion = options.reducedMotion ?? false;
 		this.modest = this.quality !== 'high' && isSmallGPU(options.gpu);
-		const settings = QUALITY_SETTINGS[this.quality];
+		const settings = {
+			...QUALITY_SETTINGS[this.quality],
+			...(this.modest && MODEST_SETTINGS)
+		};
 		this.ahead = !!options.ahead;
 		this.maxPixelRatio = finestRatio(settings.pixelRatio);
 		this.pixelRatio = this.maxPixelRatio;
@@ -408,10 +411,11 @@ export class Garden {
 		};
 		this.inputs = inputs;
 		this.ground = new Ground(this.field.press);
-		this.grass = new Grass(inputs, settings.density, this.modest);
-		this.leaves = new Litter('leaves', inputs);
-		this.flowers = new Litter('flowers', inputs, 1, this.quality === 'high');
-		this.snow = new Snow(inputs);
+		const { wider, litter } = this.modest ? MODEST_SETTINGS : { wider: 1, litter: 1 };
+		this.grass = new Grass(inputs, settings.density, this.modest, wider);
+		this.leaves = new Litter('leaves', inputs, litter, true, this.modest);
+		this.flowers = new Litter('flowers', inputs, litter, this.quality === 'high', this.modest);
+		this.snow = new Snow(inputs, this.modest);
 		void loadAtlases(renderer, this.quality === 'high' && isDense());
 		this.air = new Air(settings.flying, settings.motes, inputs);
 		this.fauna = new Fauna(this.season, inputs.trail, this.wind);
@@ -1121,14 +1125,27 @@ export class Garden {
 		this.easedUntil = Math.max(this.easedUntil, performance.now() + ms);
 	}
 
-	private resting(now: number) {
+	/**
+	 * Where the GPU is small, the lawn drawn once and left as it is while the pictures of a project's page slide over it :
+	 * both together, neither came at more than forty a second on an Android phone (Mali)
+	 */
+	public freeze(frozen: boolean) {
+		this.frozen = frozen && this.modest;
+	}
+	private frozen = false;
+
+	/** Its lawn there, nothing of it spreading nor withdrawing */
+	private get settled() {
 		return (
 			this.opened &&
-			this.lawnLife >= 1 &&
+			this.tweens.spread >= SPREAD.full - 0.001 &&
 			this.tweens.front <= FRONT_IDLE + 1 &&
-			this.tweens.fall <= FRONT_IDLE + 1 &&
-			now - this.activeAt > REST_AFTER
+			this.tweens.fall <= FRONT_IDLE + 1
 		);
+	}
+
+	private resting(now: number) {
+		return this.settled && this.lawnLife >= 1 && now - this.activeAt > REST_AFTER;
 	}
 
 	/** Draws every shader once while the loader hides the canvas, so compiling never stalls in sight */
@@ -1515,6 +1532,7 @@ export class Garden {
 		this.lastTick = now;
 		this.pace.beat(tick);
 		if (this.renderer.isSwamped) return;
+		if (this.frozen && this.settled && !this.resized) return;
 		const elapsed = (now - this.last) / 1000;
 		if (this.quality !== 'high' && this.pace.vsync < 1 / 100 && elapsed < this.pace.vsync * 1.5 && !this.resized)
 			return;
@@ -1657,6 +1675,7 @@ export class Garden {
 				delta,
 				time: this.time,
 				pointer: this.pointerSmooth,
+				cursor: this.pointer,
 				hovered: this.hovered,
 				hoveredTag: this.hoveredTag,
 				hoveredNote: this.hoveredNote,
@@ -1679,15 +1698,6 @@ export class Garden {
 		this.layLawn();
 		this.writing.update(delta, this.prints.start.x, this.prints.start.y, this.prints.free);
 		this.options.onFrame?.(this.quads);
-
-		// (a project's page over it : its band blurred, in the depth of field)
-		this.post.veil.value = lawnVeil.amount;
-		this.post.veilBand.value.set(
-			(lawnVeil.top - 170) / this.height,
-			(lawnVeil.top - 20) / this.height,
-			(lawnVeil.bottom - 20) / this.height,
-			(lawnVeil.bottom + 150) / this.height
-		);
 
 		const focused = this.hovered ?? this.prints.nearest(this.position);
 		const focusTarget = this.prints.distance(focused, this.camera) ?? this.focusDistance;

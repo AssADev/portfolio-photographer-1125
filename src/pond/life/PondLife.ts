@@ -88,6 +88,7 @@ export class PondLife {
 		if (lucky('fish', TREASURE.odds)) this.treasure = asked('fish') ? 6 : between(...TREASURE.after);
 		underScene.add(this.shades.mesh, this.fishes.mesh, this.fry.mesh, this.bubbles.mesh);
 		scene.add(this.crumbs.mesh);
+		underScene.add(this.crumbs.under);
 		shadows.cast(this.crumbs.mesh, null);
 		for (const { body } of [...this.newts, this.frog, this.turtle, this.otter, this.ducks]) {
 			underScene.add(body.under);

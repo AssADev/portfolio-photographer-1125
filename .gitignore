@@ -33,7 +33,11 @@ pnpm-debug.log*
 src/utils/locales.json
 src/assets/locales/*.json
 
-# Vercel
+# Copy of the Storyblok space (`npm run sb:save`) : an address and access keys in it, never to be published
+scripts/storyblok/space/
+
+# Hosting (Cloudflare, and Vercel before it)
+.wrangler
 .vercel
 
 # Performance reports and the phone's adb (tools/perf)

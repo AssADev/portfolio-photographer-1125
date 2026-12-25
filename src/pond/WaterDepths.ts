@@ -17,14 +17,15 @@ export class WaterDepths {
 	public readonly target = new RenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false, count: 2 });
 	private readonly mesh: Mesh;
 
-	/** `water` : the same sheet, drawn with the same eye */
+	/** `water` : the same sheet, drawn with the same eye ; `modest`, for a small GPU (`createWaterMaterial`) */
 	constructor(
 		ripples: Ripples,
 		maps: PondMaps,
-		private readonly water: Mesh
+		private readonly water: Mesh,
+		modest: boolean
 	) {
 		this.target.textures.forEach((texture, i) => (texture.name = `Pond.Depths${i}`));
-		const material = createDepthsMaterial(ripples, maps);
+		const material = createDepthsMaterial(ripples, maps, modest);
 		material.depthTest = material.depthWrite = false;
 		this.mesh = new Mesh(water.geometry, material);
 		this.mesh.rotation.copy(water.rotation);

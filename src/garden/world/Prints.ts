@@ -334,6 +334,9 @@ class Print {
 	/** Placed again once its label's font is there */
 	private placed: [number, number, Vector2] = [0, 1, new Vector2()];
 	public readonly lift: Spring = { value: 0, velocity: 0 };
+	/** Turning toward the pointer over it, held up (lying in the grass, it stays still) */
+	public readonly tiltX: Spring = { value: 0, velocity: 0 };
+	public readonly tiltY: Spring = { value: 0, velocity: 0 };
 	/** Its note leaning toward the pointer over it (and its tag with it) */
 	public readonly noteTiltX: Spring = { value: 0, velocity: 0 };
 	public readonly noteTiltY: Spring = { value: 0, velocity: 0 };
@@ -531,7 +534,7 @@ class Print {
 
 	/** As new : its sheets, its photos and its labels kept, where it was and what it was doing forgotten */
 	public renew() {
-		for (const state of [this.lift, this.noteTiltX, this.noteTiltY, this.dotRight])
+		for (const state of [this.lift, this.tiltX, this.tiltY, this.noteTiltX, this.noteTiltY, this.dotRight])
 			state.value = state.velocity = 0;
 		this.dotLeft.value = 1;
 		this.dotLeft.velocity = 0;
@@ -586,6 +589,7 @@ type PrintsFrame = {
 	delta: number;
 	time: number;
 	pointer: Vector2;
+	cursor: Vector2;
 	hovered: number | null;
 	hoveredTag: number | null;
 	/** The note under the pointer, and where on it the pointer is (-1..1 across and down) */
@@ -595,7 +599,10 @@ type PrintsFrame = {
 	winter: number;
 };
 
-/** Every print of the path and its note : laid in the grass, the one in front lifted toward the camera on a spring. Under the pointer it lies still, a little brighter. */
+/** How much of its print's turn toward the pointer a note follows */
+const NOTE_TILT = 0.4;
+
+/** Every print of the path and its note : laid in the grass, the one in front lifted toward the camera on a spring, turning toward the pointer over it. Those in the grass lie still. */
 export class Prints {
 	public readonly group = new Group();
 	/** The page draws the notes' words over them (the home) : left out of their sheets where it does */
@@ -732,7 +739,7 @@ export class Prints {
 		if (!print) return null;
 		camera.getWorldQuaternion(_quaternion);
 		const { placement } = print;
-		this.placeSheet(print.print, placement.print, placement.yaw, PATH.rest + 0.02, 1, 0, print, camera);
+		this.placeSheet(print.print, placement.print, placement.yaw, PATH.rest + 0.02, 1, 0, print, camera, 1);
 		const { points, photo } = this.project(print.print, placement.size, index, 'print', camera);
 		return { points, photo: photo! };
 	}
@@ -911,8 +918,13 @@ export class Prints {
 			const focus = MathUtils.smoothstep(1 - Math.max(0, Math.abs(distance) - FOCUS_HELD) * 1.3, 0, 1);
 			spring(print.lift, focus, delta, 1.25, 0.9);
 			const lift = MathUtils.clamp(print.lift.value, -0.1, 1.15);
-			const hovered = frame.hovered === print.index;
+			// (its picture still flying back onto it : it waits for it flat, and turns only once there)
+			const hovered = frame.hovered === print.index && !print.taken;
 			print.hover = MathUtils.damp(print.hover, hovered ? 1 : 0, 6, delta);
+			const across = hovered ? (frame.cursor.x - print.screen.x) / print.screen.z : 0;
+			const upward = hovered ? (frame.cursor.y - print.screen.y) / print.screen.w : 0;
+			spring(print.tiltX, -MathUtils.clamp(upward, -1.2, 1.2) * 0.2, delta, 1.4, 0.9);
+			spring(print.tiltY, MathUtils.clamp(across, -1.2, 1.2) * 0.34, delta, 1.4, 0.9);
 			if (print.leaving) print.drop = Math.max(0, print.drop - delta / DEPARTURE);
 			else if (print.drop < 1) {
 				print.dropDelay -= delta;
@@ -947,7 +959,17 @@ export class Prints {
 			print.paper.flex.value = MathUtils.clamp(Math.abs(frame.speed) * 0.5 + fall * 0.9, 0, 1.2) * (0.3 + lift);
 
 			const { placement } = print;
-			this.placeSheet(print.print, placement.print, placement.yaw, PATH.rest + 0.02, lift, fall, print, camera);
+			this.placeSheet(
+				print.print,
+				placement.print,
+				placement.yaw,
+				PATH.rest + 0.02,
+				lift,
+				fall,
+				print,
+				camera,
+				1
+			);
 			const slide = noteFall;
 			_away.subVectors(placement.note, placement.print);
 			const apart = _away.length();
@@ -962,7 +984,8 @@ export class Prints {
 				lift * MathUtils.lerp(0.94, 1, slide),
 				0,
 				print,
-				camera
+				camera,
+				NOTE_TILT
 			);
 			// (wider than a portrait print, it shrinks as it slides under it, its tag with it : none of it ever shows past
 			// the print's edges)
@@ -1177,10 +1200,11 @@ export class Prints {
 			lift * 0.94,
 			0,
 			print,
-			camera
+			camera,
+			NOTE_TILT
 		);
 		// (laid at the note's own height : any height between them, once pinned, would slide it up the note)
-		this.placeSheet(tag, at, yaw, PATH.rest + 0.07, lift * 0.94, 0, print, camera);
+		this.placeSheet(tag, at, yaw, PATH.rest + 0.07, lift * 0.94, 0, print, camera, NOTE_TILT);
 		_undo.copy(_noteAtRest.quaternion).invert();
 		_pinned.subVectors(tag.position, _noteAtRest.position).applyQuaternion(_undo);
 		// (flat on it, as on a project's page : as its leaning turns it, the tag stays on it, never hovering off it ;
@@ -1297,7 +1321,8 @@ export class Prints {
 		lift: number,
 		fall: number,
 		print: Print,
-		camera: PerspectiveCamera
+		camera: PerspectiveCamera,
+		tiltShare: number
 	) {
 		// (barely tipped : its edges stay above the pictures under it)
 		const rest = _corner.set(ground.x, height, ground.y);
@@ -1306,13 +1331,24 @@ export class Prints {
 
 		camera.getWorldDirection(_toCamera).negate();
 		const held = _held.copy(_quaternion);
-		// (turned a little away from its note)
-		_euler.set(0.08, -0.11 * print.placement.side, yaw * 0.6);
+		// (at rest turned a little away from its note ; hovered it faces the camera)
+		_euler.set(
+			0.08 + print.tiltX.value * tiltShare,
+			-0.11 * print.placement.side * (1 - print.hover * tiltShare) + print.tiltY.value * tiltShare,
+			yaw * 0.6
+		);
 		held.multiply(_turn.setFromEuler(_euler));
 
 		const amount = MathUtils.clamp(lift, 0, 1);
 		mesh.quaternion.slerpQuaternions(lying, held, ease(amount));
-		mesh.position.copy(rest).addScaledVector(_toCamera, lift * PATH.lift);
+		const hover = print.hover * tiltShare * amount;
+		mesh.position.copy(rest).addScaledVector(_toCamera, lift * PATH.lift + hover * 0.42);
+		if (hover > 0) {
+			_right.setFromMatrixColumn(camera.matrixWorld, 0);
+			_upward.setFromMatrixColumn(camera.matrixWorld, 1);
+			mesh.position.addScaledVector(_right, print.tiltY.value * 0.12 * tiltShare);
+			mesh.position.addScaledVector(_upward, -print.tiltX.value * 0.12 * tiltShare);
+		}
 
 		if (fall > 0) {
 			const seed = print.index * 1.7;

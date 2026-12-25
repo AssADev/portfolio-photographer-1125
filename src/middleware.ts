@@ -21,7 +21,6 @@ const stateStorage = (globalForState.__astroStateStorage ??= new AsyncLocalStora
 const isInternalRoute = (pathname: string) =>
 	pathname.startsWith('/_astro/') ||
 	pathname.startsWith('/_image') ||
-	pathname.startsWith('/_vercel/') ||
 	pathname.includes('/_server-islands/') ||
 	specialApiSlugs.some((slug) => pathname === `/${slug}` || pathname.startsWith(`/${slug}/`));
 
@@ -55,6 +54,7 @@ const previewMiddleware = defineMiddleware((context, next) => {
 	return next();
 });
 
+// (once online, the host sends its own : `public/_headers`)
 const headersMiddleware = defineMiddleware(async (context, next) => {
 	const response = await next();
 	const isPreview = context.locals.isPreviewMode;

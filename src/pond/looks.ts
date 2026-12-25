@@ -120,6 +120,13 @@ export const pu = {
 	)
 };
 
+/** Something seen in the water only now and then is there (`createWaterMaterial`, `rare`) */
+export const isRareSky = () =>
+	pu.fireLight.value > 0 ||
+	pu.starLight.value > 0 ||
+	pu.aurora.value > 0 ||
+	pu.eclipse.value.y + pu.eclipse.value.w > 0;
+
 export type PondLook = {
 	sun: string;
 	sunPower: number;

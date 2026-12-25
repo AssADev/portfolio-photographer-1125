@@ -1,0 +1,7 @@
+# The first language is never prefixed
+/fr / 301
+/fr/* /:splat 301
+
+# The services are listed in the menu : their old list leads to the home
+/services / 301
+/en/services /en 301

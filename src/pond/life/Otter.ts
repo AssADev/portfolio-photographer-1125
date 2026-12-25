@@ -26,6 +26,8 @@ const NECK = 0.34;
  * flanks and its tail in the water, its belly, its paws and its face out of it) ; how long before the first, between two (s)
  */
 const LIFE = { pace: 0.36, deep: 0.15, high: 0.072, afloat: -0.037, first: [22, 40], next: [80, 150] } as const;
+/** Its middle above this, its back is out of the water ; below that, under it (m) */
+const FACE = { out: -0.085, under: -0.1 } as const;
 /** Its roll onto its belly : how long it lasts (s), how far behind its head its tail turns (shares of it) */
 const ROLL = { lasts: 1.7, lag: 0.7 };
 /** On its back : how its head's lean is shared down its neck and its chest ; the bone the rest moves about (its chest) */
@@ -89,8 +91,8 @@ export class Otter {
 	private fleeing = false;
 	/** How fast it goes down (m/s) */
 	private sink = 0;
-	/** It was heard diving */
-	private plunged = false;
+	/** Its back is out of the water : heard as it closes over it */
+	private out = false;
 	private heads = 0;
 	/** Its camera's bone ; this crossing, it has it */
 	private camera!: number;
@@ -401,6 +403,7 @@ const claw = (k: number, r: number): Section => ({ at: [paw[0] + sx * (reach * 0
 		this.lying = onBack ? 'back' : 'belly';
 		this.turning = 0;
 		this.fleeing = false;
+		this.out = false;
 		this.sink = 0;
 		this.hand = Math.random() < 0.5 ? -1 : 1;
 		let best = -Infinity;
@@ -498,11 +501,6 @@ const claw = (k: number, r: number): Section => ({ at: [paw[0] + sx * (reach * 0
 		/** Midway through its roll (0 before and after) */
 		const rolling = lying === 'home' ? Math.sin(this.turning * Math.PI) : 0;
 		const diving = this.fleeing && lying === 'belly';
-		// (heard as it goes under, not when it already swam below)
-		if (diving && !this.plunged) {
-			this.plunged = true;
-			if (this.at.y > -0.12 && iceAt(this.at.x, this.at.z, threshold) < 0.3) cue('plunge', view.across(this.at.x, this.at.z));
-		} else if (!this.fleeing) this.plunged = false;
 		this.sink += ((diving ? DIVE.pace : 0) - this.sink) * (1 - Math.exp(-dt * 1.1));
 		// (on its back it lets itself drift, its feet paddling ; diving, it kicks off)
 		this.gone += LIFE.pace * (1 - over * 0.62) * (1 + this.sink * 1.6) * (1 + Math.sin(this.wave * 0.5) * 0.12) * dt;
@@ -540,6 +538,12 @@ const claw = (k: number, r: number): Section => ({ at: [paw[0] + sx * (reach * 0
 		else this.at.y = this.gone < 0.02 ? want : this.at.y + (want - this.at.y) * (1 - Math.exp(-dt * 2.5));
 		this.at.x = x;
 		this.at.z = z;
+		// (heard as the water closes over it, while it still turns over sometimes ; of its own accord, under a pad, it slips in)
+		if (this.at.y > FACE.out) this.out = true;
+		else if (this.out && this.at.y < FACE.under) {
+			this.out = false;
+			if (iced < 0.3 && !view.outside(x, z)) cue(this.fleeing ? 'plunge' : 'sink', view.across(x, z));
+		}
 
 		// Its body : a wave running down it, up and down as otters swim, a little from side to side
 		this.wave += dt * (6.4 - over * 3.6);

@@ -59,6 +59,8 @@ export class Turtle {
 	private look = 0;
 	/** How far up it is, how far its head is drawn into its shell (0..1) : followed, never cut short */
 	private readonly lift: Spring = { value: 0, velocity: 0 };
+	/** Its shell is out of the water : heard as it goes back under */
+	private out = false;
 	private readonly tuck: Spring = { value: 0, velocity: 0 };
 
 	/** Shaped bit by bit : a pause between two, for the page to have its frame */
@@ -296,16 +298,19 @@ export class Turtle {
 				if (seen) cue('surface', view.across(this.x, this.z));
 			}
 			if (t > 4 + this.stays || (this.fright > 0.6 && t > 2) || leaving) {
-				if (this.lift.value > 0.4) {
-					ripples.push(this.x, this.z, 0.07, -0.004);
-					if (seen) cue('sink', view.across(this.x, this.z));
-				}
 				this.rise = between(...LIFE.up);
 				this.stays = between(...LIFE.stays);
 			}
 		}
 		// (sent down halfway through its look around, it sinks as smoothly as it came)
 		spring(this.lift, wanted, dt, 0.75, 1);
+		// (whatever sends it down : as its shell slips under)
+		if (this.lift.value > 0.8) this.out = true;
+		else if (this.out && this.lift.value < 0.62) {
+			this.out = false;
+			ripples.push(this.x, this.z, 0.07, -0.004);
+			if (!view.outside(this.x, this.z)) cue('sink', view.across(this.x, this.z));
+		}
 		spring(this.tuck, this.fright > 0 ? Math.min(1, this.fright * 1.6) : 0, dt, 0.6, 1);
 		const up = Math.max(0, Math.min(1, this.lift.value));
 		const pace = barred && !leaving && this.y > -0.06 ? 0 : (leaving ? LIFE.leave : LIFE.cruise * (1 - up * 0.85)) + this.fright * (LIFE.flee - LIFE.cruise);

@@ -33,14 +33,26 @@ My own photography portfolio, which I both **designed** and **developed** from s
 1. **Generate build:**
 
     ```bash
-    npx pnpm build
+    npm run build:site
     ```
+
+    Plain files in `dist`, every page written with what is published in Storyblok at that moment, under the site's real
+    address (`npm run build` keeps the one of `.env`). A change in Storyblok goes online with the next build.
 
 2. **Start preview:**
 
     ```bash
     npx pnpm preview
     ```
+
+### Put online
+
+```bash
+npm run deploy
+```
+
+Builds the site and sends it to Cloudflare (`wrangler.jsonc`), the first time after `npx wrangler@4 login`. Nothing goes
+online otherwise : neither a push, nor a change in Storyblok.
 
 ### Checks
 

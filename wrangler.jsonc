@@ -1,0 +1,15 @@
+{
+	"$schema": "https://unpkg.com/wrangler@4/config-schema.json",
+	// The site online, on Cloudflare : the files of `dist` alone, no code runs there (`npm run deploy`)
+	"name": "portfolio",
+	"compatibility_date": "2026-12-24",
+	// Its address to try it on, https://portfolio.teogravel.workers.dev : never indexed (`public/_headers`)
+	"workers_dev": true,
+	"assets": {
+		"directory": "./dist",
+		// `/biography`, never `/biography/`
+		"html_handling": "drop-trailing-slash",
+		// The nearest `404.html` : each language has its own
+		"not_found_handling": "404-page"
+	}
+}

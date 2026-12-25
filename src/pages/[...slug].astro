@@ -1,6 +1,5 @@
 ---
 import { type ISbStoryData, type SbBlokData } from '@storyblok/astro';
-import { useStoryblokApi } from '@storyblok/astro';
 import StoryblokComponent from '@storyblok/astro/StoryblokComponent.astro';
 
 import { homePath } from '#utils/homePath.ts';
@@ -15,7 +14,12 @@ import BaseLayout from '#layouts/BaseLayout.astro';
 import { AppError } from '#lib/AppError.ts';
 import fetchStory from '#storyblok/helpers/fetchStory.ts';
 import getSiteConfig from '#storyblok/helpers/getSiteConfig.ts';
+import { getPagePaths } from '#storyblok/helpers/getStoryblokLinks.ts';
 import { HOME_SLUG } from '#storyblok/helpers/specialSlugs.ts';
+
+// The pages the build writes (in development, any address is tried) :
+export const getStaticPaths = async () =>
+	(await getPagePaths()).map((path) => ({ params: { slug: path || undefined } }));
 
 // Variables :
 let story: ISbStoryData<PageContentTypes>;
@@ -50,13 +54,11 @@ try {
 	story = structuredClone(storyResult);
 
 	Astro.locals.story = story;
-
-	Astro.response.headers.set('Cache-Control', 'public, max-age=600, s-maxage=31536000');
-
-	const storyblokApi = useStoryblokApi();
-	Astro.response.headers.set('X-Storyblok-CV', storyblokApi.cacheVersion().toString());
 } catch (e) {
 	const error = AppError.autoError(e, slug, language);
+
+	// (no page is ever put online broken : the build stops there)
+	if (import.meta.env.PROD) throw error;
 
 	Astro.response.status = error.statusCode;
 	return Astro.rewrite(error.redirectPath);

@@ -1,5 +1,5 @@
 <script lang="ts">
-/** The page that veiled the garden's lawn last (the next one may mount before the one before is gone) */
+/** The page that lay over the garden's lawn last (the next one may mount before the one before is gone) */
 let gardenOwner = 0;
 </script>
 
@@ -13,7 +13,6 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTem
 import { reducedMotion } from '#utils/device.ts';
 import { fitQuote } from '#utils/fitQuote.ts';
 import { cancelFlight, flying, landFlight } from '#utils/flight.ts';
-import { isProjectUrl } from '#utils/homePath.ts';
 import { createLean, leanToward, leanTransform } from '#utils/lean.ts';
 import { clamp } from '#utils/math.ts';
 import { frameFractions, pad, sizeIn, stageMetrics, stageSources } from '#utils/projectStage.ts';
@@ -31,11 +30,10 @@ import ProjectStageLabel from '#storyblok/modules/project/ProjectStageLabel.vue'
 import ProjectStageQuote from '#storyblok/modules/project/ProjectStageQuote.vue';
 
 import { frameOf } from '../../../garden/config';
-import { lawnVeil } from '../../../garden/veil';
 import { cue } from '../../../sound/cues';
 
 /**
- * A project's page : the line of its pictures across the screen, over the home's lawn veiled under it. The one in the
+ * A project's page : the line of its pictures across the screen, over the home's lawn. The one in the
  * middle is the one looked at : it wears a print's white frame, and leans toward the pointer, as the others do. Walked through with a
  * drag, the wheel, the arrows, a click, the count's range ; the next project waits at the end of the line. Back on the
  * home, the picture looked at last is the one its print shows, and the first of this page from then on.
@@ -45,7 +43,6 @@ import { cue } from '../../../sound/cues';
 const { project, next } = defineProps<{ project: ProjectPageData; next: ProjectPageData | null }>();
 
 const rootRef = useTemplateRef<HTMLElement>('root');
-const veilRef = useTemplateRef<HTMLElement>('veil');
 const countRef = useTemplateRef<InstanceType<typeof ProjectStageCount>>('count');
 const backRef = useTemplateRef<InstanceType<typeof ProjectStageBack>>('back');
 const labelRef = useTemplateRef<InstanceType<typeof ProjectStageLabel>>('label');
@@ -123,10 +120,6 @@ const held = ref<number | null>(null);
 const dragging = ref(false);
 
 const metrics = ref(stageMetrics(1440, 900));
-// (the lawn's blur follows the line of pictures : `lawnVeil`)
-watch(metrics, ({ centre, main, bottom }) => Object.assign(lawnVeil, { top: centre - main / 2, bottom }), {
-	immediate: true
-});
 const sizeAt = (index: number) => {
 	if (line.value[index]?.quote) {
 		const high = metrics.value.main;
@@ -270,6 +263,8 @@ const glide = (delta: number) => {
 	} else position = indexAt(at);
 };
 
+/** How long the line counts as moving after its last move (ms) */
+const SLID_FOR = 180;
 let last = 0;
 const tick = () => {
 	const now = performance.now();
@@ -293,6 +288,17 @@ const tick = () => {
 	const resting = drag || scrub ? framed : Math.round(aim);
 	if (resting !== framed) frameOn(resting);
 	countRef.value?.place(position);
+	slide(now);
+};
+
+/** The line is moving, or was a moment ago (between two swipes, the lawn under it does not start and stop) */
+let slidAt = 0;
+let slidFrom = 0;
+const slide = (now: number) => {
+	if (Math.abs(position - slidFrom) > 1e-4) slidAt = now;
+	slidFrom = position;
+	const sliding = !gone && slidAt > 0 && now - slidAt < SLID_FOR;
+	if (sliding !== $garden.get().sliding) $garden.setKey('sliding', sliding);
 };
 
 // The picture looked at wears the white frame : the one before closes, then, a moment after, the new one opens
@@ -540,7 +546,7 @@ const onBeforePreparation = (event: TransitionBeforePreparationEvent) => {
 	// (home, over its lawn : the picture looked at flies back to it, `Garden` ; anywhere else, it goes last, the lawn after)
 	const { status, covering } = $garden.get();
 	const flies = path === project.home.replace(/\/$/, '') && status === 'ready' && covering;
-	const gone = leave(flies ? 'home' : isProjectUrl(event.to) ? 'project' : 'away');
+	const gone = leave(flies ? 'home' : 'away');
 	if (!flies) {
 		const load = event.loader;
 		event.loader = async () => {
@@ -687,10 +693,6 @@ const enter = (mode: 'flight' | 'drop' | 'plain') => {
 			{ y: 0, rotation: 0, duration: 1.2, ease: 'power3.out', clearProps: 'transform' },
 			0
 		);
-	// (its tint here, its blur in the garden's own depth of field : `lawnVeil`)
-	// (from another project, gone to through the history : there already)
-	entrance.to(veilRef.value, { '--veil': 1, duration: 1.4, ease: 'sine.inOut' }, 0);
-	entrance.to(lawnVeil, { amount: 1, duration: 1.4, ease: 'sine.inOut' }, 0);
 	const others = { flight: 0.15, drop: IMPACT - 0.2, plain: 0.65 }[mode];
 	closingIn.forEach((tween) => tween.kill());
 	closingIn = [];
@@ -720,28 +722,21 @@ const LAST_OFF = 0.6;
 /**
  * Going : its cards go the way they came, backwards ; its pictures slide off the screen, those before the one looked at
  * to the left, those after it to the right. The one looked at flies back `home`, or, to any other page, the next
- * project's cover too, goes last, alone : up off the screen, as the prints of the home do. Resolves once it has (to
- * another `project`, the lawn stays veiled)
+ * project's cover too, goes last, alone : up off the screen, as the prints of the home do. Resolves once it has
  */
 /** It has gone, or is going, for another page */
 let gone = false;
-const leave = async (toward: 'home' | 'project' | 'away') => {
-	if (reducedMotion()) {
-		lawnVeil.amount = 0;
-		return;
-	}
+const leave = async (toward: 'home' | 'away') => {
+	if (reducedMotion()) return;
 	gone = true;
 	laid = false;
+	$garden.setKey('sliding', false);
 	stopGliding();
 	entrance?.kill();
 	cards.forEach((card) => card.pause());
 	deal((card) => {
 		if (card.time() > 0) card.timeScale(Math.max(1, card.time() / CARD_OUT)).reverse();
 	}, CARDS_APART.out);
-	if (toward !== 'project') {
-		gsap.to(veilRef.value, { '--veil': 0, duration: LEAVING + 0.15, ease: 'sine.inOut', overwrite: true });
-		gsap.to(lawnVeil, { amount: 0, duration: LEAVING + 0.15, ease: 'sine.inOut', overwrite: true });
-	}
 	const lefts = layout();
 	entering = lefts.map((_, index) => entering[index] ?? { x: 0 });
 	const looked = Math.round(aim);
@@ -1068,9 +1063,7 @@ onBeforeUnmount(() => {
 	stopWaiting?.();
 	gsap.killTweensOf(framing);
 	clearTimeout(settle);
-	if (gardenOwner === ownerId) $garden.set({ ...$garden.get(), backdrop: false, lawnHeld: false });
-	// (gone however it went : the lawn never kept blurred under the next page)
-	if (lawnVeil.amount > 0) gsap.to(lawnVeil, { amount: 0, duration: 0.5, ease: 'sine.inOut', overwrite: true });
+	if (gardenOwner === ownerId) $garden.set({ ...$garden.get(), backdrop: false, lawnHeld: false, sliding: false });
 });
 </script>
 
@@ -1083,8 +1076,6 @@ onBeforeUnmount(() => {
 		:aria-label="project.title"
 		@pointerdown="onPointerDown"
 	>
-		<div ref="veil" class="project-stage-veil" aria-hidden="true" />
-
 		<ProjectStageBack
 			ref="back"
 			class="project-stage-card"
@@ -1199,19 +1190,6 @@ onBeforeUnmount(() => {
 	&:not(.is-ready) .project-stage-card {
 		visibility: hidden;
 	}
-}
-
-// The lawn under a veil, as through a lens : soft in a band behind the line, sharp above and below it
-.project-stage-veil {
-	--band:
-		transparent calc(var(--line-top) - 170px), #000 calc(var(--line-top) - 20px),
-		#000 calc(var(--line-bottom) - 20px), transparent calc(var(--line-bottom) + 150px);
-	--veil: 0;
-
-	position: fixed;
-	inset: 0;
-	background: rgb(247 245 241 / calc(16% * var(--veil)));
-	mask-image: linear-gradient(180deg, var(--band));
 }
 
 .project-stage-line {

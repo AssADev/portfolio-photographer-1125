@@ -28,7 +28,6 @@ import {
 import {
 	BufferAttribute,
 	DoubleSide,
-	DynamicDrawUsage,
 	Group,
 	InstancedBufferAttribute,
 	InstancedBufferGeometry,
@@ -66,7 +65,7 @@ import type { Wind } from './Wind';
 
 const LODS = [6, 4, 2];
 /** The same where the GPU is small (`isSmallGPU`) : on an Android phone (Mali), the grass took two thirds of a frame */
-const MODEST_LODS = [4, 3, 2];
+const MODEST_LODS = [3, 2, 1];
 /** Cells kept at most, per level of detail */
 const CAPACITY = 420_000;
 
@@ -144,7 +143,9 @@ export class Grass {
 	constructor(
 		private readonly inputs: GroundInputs,
 		density: number,
-		private readonly modest = false
+		private readonly modest = false,
+		/** Its blades fewer, each this much wider */
+		private readonly wider = 1
 	) {
 		this.baseCell = 1 / Math.sqrt(density);
 		this.trailNode = texture(inputs.trail());
@@ -153,7 +154,7 @@ export class Grass {
 		(modest ? MODEST_LODS : LODS).forEach((segments, lod) => {
 			const geometry = createBlade(segments);
 			const list = new InstancedBufferAttribute(new Uint32Array(CAPACITY), 1);
-			list.setUsage(DynamicDrawUsage);
+			// (never `DynamicDrawUsage` : three.js would send the whole of it to the GPU at every frame, sorted anew or not)
 			this.lists.push(list);
 			geometry.setAttribute('cell', list);
 			geometry.instanceCount = 1;
@@ -440,7 +441,7 @@ export class Grass {
 		const spread = right.add(vec3(toEyeFlat.z.negate(), 0, toEyeFlat.x).mul(edgeOn));
 		const kept = this.keep(length(vec3(root.x, GRASS.length * 0.4, root.y).sub(u.eye)));
 		const width = mix(float(0.75), float(1.3), random(10))
-			.mul(GRASS.width)
+			.mul(GRASS.width * this.wider)
 			.mul(float(1).sub(pow(t, 1.6)).mul(0.92).add(0.08))
 			.mul(sqrt(lengthScale.max(0.2)))
 			.mul(mix(sqrt(keptLength).max(0.45), float(1.15), under))

@@ -36,6 +36,8 @@ type GardenStore = {
 	 * lawn goes with the page
 	 */
 	backdrop: boolean;
+	/** The pictures of the page over the lawn are moving : where both are too much, it holds still meanwhile (`Garden`) */
+	sliding: boolean;
 	/** Its veiled lawn waits to spread (a project's first picture still falling on the loader) */
 	lawnHeld: boolean;
 	/** Its lawn has spread over the whole screen (nearly) : the site's buttons come then, not over the bare paper */
@@ -76,6 +78,7 @@ export const $garden = map<GardenStore>({
 	meadow: false,
 	backdrop: false,
 	lawnHeld: false,
+	sliding: false,
 	grown: false,
 	rooted: false,
 	covers: {},

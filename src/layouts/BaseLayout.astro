@@ -1,7 +1,5 @@
 ---
 import type { ISbStoryData } from '@storyblok/astro';
-import Analytics from '@vercel/analytics/astro';
-import SpeedInsights from '@vercel/speed-insights/astro';
 
 import { setState } from '#utils/astro-state.ts';
 import locales from '#utils/locales.json';
@@ -92,9 +90,6 @@ const headerSiteConfig = {
 // State :
 setState('language', language);
 setState('url', Astro.url);
-
-// (Vercel's own scripts are laid at the end of the body : their custom elements, in the head, close it there. The styles
-// after them then fall in the body, where the router leaves them : each page kept those of the first one visited)
 ---
 
 <html lang={lang}>
@@ -192,8 +187,6 @@ setState('url', Astro.url);
 				<slot />
 			</main>
 		</div>
-		<Analytics />
-		<SpeedInsights />
 	</body>
 </html>
 

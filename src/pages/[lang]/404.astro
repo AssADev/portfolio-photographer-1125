@@ -1,14 +1,16 @@
 ---
+import { setState } from '#utils/astro-state.ts';
+import { t } from '#utils/i18n.ts';
+import locales from '#utils/locales.json';
+
 import '#styles/app.scss';
 
 import BaseLayout from '#layouts/BaseLayout.astro';
 import getSiteConfig from '#storyblok/helpers/getSiteConfig.ts';
-
-import { t } from '#utils/i18n.ts';
-import locales from '#utils/locales.json';
-import { setState } from '#utils/astro-state.ts';
-
 import ErrorLayout from '#storyblok/modules/error/ErrorLayout.astro';
+
+// (the first language's is `src/pages/404.astro`)
+export const getStaticPaths = () => locales.slice(1).map((lang) => ({ params: { lang } }));
 
 const { lang } = Astro.params;
 const language = (lang as string) || locales[0];

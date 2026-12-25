@@ -22,7 +22,7 @@ export type Cue =
 	| 'plop'
 	| 'leap'
 	| 'plunge'
-	/** The turtle : its head coming up, going down again */
+	/** The turtle : its head coming up, going down again (or the otter, slipping under a pad) */
 	| 'surface'
 	| 'sink'
 	/** A camera's ; a duck, a drake, a duckling calling, one of them dipping its head */

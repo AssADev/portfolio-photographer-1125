@@ -72,6 +72,11 @@ const SETTINGS = {
 	leaves: { cell: 0.34, spokes: 24, rings: [0.35, 0.7, 1] },
 	flowers: { cell: 0.24, spokes: 40, rings: [0.18, 0.42, 0.72, 1] }
 } as const;
+/** Their fans where the GPU is small : a few millimetres wide on a phone, each corner of a flower looking at all those around it */
+const MODEST = {
+	leaves: { spokes: 14, rings: [0.55, 1] },
+	flowers: { spokes: 26, rings: [0.42, 1] }
+} as const;
 
 /** The meadow's flowers, cells of `scripts/garden/meadow.mjs` : radius, height, cup, relief (`petals`, `inner`), `stand` for upright sprigs */
 type Bloom = { size: number; height: number; cup: number; petals?: number; inner?: number; stand?: number };
@@ -426,10 +431,12 @@ export class Litter {
 		private readonly kind: LitterKind,
 		private readonly inputs: GroundInputs,
 		scale = 1,
-		shadows = true
+		shadows = true,
+		modest = false
 	) {
 		this.settings = SETTINGS[kind];
-		this.geometry = createFan(this.settings.spokes, [...this.settings.rings]);
+		const { spokes, rings } = modest ? MODEST[kind] : this.settings;
+		this.geometry = createFan(spokes, [...rings]);
 		this.trailNode = texture(inputs.trail());
 		this.trackNode = texture(inputs.track());
 		this.cell = this.settings.cell / Math.sqrt(scale);

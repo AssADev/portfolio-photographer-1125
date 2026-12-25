@@ -910,7 +910,8 @@ export class Critters {
 		if (was.ball < 0.1 && ball >= 0.1 && kind === 'hedgehog') cue('curl', across);
 		if (begins('sniff') || begins('root')) cue(kind === 'hoglet' ? 'snuffle' : 'sniff', across);
 		if (begins('shake') && kind === 'hedgehog') cue('bristle', across);
-		if (now.step !== was.step && kind === 'hedgehog' && ball < 0.06) cue('step', across);
+		// (now and then as it trots, never at each step : so many small sounds crackle)
+		if (now.step !== was.step && now.step % 5 === 0 && kind === 'hedgehog' && ball < 0.06) cue('step', across);
 	}
 
 	public stand(party: Critter[], dt: number, time: number, camera: PerspectiveCamera) {

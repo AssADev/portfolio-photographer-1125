@@ -41,6 +41,8 @@ import type { GroundInputs } from './Grass';
 
 /** The blanket's grid over the fields' window (a vertex every two texels of the fields) */
 const SEGMENTS = 224;
+/** The same where the GPU is small */
+const MODEST_SEGMENTS = 112;
 /** How much of its depth the snow loses where the pointer packed it down */
 const TRACK_DEPTH = 0.5;
 
@@ -54,9 +56,13 @@ export class Snow {
 	public readonly mesh: Mesh;
 	private readonly trackNode;
 
-	constructor(private readonly inputs: GroundInputs) {
+	constructor(
+		private readonly inputs: GroundInputs,
+		modest = false
+	) {
 		this.trackNode = texture(inputs.track());
-		const geometry = new PlaneGeometry(1, 1, SEGMENTS, SEGMENTS);
+		const segments = modest ? MODEST_SEGMENTS : SEGMENTS;
+		const geometry = new PlaneGeometry(1, 1, segments, segments);
 		this.mesh = new Mesh(geometry, this.material());
 		this.mesh.frustumCulled = false;
 		this.mesh.name = 'Snow';

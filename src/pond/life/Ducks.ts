@@ -17,8 +17,8 @@ import { modelScarf } from './festive';
 /** A drake, a duck, a duckling (m, from bill to tail) ; how many ducklings may follow */
 const SIZE = { drake: 0.4, hen: 0.37, duckling: 0.145 } as const;
 const BROOD = 5;
-/** Their pace (m/s) ; hurried, how many times as fast, how long (s) ; how long before the first, between two crossings (s) */
-const LIFE = { pace: 0.12, hurry: 2.5, lasts: 2.4, first: [35, 75], next: [90, 170] } as const;
+/** Their pace (m/s) ; hurried, how many times as fast, how long (s), then how much faster than before, to the end ; how long before the first, between two crossings (s) */
+const LIFE = { pace: 0.12, hurry: 2.5, lasts: 2.4, wary: 1.5, first: [35, 75], next: [90, 170] } as const;
 /** Tipped up, its head under and its tail to the sky : how long (s), how long between two (s) */
 const TIP = { lasts: 3.6, every: [9, 22] } as const;
 /** Its goal is never nearer than that (m) */
@@ -130,6 +130,8 @@ export class Ducks {
 	private way: [number, number] = [0, 1];
 	private left = 0;
 	private hurried = 0;
+	/** Startled once, they are on their way out : they no longer stop to feed */
+	private fled = false;
 	private speaks = 4;
 	private wake = 0;
 
@@ -551,6 +553,7 @@ export class Ducks {
 		this.pace = LIFE.pace;
 		this.left = 0;
 		this.age = this.hurried = 0;
+		this.fled = false;
 		this.speaks = between(2.5, 6);
 		this.crossing = true;
 	}
@@ -558,8 +561,9 @@ export class Ducks {
 	/** Something fell at (x, z) : near one of them, they all hurry off, calling */
 	public startle(x: number, z: number) {
 		if (!this.near(x, z)) return;
+		if (!this.hurried) this.speaks = 0;
 		this.hurried = LIFE.lasts;
-		this.speaks = 0;
+		this.fled = true;
 		// (its head under : it comes back up from where it is)
 		for (const bird of this.flock) if (bird.tipping && bird.tipping < TIP.lasts - 0.6) bird.tipping = TIP.lasts - 0.6 * Math.min(1, bird.tipping / 0.7);
 	}
@@ -661,8 +665,8 @@ export class Ducks {
 		const hurry = lead.alarm;
 
 		// The first one's way, a point of it kept every so often for those behind
-		const tipped = lead.tipping > 0;
-		const want = tipped ? 0.012 : LIFE.pace * (1 + hurry * LIFE.hurry) * (0.9 + Math.sin(time * 0.5) * 0.1);
+		const tipped = lead.tipping > 0 && !this.hurried;
+		const want = tipped ? 0.012 : LIFE.pace * (this.fled ? LIFE.wary : 1) * (1 + hurry * LIFE.hurry) * (0.9 + Math.sin(time * 0.5) * 0.1);
 		this.pace += (want - this.pace) * (1 - Math.exp(-dt * (1.6 + hurry * 2.4)));
 		const bend = wrapAngle(this.steer(around) - this.heading);
 		this.heading += Math.max(-1, Math.min(1, bend * 1.8)) * dt * (0.9 + hurry * 1.6);
@@ -681,7 +685,7 @@ export class Ducks {
 		if (this.speaks < 0) {
 			const others = this.flock.length > 1 && !this.hurried && Math.random() < 0.55;
 			const bird = others ? this.flock[1 + Math.floor(Math.random() * (this.flock.length - 1))] : lead;
-			this.speaks = this.hurried ? between(0.7, 1.1) : this.flock.length > 2 ? between(7, 16) : between(16, 34);
+			this.speaks = this.hurried ? between(1.3, 1.9) : this.flock.length > 2 ? between(7, 16) : between(16, 34);
 			if (!view.outside(bird.x, bird.z) && !bird.tipping) {
 				bird.call = bird.kind === 'duckling' ? 0.35 : 0.75;
 				cue(bird.kind === 'duckling' ? 'peep' : bird.kind === 'drake' ? 'rasp' : 'quack', view.across(bird.x, bird.z));
@@ -710,7 +714,7 @@ export class Ducks {
 
 			// It tips up to feed, in the open, its tail to the sky
 			bird.tip -= dt;
-			if (bird.tip < 0 && !bird.tipping && !this.hurried) {
+			if (bird.tip < 0 && !bird.tipping && !this.fled) {
 				const open = !flora.pads.some(([px, pz, wide]) => Math.hypot(px - x, pz - z) < wide + 0.16) && !view.outside(x, z, -0.15) && depthAt(x, z) > 0.1 && iceAt(x, z, threshold) < 0.05;
 				bird.tip = open ? between(...TIP.every) * (small ? 1.4 : 1) : 1;
 				if (open && (!small || Math.random() < 0.5)) {

@@ -388,6 +388,10 @@ watch(
 	(dusk) => instance.value?.setDusk(dusk)
 );
 watch(
+	() => garden.value.sliding,
+	(sliding) => instance.value?.freeze(sliding)
+);
+watch(
 	() => [garden.value.opened, garden.value.lawnHeld] as const,
 	([opened, held], [wasOpened, wasHeld]) => {
 		// (a new array each time the store changes : only a change of either counts)
