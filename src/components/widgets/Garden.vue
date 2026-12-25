@@ -48,12 +48,12 @@ const MAX_POND_WAITS = 100;
 let shownItems: GardenItem[] | null = null;
 /** Its lawn was kept under a page, its prints sent off (`backdrop`) : coming back, they only fall on it again */
 let backdropped = false;
-/** The lawn of the home stays under the next page (its print flew to a project veiled over it : `voile`) */
+/** The lawn of the home stays under the next page (its print flew to a project laid over it) */
 let lawnKept = false;
 /** The project whose picture flies back to its print, back on the home (its address) */
 let returning: string | null = null;
 /**
- * The prints as last laid on the lawn (their pictures : `covered`), kept under the pages veiled over it : the way back
+ * The prints as last laid on the lawn (their pictures : `covered`), kept under the pages laid over it : the way back
  * from any project, opened from here or reached from another, heads for its print at once
  */
 let laid: GardenItem[] = [];
@@ -177,7 +177,7 @@ const startAnew = () => {
 	void onScene();
 };
 
-// A page gives its prints, or veils its lawn : the garden wakes up ; neither : it fades out, then sleeps
+// A page gives its prints, or lies over its lawn : the garden wakes up ; neither : it fades out, then sleeps
 const onScene = async () => {
 	clearTimeout(sleepTimeout);
 	const wanted = () => {
@@ -207,9 +207,9 @@ const onScene = async () => {
 	if (!created || !scene) return;
 	const { items } = $garden.get();
 
-	// The page of a project, veiled over the lawn : the lawn stays as it is, its prints gone
+	// The page of a project, over the lawn : the lawn stays as it is, its prints gone
 	if (scene === 'backdrop') {
-		// (the page coming in over it, its pictures and cards : the lawn veiled, at half pace meanwhile)
+		// (the page coming in over it, its pictures and cards : the lawn at half pace meanwhile)
 		created.ease(1800);
 		$gardenQuads.set([]);
 		$garden.setKey('visible', false);
@@ -482,7 +482,6 @@ const onResize = () => {
 		$garden.setKey('landing', instance.value.landing());
 };
 
-/** The photo of a print on screen : its four corners, and its white frame around it (fractions of its size) */
 /** A print's photo within its sheet (`sheet` : its corners on screen), and its white frame (fractions of the photo) */
 const photoIn = (sheet: [number, number][], landscape: boolean) => {
 	const [width, height] = landscape ? PRINT.photoLandscape : PRINT.photoPortrait;
@@ -515,13 +514,13 @@ const photoOf = (item: GardenItem, index: number) => {
 // the print's photo flies to it, and becomes its first picture
 /** How long a film playing on the picture flown back takes to fade onto its poster (ms : `ProjectStage`'s) */
 const FILM_FADE = 380;
+/** The pages asked for so far : one given up for another, once loaded, has no say any more in what the lawn does */
+let asked = 0;
 /**
  * The lawn goes for the page loaded. To the page that does not exist, it does not withdraw : it draws in to the round in
  * the middle of the screen, where the 4 — 4 comes back. To the pond, it stays until the pond is there, then withdraws as
- * it opens (`watch` of `pond`). To a project whose print is not there, it stays, veiled. To another path through the garden (`data-lawn`), it stays. All known once the page is there
+ * it opens (`watch` of `pond`). To a project whose print is not there, it stays, under it. To another path through the garden (`data-lawn`), it stays. All known once the page is there
  */
-/** The pages asked for so far : one given up for another, once loaded, has no say any more in what the lawn does */
-let asked = 0;
 const goFor = async (created: Garden, event: TransitionBeforePreparationEvent, gone?: Promise<void>) => {
 	if (!reducedMotion() && event.newDocument?.querySelector('.error-page')) {
 		$seamless.set('meadow');
@@ -550,7 +549,7 @@ const onBeforePreparation = (event: TransitionBeforePreparationEvent) => {
 	const way = ++asked;
 	if ($seamless.get() === 'lawn') return;
 	const toHome = isHomeUrl(event.to);
-	// From a project veiled over the lawn back to the home : its page fades away, and the picture looked at flies back,
+	// From a project over the lawn back to the home : its page fades away, and the picture looked at flies back,
 	// in its white frame, onto its print (which takes it from then on), as the others fall on the lawn again
 	if (instance.value && visible.value && $garden.get().backdrop && toHome && !reducedMotion()) {
 		$seamless.set('home');
@@ -675,7 +674,7 @@ const onBeforePreparation = (event: TransitionBeforePreparationEvent) => {
 		$garden.setKey('progress', index);
 	}
 	const load = event.loader;
-	// To a project's page : the lawn stays, veiled under it, only the prints go
+	// To a project's page : the lawn stays under it, only the prints go
 	if (photo) {
 		$garden.setKey('backdrop', true);
 		lawnKept = true;
@@ -758,16 +757,8 @@ onBeforeUnmount(() => {
 
 <style lang="scss" scoped>
 .garden {
-	position: fixed;
-	inset: 0;
-	z-index: 0;
-	display: block;
-	width: 100%;
+	@include scene-canvas;
 
-	// (the screen with Safari's bar at its smallest : its bar growing or shrinking never resizes the scene)
-	height: 100lvh;
-	pointer-events: none;
-	opacity: 0;
 	transition: opacity 0.8s $power2InOut;
 
 	&.is-visible {

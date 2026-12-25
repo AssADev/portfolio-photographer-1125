@@ -20,6 +20,8 @@ import { drawNoteInk, drawTagInk } from '../../garden/world/noteTexture';
 const { items, thumbnails, live } = defineProps<{
 	items: GardenItem[];
 	thumbnails: string[];
+	/** What each print shows, for the search engines (the links say their own names aloud) */
+	alts?: string[];
 	/** The garden runs : over it */
 	live: boolean;
 	/** What the cursor says over it */
@@ -133,7 +135,7 @@ onBeforeUnmount(() => unsubscribe?.());
 					:width="item.width"
 					:height="item.height"
 					loading="lazy"
-					alt=""
+					:alt="alts?.[index] ?? ''"
 					draggable="false"
 				/>
 			</a>

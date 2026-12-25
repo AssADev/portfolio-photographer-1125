@@ -436,13 +436,13 @@ onUnmounted(() => {
 	overflow: hidden;
 	color: $ink;
 	touch-action: none;
-	background: $whiteChoco;
+	background: $page;
 	transition: background-color 0.25s linear;
 
 	// The garden opens : its canvas shows under the loader, on the same paper ; the print falls on what is left of it
 	&.is-clear {
 		pointer-events: none;
-		background-color: rgba($whiteChoco, 0);
+		background-color: rgba($page, 0);
 	}
 }
 

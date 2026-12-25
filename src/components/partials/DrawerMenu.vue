@@ -33,6 +33,7 @@ const drawerRef = useTemplateRef('drawerRef');
 const containerRef = useTemplateRef('containerRef');
 const titleContainerRef = useTemplateRef('titleContainerRef');
 const socialsRef = useTemplateRef('socialsRef');
+const footRef = useTemplateRef('footRef');
 
 // Composables :
 const [innerEl, outerEl] = useAnimateHeight();
@@ -61,11 +62,14 @@ const openDrawer = () => {
 		0
 	);
 
-	const socialsLinks = socialsRef.value?.$el.querySelectorAll('a span');
-	socialsLinks.forEach((link: HTMLElement, index: number) => {
-		const reverseIndex = socialsLinks.length - 1 - index;
+	// (the lists of its foot side by side, each from its last line up)
+	footRef.value?.querySelectorAll('ul').forEach((list) => {
+		const links = list.querySelectorAll<HTMLElement>('a span');
+		links.forEach((link, index) => {
+			const reverseIndex = links.length - 1 - index;
 
-		tl!.add(animations['reveal-letters-speed'](link, { delay: 0.25 + reverseIndex * 0.125 }), 0);
+			tl!.add(animations['reveal-letters-speed'](link, { delay: 0.25 + reverseIndex * 0.125 }), 0);
+		});
 	});
 
 	return tl;
@@ -137,7 +141,10 @@ defineExpose({
 					</div>
 				</div>
 			</div>
-			<MenuSocials ref="socialsRef" />
+			<div ref="footRef" class="drawer-foot">
+				<MenuSocials ref="socialsRef" />
+				<slot name="foot" />
+			</div>
 		</div>
 	</div>
 </template>
@@ -208,6 +215,14 @@ defineExpose({
 	}
 }
 
+.drawer-foot {
+	display: grid;
+
+	& > * {
+		grid-area: 1 / 1;
+	}
+}
+
 .drawer-title-container {
 	display: flex;
 	flex-direction: column;
@@ -232,25 +247,12 @@ defineExpose({
 
 	&.form-error {
 		&::before {
-			opacity: 1;
-			transform: translate3d(0, 0, 0);
-			transition:
-				opacity 0.4s $power2Out,
-				transform 0.4s $power2Out;
+			@include sweep-in;
 		}
 	}
 
 	&::before {
-		content: '';
-		position: absolute;
-		inset: 0;
-		pointer-events: none;
-		background: map.get($gradients, 'form-error-drawer-body');
-		opacity: 0;
-		transform: translate3d(0, -50%, 0);
-		transition:
-			opacity 0.4s $power2Out,
-			transform 0.4s $power2Out 0.3s;
+		@include sweep(map.get($gradients, 'form-error-drawer-body'), translate3d(0, -50%, 0));
 	}
 
 	.drawer-inner-body {

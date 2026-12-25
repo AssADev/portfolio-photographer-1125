@@ -37,6 +37,84 @@ const swellOf = ({ at, lasts, much }: Spell, time: number) => {
 	return t > 0 && t < 1 ? much * Math.sin(t ** 0.8 * Math.PI) ** 2 : 0;
 };
 
+/** What the page is left to do between two of the sounds made : nothing to wait for, once one is to be heard */
+type Rest = () => Promise<void> | void;
+type Material = { noise: AudioBuffer; crackles: AudioBuffer[]; echo: AudioBuffer };
+
+/** Pink noise, its end melted into its start : it loops unheard */
+const makeNoise = async (context: BaseAudioContext, rest: Rest) => {
+	const { sampleRate } = context;
+	const length = Math.floor(NOISE * sampleRate);
+	const seam = Math.floor(SEAM * sampleRate);
+	const buffer = context.createBuffer(2, length, sampleRate);
+	for (let channel = 0; channel < 2; channel++) {
+		if (channel) await rest();
+		const samples = new Float32Array(length + seam);
+		let [low, mid, high] = [0, 0, 0];
+		for (let i = 0; i < samples.length; i++) {
+			const white = Math.random() * 2 - 1;
+			low = 0.99765 * low + white * 0.099046;
+			mid = 0.963 * mid + white * 0.2965164;
+			high = 0.57 * high + white * 1.0526913;
+			samples[i] = (low + mid + high + white * 0.1848) * 0.2;
+		}
+		const data = buffer.getChannelData(channel);
+		data.set(samples.subarray(0, length));
+		for (let i = 0; i < seam; i++) {
+			const turn = ((i / seam) * Math.PI) / 2;
+			data[i] = samples[i] * Math.sin(turn) + samples[length + i] * Math.cos(turn);
+		}
+	}
+	return buffer;
+};
+
+/** Tiny soft sparks, thick at first, then fewer and fewer (one sound for them all : they cost nothing) */
+const makeCrackle = (context: BaseAudioContext) => {
+	const { sampleRate } = context;
+	const buffer = context.createBuffer(1, Math.floor(CRACKLE * sampleRate), sampleRate);
+	const data = buffer.getChannelData(0);
+	for (let i = 0; i < 90; i++) {
+		const t = Math.random() ** 1.35;
+		const from = Math.floor(t * data.length * 0.97);
+		const fades = between(0.002, 0.007) * sampleRate;
+		const loud = between(0.2, 1) ** 2 * (1 - t * 0.55);
+		let smooth = 0;
+		for (let j = 0; j < fades * 5 && from + j < data.length; j++) {
+			smooth += (Math.random() * 2 - 1 - smooth) * 0.35;
+			data[from + j] += smooth * loud * Math.min(1, j / (0.0012 * sampleRate)) * Math.exp(-j / fades);
+		}
+	}
+	return buffer;
+};
+
+/** An open place's echo : soft, coming up slowly, long to die, its high notes gone first */
+const makeEcho = (context: BaseAudioContext) => {
+	const { sampleRate } = context;
+	const length = Math.floor(2.8 * sampleRate);
+	const buffer = context.createBuffer(2, length, sampleRate);
+	for (let channel = 0; channel < 2; channel++) {
+		const data = buffer.getChannelData(channel);
+		let smooth = 0;
+		for (let i = 0; i < length; i++) {
+			const along = i / length;
+			smooth += (Math.random() * 2 - 1 - smooth) * (0.36 - along * 0.3);
+			data[i] = smooth * (1 - along) ** 3.4 * Math.min(1, i / (0.045 * sampleRate));
+		}
+	}
+	return buffer;
+};
+
+/** What all its sounds are drawn from, a part at a time : made at once, it held the page for some frames */
+export const makeMaterial = async (context: BaseAudioContext, rest: Rest): Promise<Material> => {
+	const noise = await makeNoise(context, rest);
+	await rest();
+	const crackles = Array.from({ length: 4 }, () => makeCrackle(context));
+	await rest();
+	const echo = makeEcho(context);
+	await rest();
+	return { noise, crackles, echo };
+};
+
 /**
  * What the garden and the pond sound like, very low : no recording, all of it made here (nothing to download, never the
  * same twice). No music, nothing that beeps nor bounces, and nothing that goes on : silence first (a wind or a water
@@ -82,7 +160,10 @@ export class Soundscape {
 	/** Where the brook runs (-1, the left, to 1) */
 	private readonly brookSide = Math.random() < 0.5 ? -0.32 : 0.32;
 
-	constructor(private readonly context: BaseAudioContext) {
+	constructor(
+		private readonly context: BaseAudioContext,
+		{ noise, crackles, echo }: Material
+	) {
 		this.out = context.createGain();
 		this.out.gain.value = 0;
 		// (never louder than this, whatever adds up)
@@ -100,10 +181,10 @@ export class Soundscape {
 		this.bed.type = 'highpass';
 		this.bed.frequency.value = 130;
 		this.bed.connect(this.out);
-		this.noise = this.makeNoise();
-		this.crackles = Array.from({ length: 4 }, () => this.makeCrackle());
+		this.noise = noise;
+		this.crackles = crackles;
 		this.echo = context.createConvolver();
-		this.echo.buffer = this.makeEcho();
+		this.echo.buffer = echo;
 		this.echo.connect(this.out);
 
 		this.layers = {
@@ -865,67 +946,5 @@ export class Soundscape {
 		source.connect(filter).connect(gain).connect(panner).connect(this.bed);
 		source.start(0, Math.random() * NOISE);
 		return { gain, filter };
-	}
-
-	/** Pink noise, its end melted into its start : it loops unheard */
-	private makeNoise() {
-		const { sampleRate } = this.context;
-		const length = Math.floor(NOISE * sampleRate);
-		const seam = Math.floor(SEAM * sampleRate);
-		const buffer = this.context.createBuffer(2, length, sampleRate);
-		for (let channel = 0; channel < 2; channel++) {
-			const samples = new Float32Array(length + seam);
-			let [low, mid, high] = [0, 0, 0];
-			for (let i = 0; i < samples.length; i++) {
-				const white = Math.random() * 2 - 1;
-				low = 0.99765 * low + white * 0.099046;
-				mid = 0.963 * mid + white * 0.2965164;
-				high = 0.57 * high + white * 1.0526913;
-				samples[i] = (low + mid + high + white * 0.1848) * 0.2;
-			}
-			const data = buffer.getChannelData(channel);
-			data.set(samples.subarray(0, length));
-			for (let i = 0; i < seam; i++) {
-				const turn = ((i / seam) * Math.PI) / 2;
-				data[i] = samples[i] * Math.sin(turn) + samples[length + i] * Math.cos(turn);
-			}
-		}
-		return buffer;
-	}
-
-	/** Tiny soft sparks, thick at first, then fewer and fewer (one sound for them all : they cost nothing) */
-	private makeCrackle() {
-		const { sampleRate } = this.context;
-		const buffer = this.context.createBuffer(1, Math.floor(CRACKLE * sampleRate), sampleRate);
-		const data = buffer.getChannelData(0);
-		for (let i = 0; i < 90; i++) {
-			const t = Math.random() ** 1.35;
-			const from = Math.floor(t * data.length * 0.97);
-			const fades = between(0.002, 0.007) * sampleRate;
-			const loud = between(0.2, 1) ** 2 * (1 - t * 0.55);
-			let smooth = 0;
-			for (let j = 0; j < fades * 5 && from + j < data.length; j++) {
-				smooth += (Math.random() * 2 - 1 - smooth) * 0.35;
-				data[from + j] += smooth * loud * Math.min(1, j / (0.0012 * sampleRate)) * Math.exp(-j / fades);
-			}
-		}
-		return buffer;
-	}
-
-	/** An open place's echo : soft, coming up slowly, long to die, its high notes gone first */
-	private makeEcho() {
-		const { sampleRate } = this.context;
-		const length = Math.floor(2.8 * sampleRate);
-		const buffer = this.context.createBuffer(2, length, sampleRate);
-		for (let channel = 0; channel < 2; channel++) {
-			const data = buffer.getChannelData(channel);
-			let smooth = 0;
-			for (let i = 0; i < length; i++) {
-				const along = i / length;
-				smooth += (Math.random() * 2 - 1 - smooth) * (0.36 - along * 0.3);
-				data[i] = smooth * (1 - along) ** 3.4 * Math.min(1, i / (0.045 * sampleRate));
-			}
-		}
-		return buffer;
 	}
 }

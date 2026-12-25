@@ -243,25 +243,12 @@ $border: 1px solid rgba($eerieBlack, 0.08);
 
 		@include hover {
 			&::before {
-				opacity: 1;
-				transform: translate3d(0, 0, 0);
-				transition:
-					opacity 0.4s $power2Out,
-					transform 0.4s $power2Out;
+				@include sweep-in;
 			}
 		}
 
 		&::before {
-			content: '';
-			position: absolute;
-			inset: 0;
-			pointer-events: none;
-			background: map.get($gradients, 'menu-khaki');
-			opacity: 0;
-			transform: translate3d(-50%, 0, 0);
-			transition:
-				opacity 0.4s $power2Out,
-				transform 0.4s $power2Out 0.3s;
+			@include sweep(map.get($gradients, 'menu-khaki'));
 		}
 
 		button {
@@ -298,19 +285,6 @@ $border: 1px solid rgba($eerieBlack, 0.08);
 			width: 100%;
 			padding-inline-end: var(--menu-padding-inline);
 			color: $khaki;
-		}
-	}
-}
-
-:deep(.drawer-footer) {
-	button {
-		display: flex;
-		align-items: center;
-		width: 100%;
-		height: 100%;
-
-		span {
-			@include roobert-14-uppercase;
 		}
 	}
 }

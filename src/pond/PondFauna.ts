@@ -36,7 +36,6 @@ import {
 import {
 	AdditiveBlending,
 	BufferAttribute,
-	BufferGeometry,
 	DoubleSide,
 	Group,
 	InstancedBufferAttribute,
@@ -59,6 +58,7 @@ import type { Season } from '../garden/seasons';
 import { type Float, type Vec2, type Vec3, multiplied } from '../garden/shared';
 import { gardenImage, loadAtlas, standIn } from '../garden/textures';
 import { cellUV, insideCell } from '../garden/world/atlases';
+import { sheet } from '../garden/world/insectSheet';
 import { isHandheld } from '../utils/device';
 import type { Flora } from './Flora';
 import type { Ripples } from './Ripples';
@@ -731,18 +731,6 @@ const SEASON_FLIERS: Record<Season, FlierName[]> = {
 	summer: ['scarlet', 'elegans'],
 	autumn: ['puella'],
 	winter: ['peacock']
-};
-
-const sheet = (x0: number, x1: number) => {
-	const geometry = new BufferGeometry();
-	geometry.setAttribute(
-		'position',
-		new BufferAttribute(new Float32Array([x0, -0.5, 0, x1, -0.5, 0, x1, 0.5, 0, x0, 0.5, 0]), 3)
-	);
-	geometry.setAttribute('normal', new BufferAttribute(new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]), 3));
-	geometry.setAttribute('uv', new BufferAttribute(new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), 2));
-	geometry.setIndex([0, 1, 2, 0, 2, 3]);
-	return geometry;
 };
 
 class Flier {

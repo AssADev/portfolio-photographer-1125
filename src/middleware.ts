@@ -2,6 +2,7 @@ import { onRequest as storyblokMiddleware } from '@storyblok/astro/middleware.ts
 import { defineMiddleware, sequence } from 'astro:middleware';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
+import { legal } from '#utils/legal.ts';
 import locales from '#utils/locales.json';
 import parseUrl from '#utils/parseUrl.ts';
 
@@ -25,9 +26,10 @@ const isInternalRoute = (pathname: string) =>
 	specialApiSlugs.some((slug) => pathname === `/${slug}` || pathname.startsWith(`/${slug}/`));
 
 /**
- * 404 and 500 are known routes :
+ * The pages made here, not in Storyblok, are known routes : 404, 500, the legal ones
  */
-const isErrorRoute = (pathname: string) => /^\/(?:[a-z]{2}\/)?(?:404|500)\/?$/.test(pathname);
+const ownPages = ['404', '500', ...Object.keys(legal[DEFAULT_LOCALE])];
+const isOwnPage = (pathname: string) => ownPages.includes(pathname.replace(/^\/(?:[a-z]{2}\/)?|\/$/g, ''));
 
 /**
  * Set headers on a response, even if its headers are immutable (e.g. `Response.redirect()`) :
@@ -87,7 +89,7 @@ const defaultLocaleMiddleware = defineMiddleware(({ url, redirect }, next) => {
  * so unknown URLs (bots, typos...) don't trigger any Storyblok request for the story.
  */
 const validateRoute = defineMiddleware(async ({ url, locals }, next) => {
-	if (isInternalRoute(url.pathname) || isErrorRoute(url.pathname)) return next();
+	if (isInternalRoute(url.pathname) || isOwnPage(url.pathname)) return next();
 
 	// The preview can display unpublished stories, the page itself will return a 404 if needed :
 	if (locals.isPreviewMode) return next();

@@ -1,9 +1,10 @@
 /**
  * `most` : frames the GPU may have before it at once. `stuck` : one of them this long at it (ms), it hangs ; `known` :
  * frames it must have done first (its first ones wait for their shaders, seconds on a slow PC). `beat` : how often it is
- * looked at (ms), `slept` : the most one look counts for (a computer woken : the time it slept is not the GPU's)
+ * looked at (ms), `slept` : the most one look counts for (a computer woken : the time it slept is not the GPU's). `held` :
+ * how long a place is kept for the scene whose turn it is (ms ; gone to sleep meanwhile, it never comes for it)
  */
-const FLOW = { most: 4, stuck: 6000, known: 60, beat: 500, slept: 1000 };
+const FLOW = { most: 4, stuck: 6000, known: 60, beat: 500, slept: 1000, held: 200 };
 
 /**
  * The frames given to a GPU, and those it is done with. A browser that shows frames without waiting for them (Safari)
@@ -16,6 +17,7 @@ export class Flow {
 	private waited = 0;
 	private looked = 0;
 	private timer: ReturnType<typeof setInterval> | undefined;
+	private next: { scene: object; until: number } | null = null;
 	/** Called once, when the GPU hangs */
 	public readonly onStuck = new Set<() => void>();
 
@@ -26,6 +28,28 @@ export class Flow {
 	/** It has enough before it : this frame is not to be drawn */
 	public get isFull() {
 		return this.waiting >= FLOW.most;
+	}
+
+	/**
+	 * This frame of `scene` is not to be drawn : it is full, or the place left is another's, turned away before it. (Two
+	 * scenes at once : the first asked took every place, the pond stood still for seconds as it opened on the lawn)
+	 */
+	public turnsAway(scene: object) {
+		const now = performance.now();
+		if (this.next && now > this.next.until) this.next = null;
+		const isNext = !this.next || this.next.scene === scene;
+		if (this.isFull) {
+			if (isNext) this.next = { scene, until: now + FLOW.held };
+			return true;
+		}
+		if (!isNext) return true;
+		this.next = null;
+		return false;
+	}
+
+	/** `scene` stops drawing : its turn is the other's at once */
+	public leave(scene: object) {
+		if (this.next?.scene === scene) this.next = null;
 	}
 
 	/** A frame just given to it */

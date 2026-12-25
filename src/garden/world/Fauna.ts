@@ -26,8 +26,6 @@ import {
 	vec4
 } from 'three/tsl';
 import {
-	BufferAttribute,
-	BufferGeometry,
 	DoubleSide,
 	Group,
 	InstancedBufferAttribute,
@@ -69,6 +67,7 @@ import type { Prints } from './Prints';
 import type { Wind } from './Wind';
 import { atlases, cellUV, insideCell } from './atlases';
 import { createFan } from './fan';
+import { sheet } from './insectSheet';
 import { partedAt, passed } from './passers';
 import { bending, createStem, stemAt, stemColor } from './stem';
 
@@ -309,18 +308,6 @@ const SEASON_INSECTS: Record<Season, { fliers: InsectName[]; ladybirds: number[]
 };
 
 type InsectState = 'away' | 'arriving' | 'landed' | 'leaving' | 'orbit';
-
-const sheet = (x0: number, x1: number) => {
-	const geometry = new BufferGeometry();
-	geometry.setAttribute(
-		'position',
-		new BufferAttribute(new Float32Array([x0, -0.5, 0, x1, -0.5, 0, x1, 0.5, 0, x0, 0.5, 0]), 3)
-	);
-	geometry.setAttribute('normal', new BufferAttribute(new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]), 3));
-	geometry.setAttribute('uv', new BufferAttribute(new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), 2));
-	geometry.setIndex([0, 1, 2, 0, 2, 3]);
-	return geometry;
-};
 
 class Insect {
 	public readonly group = new Group();

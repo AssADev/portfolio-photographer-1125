@@ -7,6 +7,7 @@ import { toGardenItems } from '#storyblok/helpers/gardenItems.ts';
 import { getProjects } from '#storyblok/helpers/getProjects.ts';
 import { getServices } from '#storyblok/helpers/getServices.ts';
 import { projectNumbers, projectsOrder } from '#storyblok/helpers/projectPage.ts';
+import { projectAlt, projectSeo, withCities } from '#storyblok/helpers/projectSeo.ts';
 import { readTwins } from '#storyblok/helpers/twinPictures.ts';
 import { richTextToPlainText } from '#utils/richTextToPlainText.ts';
 import { getState } from '#utils/astro-state.ts';
@@ -17,6 +18,7 @@ type Props = { blok: StoryblokHome };
 
 const { blok } = Astro.props;
 const language = getState('language', locales[0]) as string;
+const { identity } = Astro.locals.siteConfig;
 
 // The projects of the home's layouts, in their order :
 const projects =
@@ -29,14 +31,18 @@ const [services, { projects: all }] = await Promise.all([
 	getProjects(language, preview)
 ]);
 const numbers = projectNumbers(projectsOrder(all, { content: blok } as ISbStoryData<StoryblokHome>));
-await readTwins(projects.filter((project) => typeof project !== 'string'));
-const items = toGardenItems(projects, language, services, numbers);
+const stories = projects.filter((project) => typeof project !== 'string');
+await readTwins(stories);
+const items = toGardenItems(stories, language, services, numbers);
 // (the plain list's pictures : much smaller than the garden's)
 const thumbnails = items.map((item) => resized(item.image, 840));
+const alts = items.map(({ id }) =>
+	projectAlt(projectSeo(stories.find(({ uuid }) => uuid === id)!, language, identity, services))
+);
 
-const title = richTextToPlainText(blok.hero?.[0]?.title) || Astro.locals.siteConfig.identity;
+const title = withCities(richTextToPlainText(blok.hero?.[0]?.title) || identity, language);
 ---
 
 <h1 class="sr-only">{title}</h1>
 
-<HomeGarden items={items} thumbnails={thumbnails} client:load />
+<HomeGarden items={items} thumbnails={thumbnails} alts={alts} client:load />

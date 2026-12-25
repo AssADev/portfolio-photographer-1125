@@ -283,7 +283,7 @@ onBeforeUnmount(() => {
 
 	// (until its garden runs : where it cannot, the site's paper, as on the other pages)
 	.expects-garden &:not(.is-live) {
-		background: $whiteChoco;
+		background: $page;
 	}
 }
 

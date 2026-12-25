@@ -10,6 +10,7 @@ import { escapeHtml } from '#utils/escapeHtml.ts';
 import { getFieldConfig, mapToProps } from '#utils/form.ts';
 import { formatDateForSubmission } from '#utils/formatDate.ts';
 import { formatIndex } from '#utils/formatIndex.ts';
+import { pagePath } from '#utils/homePath.ts';
 import { sleep } from '#utils/sleep.ts';
 
 import Button from '#components/utils/Button.vue';
@@ -250,6 +251,10 @@ const { onLabelLeave, onLabelEnter } = useLabelSwap(isAnimating);
 							:autocomplete="getFieldConfig(field).autocomplete"
 							:items="field.items"
 						/>
+						<p class="form-privacy">
+							{{ $t('formPrivacy') }}
+							<a :href="pagePath('privacy', language)">{{ $t('privacy') }}</a>
+						</p>
 					</div>
 
 					<Button ref="submitCtaRef" type="submit" class="submit-cta" :disabled="loading || isAnimating">
@@ -320,7 +325,7 @@ const { onLabelLeave, onLabelEnter } = useLabelSwap(isAnimating);
 	overflow-y: auto;
 	border-top: 1px solid rgba($eerieBlack, 0.08);
 
-	:deep(.field-container:last-child .field-wrapper) {
+	:deep(.field-container:last-of-type .field-wrapper) {
 		border-bottom: none;
 	}
 }
@@ -355,6 +360,18 @@ const { onLabelLeave, onLabelEnter } = useLabelSwap(isAnimating);
 	flex: none;
 	text-decoration: underline;
 	text-underline-offset: 3px;
+}
+
+.form-privacy {
+	@include roobert-12;
+
+	padding: 12px var(--menu-padding-inline);
+	color: $mute;
+
+	a {
+		text-decoration: underline;
+		text-underline-offset: 0.2em;
+	}
 }
 
 .submit-cta {

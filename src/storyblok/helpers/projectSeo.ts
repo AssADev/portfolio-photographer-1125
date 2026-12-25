@@ -21,7 +21,7 @@ const KINDS: Record<Kind, Record<string, string>> = {
 	pets: { fr: 'Séance photo animalière', en: 'Pet photo session' },
 	individual: { fr: 'Séance photo individuelle', en: 'Portrait photo session' },
 	'couples-and-families': { fr: 'Séance photo de couple et famille', en: 'Couple and family photo session' },
-	events: { fr: "Reportage photo d'événement", en: 'Event photography' }
+	events: { fr: "Reportage photo d'évènement", en: 'Event photography' }
 };
 /** The same, shorter : where the whole of it would not fit in a title */
 const SHORT: Record<string, { events: string; session: string }> = {
@@ -32,6 +32,16 @@ const SHORT: Record<string, { events: string; session: string }> = {
 const COUNTRIES = ['france'];
 /** The other countries gone to, as the CMS says them : never taken for a city, said in each language */
 const ABROAD: Record<string, Record<string, string>> = { italie: { fr: 'Italie', en: 'Italy' } };
+const abroad = (part: string) => ABROAD[part.trim().toLocaleLowerCase()];
+
+/** A place as the CMS has it, its country said in the page's language (« Milan, Italie », « Milan, Italy ») */
+export const placeIn = (location: string | undefined, language: string) =>
+	(location ?? '')
+		.split(',')
+		.map((part) => abroad(part)?.[language] ?? part.trim())
+		.filter(Boolean)
+		.join(', ');
+
 /** The places said « au », not « à » (« au Château de Thillombois ») */
 const MASCULINE = /^(château|parc|domaine|jardin|lac|musée|théâtre|stade|centre|palais|port|moulin)(?!\p{L})/iu;
 
@@ -55,6 +65,10 @@ export const sessionOf = (slug: string | undefined, language: string) => KINDS[s
 /** « à Metz et Nancy » : where the sessions take place */
 export const inCities = (language: string) =>
 	`${isFrench(language) ? 'à' : 'in'} ${business.areaServed.join(isFrench(language) ? ' et ' : ' and ')}`;
+
+/** A title, the cities after it (« Photographe de portraits à Metz et Nancy ») : as it is, if it says one already */
+export const withCities = (title: string, language: string) =>
+	business.areaServed.some((city) => title.includes(city)) ? title : `${title} ${inCities(language)}`;
 
 export type ProjectSeo = {
 	name: string;
@@ -91,7 +105,6 @@ export const projectSeo = (
 		.split(',')
 		.map((part) => part.trim())
 		.filter((part) => part && !COUNTRIES.includes(part.toLocaleLowerCase()));
-	const abroad = (part: string) => ABROAD[part.toLocaleLowerCase()];
 	const cities = parts.filter((part) => !abroad(part));
 	const date = informations?.date ? formatDateMonthYear(informations.date.replace(' ', 'T'), language) : '';
 	return {
@@ -99,7 +112,7 @@ export const projectSeo = (
 		kind: slug && slug in KINDS ? slug : undefined,
 		session: sessionOf(slug, language) || (SHORT[language] ?? SHORT.fr).session,
 		city: cities.at(-1) ?? '',
-		place: parts.map((part) => abroad(part)?.[language] ?? part).join(', '),
+		place: placeIn(parts.join(), language),
 		venue: cities.length > 1 || MASCULINE.test(cities[0] ?? ''),
 		// (the months are written in lowercase in French only)
 		when: isFrench(language) ? date.toLocaleLowerCase(language) : date,
@@ -139,17 +152,15 @@ export const projectSummary = (seo: ProjectSeo, pictures: number, films: number)
 	return `${session}: ${name}, shot ${done.filter(Boolean).join(' ')}. ${pictures} images to discover${film}, one after the other.`;
 };
 
-/** The alt text of its picture `index` (from 0) of `total`, when none was written in the CMS */
-export const projectPictureAlt = (
-	{ name, session, city, language, identity }: ProjectSeo,
-	index: number,
-	total: number
-) => {
+/** The alt text of its print : « Suzane à Nancy, reportage photo d'évènement par Téo Gravel » */
+export const projectAlt = ({ name, session, city, language, identity }: ProjectSeo) => {
 	const what = [name, inPlace(city, language)].filter(Boolean).join(' ');
-	return isFrench(language)
-		? `${what}, ${session.toLocaleLowerCase('fr')} par ${identity} (image ${index + 1} sur ${total})`
-		: `${what}, ${session.toLocaleLowerCase('en')} by ${identity} (image ${index + 1} of ${total})`;
+	return `${what}, ${session.toLocaleLowerCase(language)} ${isFrench(language) ? 'par' : 'by'} ${identity}`;
 };
+
+/** The alt text of its picture `index` (from 0) of `total`, when none was written in the CMS */
+export const projectPictureAlt = (seo: ProjectSeo, index: number, total: number) =>
+	`${projectAlt(seo)} (image ${index + 1} ${isFrench(seo.language) ? 'sur' : 'of'} ${total})`;
 
 /** Whether an asset's alt text is the one made from its filename (none was written in the CMS) */
 export const isWrittenAlt = (alt: string | undefined, filename: string, story: ISbStoryData) =>

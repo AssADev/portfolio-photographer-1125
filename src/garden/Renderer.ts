@@ -48,14 +48,19 @@ export class Renderer extends ThreeRenderer {
 		this.flow?.onStuck.add(this.onStuck);
 	}
 
-	/** The GPU has enough before it : a frame drawn now would only wait behind the others */
+	/** The GPU has enough before it (a frame drawn now would only wait behind the others), or it is the other scene's turn */
 	public get isSwamped() {
-		return !!this.flow?.isFull;
+		return !!this.flow?.turnsAway(this);
 	}
 
 	/** A frame is drawn, all of its passes */
 	public drawn() {
 		this.flow?.sent();
+	}
+
+	public override setAnimationLoop(callback: Parameters<ThreeRenderer['setAnimationLoop']>[0]) {
+		if (!callback) this.flow?.leave(this);
+		return super.setAnimationLoop(callback);
 	}
 
 	/** Left as it was, it went on hanging the GPU each time the system restarted it, until the system itself went down */

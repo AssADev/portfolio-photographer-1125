@@ -16,11 +16,11 @@ const ANSWERS = [
 	'Prestation Individuels',
 	'Prestation Animaliers',
 	'Prestation Couples & Familles',
-	'Prestation Événements'
+	'Prestation Évènements'
 ];
 
 test('the service of a page finds its answer in the form, whatever its accents and its spaces', () => {
-	assert.equal(answerFor('Évènements', ANSWERS), 'Prestation Événements');
+	assert.equal(answerFor('Événements', ANSWERS), 'Prestation Évènements');
 	assert.equal(answerFor('Couples &\u00a0Familles', ANSWERS), 'Prestation Couples & Familles');
 	assert.equal(
 		answerFor('Couples & Famillies', ['Pets service', 'Couples & Families service']),
@@ -130,6 +130,43 @@ test('a slow GPU is never given more than four frames at once', async () => {
 	done.shift()();
 	await Promise.resolve();
 	assert.equal(flow.isFull, false);
+	done.forEach((resolve) => resolve());
+	await Promise.resolve();
+});
+
+test('two scenes at once take turns, one gone leaves its own to the other', async (t) => {
+	let now = 0;
+	t.mock.method(performance, 'now', () => now);
+	const done = [];
+	const flow = new Flow({ onSubmittedWorkDone: () => new Promise((resolve) => done.push(resolve)) });
+	const [lawn, pond] = [{}, {}];
+	const drawn = new Map([
+		[lawn, 0],
+		[pond, 0]
+	]);
+	// (each asks at every frame, always the lawn first ; the GPU ends one frame every `pace` ms)
+	const run = async (scenes, frames, pace) => {
+		for (let i = 0; i < frames; i++) {
+			now += 10;
+			if (now % pace === 0) done.shift()?.();
+			await Promise.resolve();
+			for (const scene of scenes) {
+				if (flow.turnsAway(scene)) continue;
+				flow.sent();
+				drawn.set(scene, drawn.get(scene) + 1);
+			}
+		}
+	};
+	await run([lawn, pond], 200, 10);
+	assert.ok(Math.abs(drawn.get(lawn) - drawn.get(pond)) <= 4, [...drawn.values()].join(' / '));
+	// (a slow one just as much)
+	drawn.set(lawn, 0).set(pond, 0);
+	await run([lawn, pond], 400, 400);
+	assert.ok(drawn.get(pond) >= 4 && drawn.get(lawn) >= 4, [...drawn.values()].join(' / '));
+	drawn.set(lawn, 0);
+	flow.leave(pond);
+	await run([lawn], 100, 10);
+	assert.ok(drawn.get(lawn) >= 95, String(drawn.get(lawn)));
 	done.forEach((resolve) => resolve());
 	await Promise.resolve();
 });

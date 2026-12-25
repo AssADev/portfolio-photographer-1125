@@ -4,20 +4,17 @@ import { useTemplateRef } from 'vue';
 import Field from '#components/partials/Forms/Field.vue';
 import type { FieldProps } from '#components/partials/Forms/types.ts';
 
+import { useTextInput } from '#composables/useTextInput.ts';
+
 // Props :
 const model = defineModel<string>({ default: '' });
 
 const { noCheck, ...props } = defineProps<FieldProps>();
 
 // Refs :
-const inputEl = useTemplateRef('input');
+const inputEl = useTemplateRef<HTMLInputElement>('input');
 
-// Methods :
-const blur = () => inputEl.value?.blur();
-const focus = () => inputEl.value?.focus();
-const clear = () => ((model.value = ''), focus());
-
-defineExpose({ focus, blur, clear });
+defineExpose(useTextInput(inputEl, model));
 </script>
 
 <template>

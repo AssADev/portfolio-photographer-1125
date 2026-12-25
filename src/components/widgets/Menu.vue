@@ -3,6 +3,8 @@ import gsap from 'gsap';
 import { computed, inject, ref, useTemplateRef } from 'vue';
 
 import { animations } from '#utils/Animations.ts';
+import { pagePath } from '#utils/homePath.ts';
+import { getLocale } from '#utils/i18n.ts';
 import { nl2br } from '#utils/nl2br.ts';
 
 import DrawerMenu from '#components/partials/DrawerMenu.vue';
@@ -20,6 +22,7 @@ const { services } = defineProps<{ services?: MenuServices }>();
 const toggled = defineModel<boolean>('toggled', { default: false });
 
 const { identity, menuDescription, menuLinks } = siteConfig;
+const language = getLocale();
 
 // Composables :
 const { location } = useRouter();
@@ -158,6 +161,20 @@ defineExpose({
 				</a>
 			</li>
 		</ul>
+		<template #foot>
+			<ul class="menu-legal">
+				<li>
+					<a :href="pagePath('legal-notice', language)">
+						<span>{{ $t('legalNotice') }}</span>
+					</a>
+				</li>
+				<li>
+					<a :href="pagePath('privacy', language)">
+						<span>{{ $t('privacy') }}</span>
+					</a>
+				</li>
+			</ul>
+		</template>
 	</DrawerMenu>
 </template>
 
@@ -173,8 +190,7 @@ $border: 1px solid rgba($white, 0.08);
 
 	@include hover-child-not-self('> li.active') {
 		&::before {
-			opacity: 0;
-			transform: translate3d(-50%, 0, 0);
+			@include sweep-out;
 		}
 	}
 
@@ -188,11 +204,7 @@ $border: 1px solid rgba($white, 0.08);
 
 		@include hover {
 			&::before {
-				opacity: 1;
-				transform: translate3d(0, 0, 0);
-				transition:
-					opacity 0.4s $power2Out,
-					transform 0.4s $power2Out;
+				@include sweep-in;
 			}
 
 			& > a {
@@ -202,11 +214,7 @@ $border: 1px solid rgba($white, 0.08);
 
 		&.active {
 			&::before {
-				opacity: 1;
-				transform: translate3d(0, 0, 0);
-				transition:
-					opacity 0.4s $power2Out,
-					transform 0.4s $power2Out;
+				@include sweep-in;
 			}
 
 			& > a {
@@ -216,16 +224,7 @@ $border: 1px solid rgba($white, 0.08);
 		}
 
 		&::before {
-			content: '';
-			position: absolute;
-			inset: 0;
-			pointer-events: none;
-			background: map.get($gradients, 'menu-white');
-			opacity: 0;
-			transform: translate3d(-50%, 0, 0);
-			transition:
-				opacity 0.4s $power2Out,
-				transform 0.4s $power2Out 0.3s;
+			@include sweep(map.get($gradients, 'menu-white'));
 		}
 
 		& > a {
@@ -246,6 +245,30 @@ $border: 1px solid rgba($white, 0.08);
 	}
 }
 
+// (facing the last of the social links, on their very lines : `MenuSocials`)
+.menu-legal {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	place-self: end;
+	align-items: flex-end;
+	margin: 0 var(--menu-padding-inline) calc(var(--header-height) + 17px) 0;
+
+	a {
+		@include a11y-focus;
+		@include roobert-12-uppercase;
+
+		position: relative;
+		display: flex;
+		opacity: 0.5;
+		transition: opacity 0.4s $power2Out;
+
+		@include hover {
+			opacity: 1;
+		}
+	}
+}
+
 // The services, as tiles two by two, under their folder's label :
 .services-label {
 	@include roobert-12-uppercase;
@@ -262,8 +285,7 @@ $border: 1px solid rgba($white, 0.08);
 
 	@include hover-child-not-self('li.active') {
 		&::before {
-			opacity: 0;
-			transform: translate3d(-50%, 0, 0);
+			@include sweep-out;
 		}
 
 		span {
@@ -277,11 +299,7 @@ $border: 1px solid rgba($white, 0.08);
 		@include hover {
 			a {
 				&::before {
-					opacity: 1;
-					transform: translate3d(0, 0, 0);
-					transition:
-						opacity 0.4s $power2Out,
-						transform 0.4s $power2Out;
+					@include sweep-in;
 				}
 
 				span {
@@ -294,11 +312,7 @@ $border: 1px solid rgba($white, 0.08);
 			pointer-events: none;
 
 			&::before {
-				opacity: 1;
-				transform: translate3d(0, 0, 0);
-				transition:
-					opacity 0.4s $power2Out,
-					transform 0.4s $power2Out;
+				@include sweep-in;
 			}
 
 			span {
@@ -320,16 +334,7 @@ $border: 1px solid rgba($white, 0.08);
 
 		// (the light sweeping in from the left, as on the menu's rows)
 		&::before {
-			content: '';
-			position: absolute;
-			inset: 0;
-			pointer-events: none;
-			background: linear-gradient(90deg, rgba($white, 0.12) 0%, rgba($white, 0) 100%);
-			opacity: 0;
-			transform: translate3d(-50%, 0, 0);
-			transition:
-				opacity 0.4s $power2Out,
-				transform 0.4s $power2Out 0.3s;
+			@include sweep(linear-gradient(90deg, rgba($white, 0.12) 0%, rgba($white, 0) 100%));
 		}
 
 		span {
@@ -337,37 +342,6 @@ $border: 1px solid rgba($white, 0.08);
 			display: block;
 			opacity: 0.6;
 			transition: opacity 0.4s $power2Out;
-		}
-	}
-}
-
-.languages-selector-container {
-	display: flex;
-	gap: 5px;
-	align-items: center;
-
-	li {
-		@include hover {
-			a {
-				opacity: 1;
-			}
-		}
-
-		& > * {
-			display: flex;
-		}
-
-		a {
-			@include a11y-focus;
-			@include roobert-12-uppercase;
-
-			position: relative;
-			opacity: 0.5;
-			transition: opacity 0.4s $power2Out;
-		}
-
-		span {
-			@include roobert-12-uppercase;
 		}
 	}
 }

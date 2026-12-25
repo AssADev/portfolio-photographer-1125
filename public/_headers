@@ -4,6 +4,14 @@
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
   Content-Security-Policy: frame-ancestors 'self'
 
+# Another language is another site (`ScriptUtilities`) : told apart by this, Safari gives it a process of its own, the last
+# one's memory not kept with it (an iPhone ends a page at 2.1 GB, reached on the second visit without it)
+/en
+  Cross-Origin-Opener-Policy: same-origin
+
+/en/*
+  Cross-Origin-Opener-Policy: same-origin
+
 /_astro/*
   Cache-Control: public, max-age=31536000, immutable
 

@@ -42,7 +42,6 @@ import {
 	type RenderTarget,
 	type Scene,
 	Vector2,
-	Vector3,
 	Vector4,
 	type WebGPURenderer
 } from 'three/webgpu';
@@ -52,8 +51,6 @@ import { type Float, MAX_GLOWS, type Vec2, type Vec3, sampleNoise, u } from '../
 import { FROST, Frost } from './Frost';
 
 type PostSettings = { taps: number; occlusionTaps: number; samples: number };
-
-/** (ice that never freezes, until the baked one is there) */
 
 /** After the scene : depth of field (the scene's alpha is its view distance), firefly halos, vignette, frost, grain, dither */
 export class Post {
@@ -68,7 +65,6 @@ export class Post {
 	public readonly vignette = uniform(0.42);
 	/** 0 the loader's paper, 1 the garden */
 	public readonly reveal = uniform(1);
-	public readonly paper = uniform(new Vector3(0.929, 0.906, 0.859));
 	/** uv, radius, intensity */
 	public readonly glows = uniformArray<'vec4'>(
 		Array.from({ length: MAX_GLOWS }, () => new Vector4(0, 0, 0, 0)),
@@ -329,8 +325,8 @@ export class Post {
 				const bare = float(1)
 					.sub(smoothstep(0.004, 0.03, length(sharp.rgb.sub(sitePaper))))
 					.mul(this.papered);
-				const encoded = mix(sRGBTransferOETF(shown) as Vec3, sRGBTransferOETF(sitePaper) as Vec3, bare) as Vec3;
-				const paper = this.paper;
+				const paper = sRGBTransferOETF(sitePaper) as Vec3;
+				const encoded = mix(sRGBTransferOETF(shown) as Vec3, paper, bare) as Vec3;
 				const ragged = interleavedGradientNoise(screenCoordinate.xy.mul(0.25)).mul(0.12);
 				const revealed = mix(paper, encoded, smoothstep(0, 1, this.reveal.mul(1.12).sub(ragged)));
 

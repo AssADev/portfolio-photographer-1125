@@ -782,7 +782,10 @@ export class Pond {
 		cue('drop', x);
 		this.ripples.push(hit.x, hit.z, 0.028, -0.0045);
 		this.fauna.startle(hit.x, hit.z);
-		if (this.life.startle(hit.x, hit.z)) $find.set({ what: 'fish', x, y });
+		if (this.life.startle(hit.x, hit.z)) {
+			cue('found', x);
+			$find.set({ what: 'fish', x, y });
+		}
 		this.held.wet = true;
 	}
 

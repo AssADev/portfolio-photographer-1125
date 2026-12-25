@@ -15,6 +15,7 @@ import { fitQuote } from '#utils/fitQuote.ts';
 import { cancelFlight, flying, landFlight } from '#utils/flight.ts';
 import { createLean, leanToward, leanTransform } from '#utils/lean.ts';
 import { clamp } from '#utils/math.ts';
+import { isPlainClick } from '#utils/plainClick.ts';
 import { frameFractions, pad, sizeIn, stageMetrics, stageSources } from '#utils/projectStage.ts';
 import { storyblokImage } from '#utils/storyblokImage.ts';
 
@@ -409,6 +410,8 @@ const onWheel = (event: WheelEvent) => {
 let drag: { x: number; from: number; last: number; time: number; speed: number; moved: boolean } | null = null;
 let dragged = false;
 const onPointerDown = (event: PointerEvent) => {
+	// (first, wherever it is pressed : a drag that ended without a click left the next one, on the next project, unheard)
+	dragged = false;
 	if (
 		!laid ||
 		event.button !== 0 ||
@@ -425,7 +428,6 @@ const onPointerDown = (event: PointerEvent) => {
 		speed: 0,
 		moved: false
 	};
-	dragged = false;
 	dragging.value = true;
 };
 const onPointerMove = (event: PointerEvent) => {
@@ -565,16 +567,7 @@ let backing = false;
 const pathOf = (href: string) => new URL(href, location.href).pathname.replace(/\/$/, '');
 const onHomeClick = (event: MouseEvent) => {
 	const link = (event.target as Element | null)?.closest?.<HTMLAnchorElement>('a[href]');
-	if (
-		!link ||
-		event.defaultPrevented ||
-		event.button !== 0 ||
-		event.metaKey ||
-		event.ctrlKey ||
-		event.shiftKey ||
-		event.altKey
-	)
-		return;
+	if (!link || !isPlainClick(event)) return;
 	const own = ownPicture(current.value);
 	if (!laid || own === current.value || reducedMotion() || pathOf(link.href) !== pathOf(project.home)) return;
 	event.preventDefault();
@@ -712,6 +705,8 @@ const enter = (mode: 'flight' | 'drop' | 'plain') => {
 	}
 };
 
+/** It has gone, or is going, for another page */
+let gone = false;
 /** How long the page takes to go (s) : the garden waits that long before the next one comes (`Garden`) */
 const LEAVING = 0.55;
 /** Between two pictures going (s) */
@@ -724,13 +719,12 @@ const LAST_OFF = 0.6;
  * to the left, those after it to the right. The one looked at flies back `home`, or, to any other page, the next
  * project's cover too, goes last, alone : up off the screen, as the prints of the home do. Resolves once it has
  */
-/** It has gone, or is going, for another page */
-let gone = false;
 const leave = async (toward: 'home' | 'away') => {
+	// (the lawn under it goes on again, whatever the motion asked for)
+	$garden.setKey('sliding', false);
 	if (reducedMotion()) return;
 	gone = true;
 	laid = false;
-	$garden.setKey('sliding', false);
 	stopGliding();
 	entrance?.kill();
 	cards.forEach((card) => card.pause());

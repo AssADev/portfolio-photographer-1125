@@ -458,6 +458,8 @@ const onPage = async () => {
 		// (its first frame drawn, unseen : then the lawn withdraws)
 		requestAnimationFrame(() =>
 			requestAnimationFrame(() => {
+				// (left, or lost, meanwhile : no longer coming)
+				if (phase.value !== 'arriving') return;
 				settle('arriving');
 				giveUp = setTimeout(() => phase.value === 'arriving' && settle('shown'), 6000);
 			})
@@ -508,9 +510,7 @@ const onLeaving = (event: TransitionBeforePreparationEvent) => {
 
 /**
  * Made and its shaders compiled once the lawn has grown, while nothing happens : going to its page then holds nothing
- * up (made only then, its first frames would)
- */
-/**
+ * up (made only then, its first frames would).
  * It waits for quiet, but not for ever : before it is made (ms), then between two of its shaders (twice as long as the
  * last one held the page : a fast machine is soon done, a slow one keeps its frames)
  */
@@ -605,16 +605,7 @@ onBeforeUnmount(() => {
 
 <style lang="scss" scoped>
 .pond-canvas {
-	position: fixed;
-	inset: 0;
-	z-index: 0;
-	display: block;
-	width: 100%;
-
-	// (the screen with Safari's bar at its smallest : its bar growing or shrinking never resizes the scene)
-	height: 100lvh;
-	pointer-events: none;
-	opacity: 0;
+	@include scene-canvas;
 
 	.is-visible & {
 		opacity: 1;

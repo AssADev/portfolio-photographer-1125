@@ -17,7 +17,7 @@ import type { PageContentTypes } from '#types/utils.ts';
 
 import { getLocalizedUrl } from '#storyblok/helpers/getAlternatesForStory.ts';
 import { picturesOf, summaryOf } from '#storyblok/helpers/projectPage.ts';
-import { isWrittenAlt, projectPictureAlt, projectSeo, sessionOf } from '#storyblok/helpers/projectSeo.ts';
+import { isWrittenAlt, placeIn, projectPictureAlt, projectSeo, sessionOf } from '#storyblok/helpers/projectSeo.ts';
 
 /**
  * Structured data (JSON-LD) describing the business, the photographer and the current page,
@@ -200,7 +200,9 @@ if (content?.component === 'Project') {
 		url: pageUrl,
 		inLanguage: locale,
 		dateCreated: informations?.date?.split(' ')[0] || undefined,
-		contentLocation: informations?.location ? { '@type': 'Place', name: informations.location } : undefined,
+		contentLocation: informations?.location
+			? { '@type': 'Place', name: placeIn(informations.location, language) }
+			: undefined,
 		about: serviceName || undefined,
 		creator: { '@id': ids.person },
 		image: pictures.slice(0, 30).map((picture) => ({

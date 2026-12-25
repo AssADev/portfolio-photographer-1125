@@ -32,13 +32,13 @@ type GardenStore = {
 	 */
 	meadow: boolean;
 	/**
-	 * The lawn kept under a page, its prints gone (a project's page, veiled over it : `voile`) ; set back to false, the
+	 * The lawn kept under a page, its prints gone (a project's page, laid over it) ; set back to false, the
 	 * lawn goes with the page
 	 */
 	backdrop: boolean;
 	/** The pictures of the page over the lawn are moving : where both are too much, it holds still meanwhile (`Garden`) */
 	sliding: boolean;
-	/** Its veiled lawn waits to spread (a project's first picture still falling on the loader) */
+	/** Its lawn, under a page, waits to spread (a project's first picture still falling on the loader) */
 	lawnHeld: boolean;
 	/** Its lawn has spread over the whole screen (nearly) : the site's buttons come then, not over the bare paper */
 	grown: boolean;

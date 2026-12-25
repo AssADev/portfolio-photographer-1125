@@ -17,7 +17,7 @@ import type { GardenItem } from '../../../garden/Garden';
  * « Le fil au jardin » : the projects lie in the garden's lawn, one after the other along the scroll. The page only
  * holds their links (`GardenSheets`).
  */
-const { items, thumbnails } = defineProps<{ items: GardenItem[]; thumbnails: string[] }>();
+const { items, thumbnails } = defineProps<{ items: GardenItem[]; thumbnails: string[]; alts: string[] }>();
 
 const garden = useStore($garden);
 const hydrated = ref(false);
@@ -165,7 +165,7 @@ defineExpose({ goTo });
 		:style="{ '--count': items.length }"
 		:aria-label="$t('gardenLabel')"
 	>
-		<GardenSheets :items :thumbnails :live :label="() => $t('discoverProject')" @reach="goTo" />
+		<GardenSheets :items :thumbnails :alts :live :label="() => $t('discoverProject')" @reach="goTo" />
 
 		<div class="home-garden-track" aria-hidden="true">
 			<div v-for="item in items" :key="item.id" ref="markers" class="home-garden-marker" />

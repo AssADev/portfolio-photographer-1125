@@ -73,9 +73,13 @@ const open = () => {
 	if (audioSession) audioSession.type = 'ambient';
 	return (context = new AudioContext({ latencyHint: 'interactive' }));
 };
+/** Between two parts of it made : a frame of the page goes by, unless a gesture is waiting to be heard */
+const giveWay = () => (asked ? undefined : new Promise<void>((resolve) => setTimeout(resolve, 32)));
 const make = () =>
-	(making ??= import('./Soundscape').then(({ Soundscape }) => {
-		scape = new Soundscape(open());
+	(making ??= import('./Soundscape').then(async ({ Soundscape, makeMaterial }) => {
+		const context = open();
+		await giveWay();
+		scape = new Soundscape(context, await makeMaterial(context, giveWay));
 	}));
 
 /** Plays, from a gesture (browsers allow no sound before one ; Safari, only what is asked for in the gesture itself) */

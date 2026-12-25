@@ -73,5 +73,9 @@
 	"find-clover": "A four-leaf clover",
 	"find-clover-text": "You have a good eye. Keep it, it brings luck.",
 	"find-fish": "The golden fish",
-	"find-fish-text": "It hardly ever shows itself. Make a wish."
+	"find-fish-text": "It hardly ever shows itself. Make a wish.",
+	"legalNotice": "Legal notice",
+	"privacy": "Privacy",
+	"legalUpdated": "Updated on {date}",
+	"formPrivacy": "Your information is only used to answer you."
 }

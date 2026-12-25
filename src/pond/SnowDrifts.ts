@@ -31,14 +31,11 @@ import {
 } from 'three/tsl';
 import {
 	DoubleSide,
-	HalfFloatType,
-	LinearFilter,
 	Mesh,
 	NodeMaterial,
 	PlaneGeometry,
 	QuadMesh,
 	RenderTarget,
-	RepeatWrapping,
 	Vector2,
 	Vector4
 } from 'three/webgpu';
@@ -46,6 +43,7 @@ import {
 import { drawnInBackground } from '../garden/background';
 import type { Renderer } from '../garden/Renderer';
 import type { Float, Vec2, Vec3, Vec4 } from '../garden/shared';
+import { trackTargets } from '../garden/targets';
 import type { WaterTitle } from './WaterTitle';
 
 import { depthNode, driftNode } from './field';
@@ -100,17 +98,7 @@ export class SnowDrifts {
 		/** The page's title, dug into the snow */
 		private readonly title: WaterTitle
 	) {
-		const make = () =>
-			new RenderTarget(TRACK_SIZE, TRACK_SIZE, {
-				type: HalfFloatType,
-				wrapS: RepeatWrapping,
-				wrapT: RepeatWrapping,
-				minFilter: LinearFilter,
-				magFilter: LinearFilter,
-				generateMipmaps: false,
-				depthBuffer: false
-			});
-		this.targets = [make(), make()];
+		this.targets = trackTargets(TRACK_SIZE);
 		this.before = texture(this.targets[0].texture);
 		this.track = texture(this.targets[0].texture);
 		const tracks = new NodeMaterial();

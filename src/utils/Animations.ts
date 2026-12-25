@@ -42,6 +42,28 @@ export const killSplits = (el: HTMLElement) => {
 	splits.delete(el);
 };
 
+/** The letters of a label slide in `from`, or away `to`, a side (`x`), one after the other, quickly */
+const slideLetters = (el: HTMLElement, options: AnimationOptions, way: 'from' | 'to', x: string) => {
+	const split = splitText(el, el, { type: 'words,chars', mask: 'chars', autoSplit: true });
+	const tween = gsap[way](split.chars, {
+		x,
+		duration: 0.4,
+		stagger: 0.03,
+		ease: 'power2.out',
+		delay: options.delay || 0,
+		immediateRender: way === 'from',
+		onStart: () => {
+			options.onStart?.();
+		},
+		onComplete: () => {
+			if (options.revert !== false) split.revert();
+			options.onComplete?.();
+		}
+	});
+	tween.data = { split };
+	return tween;
+};
+
 export const animations: Record<string, (el: HTMLElement, options: AnimationOptions) => gsap.core.Animation> = {
 	'reveal-button-dot': (el, options) => {
 		const tl = gsap.timeline({
@@ -115,52 +137,11 @@ export const animations: Record<string, (el: HTMLElement, options: AnimationOpti
 		});
 	},
 
-	'reveal-letters-speed': (el, options) => {
-		const split = splitText(el, el, { type: 'words,chars', mask: 'chars', autoSplit: true });
-		const chars = split.chars;
+	'reveal-letters-speed': (el, options) =>
+		slideLetters(el, options, 'from', options.direction === 'left' ? '-120%' : '120%'),
 
-		const tween = gsap.from(chars, {
-			x: options.direction === 'left' ? '-120%' : '120%',
-			duration: 0.4,
-			stagger: 0.03,
-			ease: 'power2.out',
-			delay: options.delay || 0,
-			immediateRender: true,
-			onStart: () => {
-				options.onStart?.();
-			},
-			onComplete: () => {
-				if (options.revert !== false) split.revert();
-				options.onComplete?.();
-			}
-		});
-
-		tween.data = { split };
-		return tween;
-	},
-
-	'hide-letters-speed': (el, options) => {
-		const split = splitText(el, el, { type: 'words,chars', mask: 'chars', autoSplit: true });
-		const chars = split.chars;
-
-		const tween = gsap.to(chars, {
-			x: options.direction === 'right' ? '120%' : '-120%',
-			duration: 0.4,
-			stagger: 0.03,
-			ease: 'power2.out',
-			delay: options.delay || 0,
-			onStart: () => {
-				options.onStart?.();
-			},
-			onComplete: () => {
-				if (options.revert !== false) split.revert();
-				options.onComplete?.();
-			}
-		});
-
-		tween.data = { split };
-		return tween;
-	},
+	'hide-letters-speed': (el, options) =>
+		slideLetters(el, options, 'to', options.direction === 'right' ? '120%' : '-120%'),
 
 	'reveal-paragraphs': (el, options) => {
 		const originalHTML = el.innerHTML;

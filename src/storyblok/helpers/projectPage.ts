@@ -20,6 +20,7 @@ import type {
 import {
 	type ProjectSeo,
 	isWrittenAlt,
+	placeIn,
 	projectPictureAlt,
 	projectSeo,
 	projectSummary
@@ -213,7 +214,7 @@ export function toProjectPage(
 		service: richTextToPlainText(service?.content?.informations?.[0]?.name) || service?.name || '',
 		serviceHref: service?.full_slug ? `/${localizedSlug(service.full_slug, language)}` : undefined,
 		date: informations?.date ? formatDateMonthYear(informations.date.replace(' ', 'T'), language) : '',
-		location: informations?.location?.trim() ?? '',
+		location: placeIn(informations?.location, language),
 		home: homePath(language),
 		pictures: pictures.slice(0, limit),
 		quotes: limit < all.length ? [] : quotesOf(story),

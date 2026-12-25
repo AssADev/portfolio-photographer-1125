@@ -3,6 +3,9 @@ import locales from '#utils/locales.json';
 /** The home of a language : `/` for the first one, `/en` for the others */
 export const homePath = (language: string) => (language === locales[0] ? '/' : `/${language}`);
 
+/** A page's address in a language : `/privacy`, `/en/privacy` */
+export const pagePath = (slug: string, language: string) => `${homePath(language).replace(/\/$/, '')}/${slug}`;
+
 /** A path without its locale nor its last slash (`/en/projects/x/` : `/projects/x` ; a home's : empty) */
 const barePath = (url: URL) => {
 	const path = url.pathname.replace(/\/$/, '');

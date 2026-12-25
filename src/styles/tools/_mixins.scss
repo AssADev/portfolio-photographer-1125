@@ -27,6 +27,34 @@
 	}
 }
 
+// A light sweeping over a row (its `::before`), from `$from` : there (`sweep-in`) as it is hovered, is the current one, or
+// is wrong, gone again (`sweep-out`)
+@mixin sweep($light, $from: translate3d(-50%, 0, 0)) {
+	content: '';
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+	background: $light;
+	opacity: 0;
+	transform: $from;
+	transition:
+		opacity 0.4s $power2Out,
+		transform 0.4s $power2Out 0.3s;
+}
+
+@mixin sweep-in {
+	opacity: 1;
+	transform: translate3d(0, 0, 0);
+	transition:
+		opacity 0.4s $power2Out,
+		transform 0.4s $power2Out;
+}
+
+@mixin sweep-out {
+	opacity: 0;
+	transform: translate3d(-50%, 0, 0);
+}
+
 // Hide scrollbar :
 @mixin hide-scrollbar {
 	scrollbar-width: none;
@@ -80,6 +108,20 @@
 			}
 		}
 	}
+}
+
+// A scene's canvas, behind the page
+@mixin scene-canvas {
+	position: fixed;
+	inset: 0;
+	z-index: 0;
+	display: block;
+	width: 100%;
+
+	// (the screen with Safari's bar at its smallest : its bar growing or shrinking never resizes the scene)
+	height: 100lvh;
+	pointer-events: none;
+	opacity: 0;
 }
 
 // Picture fill :

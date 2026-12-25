@@ -1,0 +1,235 @@
+---
+import type { ISbStoryData } from '@storyblok/astro';
+
+import { setState } from '#utils/astro-state.ts';
+import { pagePath } from '#utils/homePath.ts';
+import { t } from '#utils/i18n.ts';
+import { type LegalPage, UPDATED, legal } from '#utils/legal.ts';
+import { typeset } from '#utils/typeset.ts';
+
+import Icon from '#components/utils/Icon.vue';
+
+import type { PageContentTypes } from '#types/utils.ts';
+
+import '#styles/app.scss';
+
+import BaseLayout from '#layouts/BaseLayout.astro';
+import getSiteConfig from '#storyblok/helpers/getSiteConfig.ts';
+
+/** A page of plain text, on the site's paper : neither the garden nor the pond under it */
+type Props = { page: LegalPage; language: string };
+
+const { page, language } = Astro.props;
+const { content: siteConfig } = await getSiteConfig(language, Astro.locals.isPreviewMode);
+Astro.locals.siteConfig = siteConfig;
+setState('language', language);
+
+const { title, description, sections } = legal[language][page];
+const story = {
+	name: title,
+	full_slug: page,
+	content: { SEO: [{ title, description }] }
+} as unknown as Partial<ISbStoryData<PageContentTypes>>;
+
+const mail = `<a href="mailto:${siteConfig.email}">${siteConfig.email}</a>`;
+const said = (text: string) => (language === 'fr' ? typeset(text) : text).replace('{email}', mail);
+const updated = new Date(UPDATED).toLocaleDateString(language, { dateStyle: 'long' });
+
+// (its last word in italics, as the titles of the pond)
+const words = title.split(' ');
+const other = (Object.keys(legal[language]) as LegalPage[]).find((key) => key !== page)!;
+---
+
+<BaseLayout language={language} story={story} noindex>
+	<article class="legal">
+		<h1 aria-label={title}>
+			{words.map((word, index) => (
+				<span class="legal-word" aria-hidden="true">
+					<span class:list={{ 'is-em': index > 0 }} style={`--rank: ${index}`}>
+						{word}
+					</span>
+				</span>
+			))}
+		</h1>
+		{sections.map((section, index) => (
+			<section style={`--rank: ${index}`}>
+				<h2>{section.title}</h2>
+				<div class="legal-text">
+					{section.text.map((text) => (
+						<p set:html={said(text)} />
+					))}
+				</div>
+			</section>
+		))}
+		<footer style={`--rank: ${sections.length}`}>
+			<p>{t('legalUpdated', { date: updated }, language)}</p>
+			<a href={pagePath(other, language)}>
+				<Icon name="square-small" />
+				<span>{legal[language][other].title}</span>
+			</a>
+		</footer>
+	</article>
+</BaseLayout>
+
+<style lang="scss">
+	.legal {
+		padding: clamp(88px, 17vh, 190px) var(--gutter) calc(var(--header-height) + var(--gutter) * 2 + 48px);
+		color: $ink;
+	}
+
+	h1 {
+		@include romie(400, none, -0.03em);
+
+		display: flex;
+		flex-wrap: wrap;
+		column-gap: 0.22em;
+		margin-bottom: clamp(56px, 8vw, 128px);
+		font-size: clamp(48px, 11.6vw, 230px);
+		line-height: 0.94;
+	}
+
+	// (its letters' tails and accents are not cut by what hides them as they rise)
+	.legal-word {
+		padding: 0.16em 0.06em 0.36em;
+		margin: -0.16em -0.06em -0.36em;
+		overflow: hidden;
+
+		span {
+			display: block;
+		}
+
+		.is-em {
+			font-style: italic;
+		}
+	}
+
+	section,
+	footer {
+		@include drawn-rule($opacity: 0.2);
+
+		display: grid;
+		gap: 18px var(--gutter);
+		padding-block: 28px 44px;
+
+		@include mq(tablet) {
+			grid-template-columns: 5fr 7fr;
+			padding-block: 34px 72px;
+		}
+	}
+
+	h2 {
+		@include romie(400, none, -0.01em);
+
+		font-size: clamp(26px, 2.5vw, 44px);
+		line-height: 1.1;
+		text-wrap: balance;
+	}
+
+	.legal-text {
+		max-width: 620px;
+
+		p {
+			@include roobert(400);
+
+			font-size: clamp(16px, 1.25vw, 20px);
+			line-height: 1.55;
+			color: rgba($ink, 0.82);
+			text-wrap: pretty;
+
+			& + p {
+				margin-top: 1em;
+			}
+		}
+
+		:global(a) {
+			color: $ink;
+			text-decoration: underline;
+			text-decoration-thickness: 1px;
+			text-underline-offset: 0.25em;
+		}
+	}
+
+	footer {
+		align-items: baseline;
+		padding-bottom: 0;
+
+		p {
+			@include roobert-14;
+
+			color: rgba($ink, 0.72);
+		}
+
+		a {
+			@include a11y-focus(-8px);
+			@include romie(400, none, -0.02em);
+
+			position: relative;
+			display: flex;
+			align-items: center;
+			justify-self: start;
+			font-size: clamp(34px, 4.4vw, 80px);
+			font-style: italic;
+			line-height: 1.1;
+
+			span {
+				transition: transform 0.6s $power4Out;
+			}
+
+			:global(svg) {
+				position: absolute;
+				left: 0;
+				width: 0.14em;
+				height: 0.14em;
+				transform: scale(0) rotate(90deg);
+				transition: transform 0.4s $power2Out;
+			}
+
+			@include hover {
+				span {
+					transform: translate3d(0.32em, 0, 0);
+				}
+
+				:global(svg) {
+					transform: none;
+				}
+			}
+		}
+	}
+
+	// Once the loader has gone : the title rises, the lines are drawn, the texts come after them
+	:global(html:not(.is-site-loading)) .legal {
+		@media (prefers-reduced-motion: no-preference) {
+			.legal-word span {
+				animation: legal-rise 1.2s $power4Out calc(0.1s + var(--rank) * 0.09s) backwards;
+			}
+
+			section,
+			footer {
+				animation: legal-draw 1.4s $power4Out calc(0.35s + var(--rank) * 0.09s) backwards;
+
+				& > * {
+					animation: legal-show 0.9s $power2Out calc(0.5s + var(--rank) * 0.09s) backwards;
+				}
+			}
+		}
+	}
+
+	@keyframes legal-rise {
+		from {
+			transform: translate3d(0, 115%, 0);
+		}
+	}
+
+	@keyframes legal-draw {
+		from {
+			--drawn: 0;
+		}
+	}
+
+	@keyframes legal-show {
+		from {
+			opacity: 0;
+			transform: translate3d(0, 14px, 0);
+		}
+	}
+</style>

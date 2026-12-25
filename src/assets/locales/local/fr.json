@@ -73,5 +73,9 @@
 	"find-clover": "Un trèfle à quatre feuilles",
 	"find-clover-text": "Vous avez l’œil. Gardez-le, il porte chance.",
 	"find-fish": "Le poisson d’or",
-	"find-fish-text": "Il ne se montre presque jamais. Faites un vœu."
+	"find-fish-text": "Il ne se montre presque jamais. Faites un vœu.",
+	"legalNotice": "Mentions légales",
+	"privacy": "Confidentialité",
+	"legalUpdated": "Mis à jour le {date}",
+	"formPrivacy": "Vos informations servent uniquement à vous répondre."
 }

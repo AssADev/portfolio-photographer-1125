@@ -2,6 +2,8 @@
 @use 'tools' as *;
 
 html {
+	--page: #{$page};
+
 	overflow-x: clip;
 	font-family: Roobert, sans-serif;
 	font-weight: 500;
@@ -16,7 +18,7 @@ html {
 body {
 	overflow-x: clip;
 	color: $eerieBlack;
-	background: #f7f5f1;
+	background: $page;
 	-moz-font-smoothing: antialiased;
 	-moz-osx-font-smoothing: grayscale;
 	-webkit-font-smoothing: antialiased;

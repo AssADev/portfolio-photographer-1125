@@ -16,10 +16,11 @@ import {
 	vec2,
 	vec4
 } from 'three/tsl';
-import { HalfFloatType, LinearFilter, NodeMaterial, QuadMesh, RenderTarget, RepeatWrapping, Vector2, type Renderer } from 'three/webgpu';
+import { NodeMaterial, QuadMesh, RenderTarget, Vector2, type Renderer } from 'three/webgpu';
 
 import { WIND } from '../config';
 import { type Vec2, type Vec4, noise, u } from '../shared';
+import { trackTargets } from '../targets';
 
 /** The wind's grid : its texels, how many across the fields' window (the rest of it wraps round) */
 const SIZE = 160;
@@ -45,17 +46,7 @@ export class Wind {
 	private flip = 0;
 
 	constructor() {
-		const make = () =>
-			new RenderTarget(SIZE, SIZE, {
-				type: HalfFloatType,
-				wrapS: RepeatWrapping,
-				wrapT: RepeatWrapping,
-				minFilter: LinearFilter,
-				magFilter: LinearFilter,
-				generateMipmaps: false,
-				depthBuffer: false
-			});
-		this.targets = [make(), make()];
+		this.targets = trackTargets(SIZE);
 		this.before = texture(this.targets[0].texture);
 		this.state = texture(this.targets[0].texture);
 		const material = new NodeMaterial();

@@ -343,6 +343,8 @@ export class Garden {
 	private leafSeason: Season;
 	private meadowing = false;
 	private meadowFrom = SPREAD.none;
+	/** Its round is the screen's own middle, not the nearest print's : it gives way to the pond, or takes over from it */
+	private centred = false;
 	/** Kept while the lawn draws in and spreads again : leaves and flowers go only as its edge passes them */
 	private lifeHeld = false;
 	private spreadCall: gsap.core.Tween | null = null;
@@ -496,7 +498,7 @@ export class Garden {
 	}
 
 	/**
-	 * Back from a page the lawn was veiled under : its prints again, the path resting on `progress`, laid where the lawn
+	 * Back from a page the lawn lay under : its prints again, the path resting on `progress`, laid where the lawn
 	 * is. Gone from one project to another meanwhile, the lawn jumped to the last one's place
 	 */
 	public rejoin(items: GardenItem[], progress: number) {
@@ -591,6 +593,7 @@ export class Garden {
 	public open(delay = 0) {
 		this.opened = true;
 		this.called = true;
+		this.centred = false;
 		gsap.killTweensOf(this.tweens, 'reveal,growth,spread,vignette');
 		this.stopSpread();
 		// (the camera never travels while the print falls)
@@ -742,13 +745,22 @@ export class Garden {
 			vignette: 0,
 			band: GROWTH_BAND
 		});
+		this.centre();
 		this.fauna.wake();
 		// (as slowly as the 404's meadow opens on the home)
 		const duration = this.reducedMotion ? 0.3 : SPREAD_DURATION;
-		gsap.to(this.tweens, { spread: SPREAD.full, duration, ease: 'power2.out' });
+		const onComplete = () => (this.centred = false);
+		gsap.to(this.tweens, { spread: SPREAD.full, duration, ease: 'power2.out', onComplete });
 		gsap.to(this.tweens, { vignette: 1, duration, ease: 'sine.inOut' });
 		this.growIn(duration);
 		this.prints.drop(this.position, this.reducedMotion ? 0 : duration * 0.3);
+	}
+
+	/** From here on, its round is in the middle of the screen (at once : the lawn is whole, or not there yet, none is seen) */
+	private centre() {
+		this.centred = true;
+		const { growth, spread } = this.tweens;
+		if (spread <= SPREAD.none || (spread >= SPREAD.full && growth <= GROWTH.full)) u.growthCenter.value.set(0, 0);
 	}
 
 	/** The lawn's round on screen (CSS px) : `LawnCircle` */
@@ -778,6 +790,7 @@ export class Garden {
 		this.tweens.band = GROWTH_BAND;
 		gsap.killTweensOf(this.tweens, 'growth,spread,vignette,meadow');
 		this.stopSpread();
+		if (slow) this.centre();
 		if (!this.reducedMotion) this.prints.dismiss(this.position, taken);
 		const duration = this.reducedMotion ? 0.3 : slow ? SPREAD_DURATION : 1.3;
 		gsap.to(this.tweens, { vignette: 0, duration, ease: 'sine.inOut' });
@@ -792,7 +805,7 @@ export class Garden {
 	}
 
 	/**
-	 * The prints leave, the lawn stays (a project page lies veiled over it). `toward` : the print opened, which the
+	 * The prints leave, the lawn stays (a project page lies over it). `toward` : the print opened, which the
 	 * path glides on to as on any snap, under the picture flying off it : back home, the lawn already lies there
 	 */
 	public scatter(taken: number | null = null, toward: number | null = null) {
@@ -849,12 +862,16 @@ export class Garden {
 			Math.min(1, Math.abs(growth - GROWTH.full) / Math.abs(GROWTH.bare - GROWTH.full)),
 			Math.min(1, (SPREAD.full - spread) / (SPREAD.full - SPREAD.none))
 		);
-		if (missing < 0.01) return;
+		if (missing < 0.01) {
+			this.centred = false;
+			return;
+		}
 		gsap.killTweensOf(this.tweens, 'growth,spread,vignette');
 		this.stopSpread();
 		this.fauna.wake();
 		const duration = this.reducedMotion ? 0.3 : Math.max(1, SPREAD_DURATION * missing);
-		gsap.to(this.tweens, { growth: GROWTH.full, spread: SPREAD.full, duration, ease: 'power2.out' });
+		const onComplete = () => (this.centred = false);
+		gsap.to(this.tweens, { growth: GROWTH.full, spread: SPREAD.full, duration, ease: 'power2.out', onComplete });
 		gsap.to(this.tweens, { vignette: 1, duration, ease: 'sine.inOut' });
 		this.growIn(duration);
 	}
@@ -871,7 +888,7 @@ export class Garden {
 		this.prints.drop(this.position, delay);
 	}
 
-	/** The lawn without prints, under a veiled project page : `spread` false holds it, true spreads it */
+	/** The lawn without prints, under a project page : `spread` false holds it, true spreads it */
 	public bare(spread: boolean) {
 		this.meadowing = false;
 		this.meadowFrom = SPREAD.none;
@@ -879,6 +896,7 @@ export class Garden {
 		this.position = this.rest(this.progress);
 		this.prints.dismiss(this.position);
 		if (!spread) {
+			this.centred = false;
 			gsap.killTweensOf(this.tweens, 'reveal,growth,spread,vignette,meadow');
 			this.stopSpread();
 			Object.assign(this.tweens, {
@@ -1120,7 +1138,7 @@ export class Garden {
 	private easedUntil = 0;
 
 	/**
-	 * For `ms`, on a phone, thirty frames a second, as at rest : a page coming in over the veiled lawn (its pictures sent
+	 * For `ms`, on a phone, thirty frames a second, as at rest : a page coming in over the lawn (its pictures sent
 	 * to the GPU, its cards laid) left it no room for sixty, and every other frame was late
 	 */
 	public ease(ms: number) {
@@ -1787,9 +1805,10 @@ export class Garden {
 		u.growthBand.value = this.tweens.band;
 		// (centred on the print as it lies, not as it falls)
 		const lying = this.prints.placement(this.prints.nearest(this.position));
-		// (no print at all, a project's page come to first : in the middle. Its shape follows the screen all the same : left
-		// as it was, the lawn withdrew in an oval, wider than the pond's round, the paper showing between the two)
-		if (lying) _project.set(lying.print.x, PATH.rest, lying.print.y).project(this.camera);
+		// (to the pond or from it, or no print at all, a project's page come to first : in the middle. Its shape follows the
+		// screen all the same : left as it was, the lawn withdrew in an oval, wider than the pond's round, the paper showing
+		// between the two)
+		if (lying && !this.centred) _project.set(lying.print.x, PATH.rest, lying.print.y).project(this.camera);
 		else _project.set(0, 0, 0);
 		const middle = u.growthCenter.value;
 		middle.x = MathUtils.damp(middle.x, MathUtils.clamp(_project.x, -0.7, 0.7), 4, delta);

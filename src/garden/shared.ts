@@ -45,6 +45,8 @@ import {
 	ZeroFactor
 } from 'three/webgpu';
 
+import { SITE_PAPER } from '#utils/sitePaper.ts';
+
 import { GRASS } from './config';
 import { RESTING_RHYTHM, glowsOf, graded } from './dusk';
 import { SEASON_LOOKS, type SeasonLook } from './seasons';
@@ -133,7 +135,7 @@ export const u = {
 	growthCenter: uniform(new Vector2()),
 	growthAspect: uniform(1),
 	growthReach: uniform(2),
-	paper: uniform(new Color('#ede7db'))
+	paper: uniform(new Color(SITE_PAPER))
 };
 
 const seasonUniform = <K extends keyof SeasonLook>(key: K) => {
