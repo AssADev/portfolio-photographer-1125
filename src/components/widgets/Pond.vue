@@ -57,9 +57,11 @@ const turning = computed(() => phase.value === 'arriving' || phase.value === 'le
 let pond: Pond | null = null;
 let creating: Promise<Pond | null> | null = null;
 let giveUp: ReturnType<typeof setTimeout> | undefined;
-/** Leaving : the lawn's round seen still short of the screen's corners (not the one it withdrew on, kept since) */
-let shoreSeen = false;
-/** Leaving : the lawn seen spreading again from the middle (short of the corners itself, not only the pond's round) */
+/**
+ * Leaving : the lawn seen spreading again from the middle, short of the screen's corners. Until then its round is the one
+ * it withdrew on, still going if the page is left soon after it came : on a phone, no wider than its corners by the
+ * pond's own round, the whole pond was gone at once, the bare paper in its place
+ */
 let spreadSeen = false;
 /** Leaving : since when the lawn is seen whole, never having spread anew (it had not left yet : a page asked for in haste) */
 let wholeSince = 0;
@@ -304,10 +306,7 @@ const clip = (circle: LawnCircle | null) => {
 		if (!circle.whole) wholeSince = 0;
 		else if (now - (wholeSince ||= now) > WHOLE_LONG && !wanted()) return settle('off');
 	}
-	if (phase.value === 'leaving' && !shoreSeen) {
-		if (front - reach > corner) return;
-		shoreSeen = true;
-	}
+	if (phase.value === 'leaving' && !spreadSeen) return;
 	if (front - reach > corner) return settle(phase.value === 'arriving' ? 'shown' : 'off');
 	pond.shore(mode, circle.x, circle.y, front);
 };
@@ -468,7 +467,7 @@ const onLeaving = (event: TransitionBeforePreparationEvent) => {
 	$seamless.set('shore');
 	$lawnCircle.set(null);
 	gsap.killTweensOf(opening);
-	shoreSeen = spreadSeen = false;
+	spreadSeen = false;
 	wholeSince = 0;
 	// (the lawn spreading over it : both drawn, for a while)
 	holdPaces(10000);

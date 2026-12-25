@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { useStore } from '@nanostores/vue';
-import { onClickOutside, onKeyStroke } from '@vueuse/core';
+import { onClickOutside, onKeyStroke, useEventListener } from '@vueuse/core';
+import type { TransitionBeforePreparationEvent } from 'astro:transitions/client';
 import gsap from 'gsap';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue';
 
+import { isOnLawn, isOnPond, isProjectUrl } from '#utils/homePath.ts';
 import { resized } from '#utils/storyblokImage.ts';
 
 import { $garden, setGardenSeason } from '#stores/garden.ts';
@@ -20,14 +22,11 @@ const eclipsed = useStore($eclipsed);
 const hydrated = ref(false);
 onMounted(() => (hydrated.value = true));
 const listed = computed(() => (hydrated.value ? garden.value.items || [] : []));
-// (the index is the projects' : the links' page has none)
-const indexed = computed(() => items.value.length > 1 && !items.value[0].at);
-// (the last projects listed stay while the buttons go : the index's would else be gone at once, the others shifting
-// into its place)
+// (the last projects listed stay in the index while it goes)
 const items = shallowRef<typeof listed.value>([]);
 watch(listed, (next) => next.length && (items.value = next), { immediate: true });
 const pond = computed(() => hydrated.value && garden.value.pond);
-const shown = computed(
+const there = computed(
 	() =>
 		pond.value ||
 		(!!listed.value.length &&
@@ -35,6 +34,43 @@ const shown = computed(
 			garden.value.opened &&
 			garden.value.grown &&
 			!garden.value.meadow)
+);
+/**
+ * On the way to another page, from the click on : the season and the dusk stay, if the next one has them too, however long
+ * its own scene takes to come ; else they all go then (gone with the page left, they were cut off in a frame : the
+ * header, moved to the next page, loses its transitions)
+ */
+const way = ref<'stays' | 'goes' | null>(null);
+const shown = computed(
+	() => way.value !== 'goes' && (there.value || (way.value === 'stays' && garden.value.status !== 'unsupported'))
+);
+/** Without the index, the projects' only (the pond, the links' page) : the others in its place, it back once the lawn is */
+const short = computed(() => pond.value || listed.value.length < 2 || !!listed.value[0].at || way.value === 'stays');
+/** (come already : they slide aside for the index. As they come, each is at its place) */
+const settled = ref(false);
+watch(shown, (now) => {
+	if (!now) settled.value = false;
+	else requestAnimationFrame(() => requestAnimationFrame(() => (settled.value = shown.value)));
+});
+watch(there, (now) => {
+	if (now && way.value === 'stays') way.value = null;
+});
+useEventListener(
+	() => (hydrated.value ? document : null),
+	'astro:before-preparation',
+	({ to }: TransitionBeforePreparationEvent) => {
+		const has = isOnPond(to) || (isOnLawn(to) && !isProjectUrl(to));
+		way.value = !has ? 'goes' : shown.value ? 'stays' : null;
+	}
+);
+useEventListener(
+	() => (hydrated.value ? document : null),
+	'astro:page-load',
+	() => {
+		// (no scene there after all : an address that does not exist)
+		if (way.value === 'goes' || there.value || !document.querySelector('#app :is([data-pond], [data-lawn])'))
+			way.value = null;
+	}
 );
 const indexOpen = ref(false);
 const panelRef = useTemplateRef<HTMLElement>('panel');
@@ -215,8 +251,8 @@ const holdWheel = (event: WheelEvent) => {
 	if (!(event.target as Element | null)?.closest('.index-list')) event.preventDefault();
 };
 
-watch(shown, (value) => {
-	if (!value) indexOpen.value = false;
+watch([shown, short], () => {
+	if (!shown.value || short.value) indexOpen.value = false;
 });
 
 onClickOutside(rootRef, () => (indexOpen.value = false));
@@ -224,7 +260,7 @@ onKeyStroke('Escape', () => (indexOpen.value = false));
 </script>
 
 <template>
-	<div ref="root" class="garden-controls" :class="{ 'is-shown': shown }">
+	<div ref="root" class="garden-controls" :class="{ 'is-shown': shown, 'is-short': short, 'is-settled': settled }">
 		<div class="buttons">
 			<button
 				class="control"
@@ -304,11 +340,10 @@ onKeyStroke('Escape', () => (indexOpen.value = false));
 			</button>
 
 			<button
-				v-if="!pond && indexed"
-				class="control"
+				class="control is-index"
 				:class="{ 'is-on': indexOpen }"
 				type="button"
-				:inert="!shown"
+				:inert="!shown || short"
 				:aria-expanded="indexOpen"
 				aria-controls="garden-index"
 				:aria-label="$t('gardenIndex')"
@@ -408,7 +443,16 @@ onKeyStroke('Escape', () => (indexOpen.value = false));
 	scale: 0;
 	transition:
 		background 0.4s $power2Out,
+		translate var(--slide, 0s) $power3InOut,
 		scale 0.5s $power3InOut calc(var(--leave-order) * 0.06s);
+
+	.is-settled & {
+		--slide: 0.6s;
+	}
+
+	.is-short &:not(.is-index) {
+		translate: calc(var(--header-height) + var(--ui-gap)) 0;
+	}
 
 	@for $i from 1 through 4 {
 		&:nth-last-child(#{$i}) {
@@ -424,6 +468,7 @@ onKeyStroke('Escape', () => (indexOpen.value = false));
 		scale: 1;
 		transition:
 			background 0.4s $power2Out,
+			translate var(--slide, 0s) $power3InOut,
 			scale 0.8s $expoOut calc(0.2s + var(--order) * 0.1s);
 
 		// (its growth on `transform`, the hover keeping `scale` with its own timing ; a transition, not an animation :
@@ -435,6 +480,23 @@ onKeyStroke('Escape', () => (indexOpen.value = false));
 				opacity 0.7s $power4Out calc(0.32s + var(--order) * 0.1s),
 				transform 0.7s $power4Out calc(0.32s + var(--order) * 0.1s),
 				scale 0.5s $elasticOut;
+		}
+	}
+
+	// (the index alone, as they all go : the others take its place meanwhile)
+	.is-shown.is-short &.is-index {
+		pointer-events: none;
+		scale: 0;
+		transition:
+			background 0.4s $power2Out,
+			scale 0.4s $power3InOut;
+
+		svg {
+			opacity: 0;
+			transform: scale(0.5);
+			transition:
+				transform 0.3s $power2In,
+				opacity 0.3s $power2In;
 		}
 	}
 
