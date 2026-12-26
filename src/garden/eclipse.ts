@@ -20,14 +20,11 @@ export const eclipse = {
 	seen: 0
 };
 
-/** One is on : the day's button shows the night until it is over, and turns nothing */
+/** One is on : the day's button turns nothing until it is over (it shows the day for the sun's, the night for the moon's) */
 export const $eclipsed = atom(false);
 
-/**
- * The button pressed this many times from the day, or from the night : the last of them always leaves it on the night.
- * Never longer than this between two (ms)
- */
-const PRESSES = { day: 9, night: 10 } as const;
+/** The button pressed this many times : the last of them brings it back to the day, or the night, it was. Never longer than this between two (ms) */
+const PRESSES = 10;
 const WITHIN = 700;
 /** The day (or the night) back as it was before the presses ; then how long it comes, stays, goes (s) */
 const DELAY = 0.7;
@@ -83,7 +80,7 @@ export const pressSky = (dusk: boolean): boolean | null => {
 		before = dusk;
 	}
 	last = now;
-	if (++presses < (before ? PRESSES.night : PRESSES.day)) return null;
+	if (++presses < PRESSES) return null;
 	presses = 0;
 	begin(before);
 	return before;
