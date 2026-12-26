@@ -32,7 +32,7 @@ import { Glows } from '../garden/Glows';
 import { Midsummer } from '../garden/Midsummer';
 import { Renderer } from '../garden/Renderer';
 import { Slices, drawables, drawnAlone, drawnInBackground, writtenInSlices } from '../garden/background';
-import { AHEAD_RATIO, finestRatio, leastRatio } from '../garden/config';
+import { AHEAD_RATIO, ratiosWithin } from '../garden/config';
 import { DUSK_TIME } from '../garden/dusk';
 import { eclipse } from '../garden/eclipse';
 import { type FoundGPU, compiledIn, isShaken, isSmallGPU } from '../garden/gpu';
@@ -573,6 +573,7 @@ export class Pond {
 
 	/** The page's scroll, in screen heights */
 	public setScroll(screens: number) {
+		if (screens !== this.scroll) this.pace.stir();
 		this.scroll = screens;
 	}
 
@@ -602,12 +603,9 @@ export class Pond {
 		this.width = Math.max(1, width);
 		this.height = Math.max(1, height);
 		// (never under the screen's own pixels : under them, all of it is blurred)
-		const finest = finestRatio(2);
-		const least = leastRatio(finest);
-		const fitting = Math.sqrt(4.2e6 / (this.width * this.height));
-		this.finestRatio = Math.max(least, Math.min(finest, fitting));
-		// (a large dense screen, a 5K one : its finest was its least too, no room left to keep its pace)
-		this.leastRatio = fitting < least ? Math.min(least, 1) : least;
+		const { finest, least } = ratiosWithin(4.2e6, this.width, this.height, 2);
+		this.finestRatio = finest;
+		this.leastRatio = least;
 		// (under its least only where even that was too much : `STRAINED`)
 		const own = Math.max(this.leastRatio * this.pace.floor, this.finestRatio * this.sharpness);
 		const ratio = this.ahead ? Math.min(AHEAD_RATIO, own) : own;
@@ -720,6 +718,7 @@ export class Pond {
 	}
 
 	public pointerMove(x: number, y: number) {
+		this.pace.stir();
 		this.pointer.set(x, y);
 		this.pointerOn = true;
 		this.leanTarget.set((x / this.width) * 2 - 1, -((y / this.height) * 2 - 1));
@@ -745,6 +744,7 @@ export class Pond {
 	 * the fish (`still` : it was held already) ; over the ice, nothing (it never digs on).
 	 */
 	public press(x: number, y: number, still = false) {
+		this.pace.stir();
 		if (this.reducedMotion) return;
 		const hit = this.groundAt(x, y);
 		// (the moon, where no ice hides it)
@@ -1143,6 +1143,7 @@ export class Pond {
 			this.resize(this.width, this.height);
 		}
 		this.running = true;
+		this.pace.stir();
 		this.last = performance.now();
 		void this.renderer.setAnimationLoop(this.draw);
 	}
@@ -1189,16 +1190,22 @@ export class Pond {
 		}
 	};
 
+	/** Its light or its season changing, fireworks over it : not at rest */
+	private isTurning = false;
+
 	/** `now` : when the screen shows it, not when it is reached (that wavers by a few ms : so did all that moves) */
 	private frame(now = performance.now()) {
+		this.pace.beat(now);
 		if (this.renderer.isSwamped) return;
 		const elapsed = Math.max(0, now - this.last) / 1000;
 		if (this.halved && elapsed < 1 / 40 && !this.resized) return;
+		const atRest = this.pace.isLeft(now) && !this.isTurning;
+		if (!this.pace.isDue(elapsed, atRest) && !this.resized) return;
 		this.resized = false;
 		const delta = Math.min(elapsed, 0.1);
 		this.last = now;
-		this.pace.beat(elapsed);
-		this.pace.frame(elapsed);
+		// (its pace at rest is its own choice : it says nothing of its frame rate)
+		if (!atRest) this.pace.frame(elapsed);
 		this.time += delta;
 		pu.time.value = this.time;
 
@@ -1206,6 +1213,7 @@ export class Pond {
 		const hidden = this.followEclipse();
 		const lit = this.fireworks.update(delta, this.camera, this.isNight && !this.reducedMotion, this.shown);
 		const turned = this.followSky(delta) || hidden || lit;
+		this.isTurning = turned || this.change.t < 1 || this.dusk.value !== this.applied;
 		if (turned || this.change.t < 1 || this.look !== POND_LOOKS[this.season] || this.dusk.value !== this.applied) {
 			this.look =
 				this.change.t >= 1

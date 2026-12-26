@@ -36,8 +36,8 @@ import {
 	WIND,
 	finestRatio,
 	isDense,
-	leastRatio,
-	meadowRadius
+	meadowRadius,
+	ratiosWithin
 } from './config';
 import { DUSK_TIME } from './dusk';
 import { type FoundGPU, compiledIn, isFeebleGPU, isShaken, isSmallGPU } from './gpu';
@@ -202,8 +202,6 @@ const GROWN_AT_HOME = 0.4;
 /** It covers the middle of the screen by then, round the print it spreads from : what is written there may come */
 const ROOTED_AT = 0.2;
 const LEAF_FALL = 34;
-/** A small GPU halves its pace after this long untouched (ms), to save the battery */
-const REST_AFTER = 2500;
 /** What is made last (`makeLate`) : so long after the lawn opens ; without it opening at all (ms) */
 const LATE = { after: 1400, unopened: 6000 };
 /** Until the last leaves have come down there (units) */
@@ -256,6 +254,8 @@ export class Garden {
 	private readonly quality: Quality;
 	private readonly reducedMotion: boolean;
 	private readonly maxPixelRatio: number;
+	/** The finest and the least it is drawn at, its size being what it is */
+	private ratios = { finest: 1, least: 1 };
 	private pixelRatio: number;
 	private density = 1;
 	private width = 1;
@@ -295,7 +295,6 @@ export class Garden {
 	private running = false;
 	private time = 0;
 	private last = 0;
-	private lastTick = 0;
 	/** Its frame rate kept : its pixel ratio, then its blades */
 	private readonly pace: Pace;
 	private proven = false;
@@ -338,7 +337,6 @@ export class Garden {
 	}
 	private aired = 0;
 	private lawnLife = 0;
-	private activeAt = 0;
 	private queuedSeason: Season | null = null;
 	private leafSeason: Season;
 	private meadowing = false;
@@ -374,8 +372,8 @@ export class Garden {
 			renderer,
 			{
 				level: () => this.pixelRatio,
-				least: () => leastRatio(this.maxPixelRatio),
-				finest: () => this.maxPixelRatio,
+				least: () => this.ratios.least,
+				finest: () => this.ratios.finest,
 				set: (level) => {
 					this.pixelRatio = level;
 					this.proven = true;
@@ -415,8 +413,8 @@ export class Garden {
 		};
 		this.inputs = inputs;
 		this.ground = new Ground(this.field.press);
-		const { wider, litter } = this.modest ? MODEST_SETTINGS : { wider: 1, litter: 1 };
-		this.grass = new Grass(inputs, settings.density, this.modest, wider);
+		const litter = this.modest ? MODEST_SETTINGS.litter : 1;
+		this.grass = new Grass(inputs, settings.density, this.modest, settings.wider);
 		this.leaves = new Litter('leaves', inputs, litter, true, this.modest);
 		this.flowers = new Litter('flowers', inputs, litter, this.quality === 'high', this.modest);
 		this.snow = new Snow(inputs, this.modest);
@@ -552,7 +550,7 @@ export class Garden {
 
 	public setProgress(progress: number, immediate = false) {
 		const next = MathUtils.clamp(progress, 0, this.prints.end);
-		if (next !== this.progress) this.activeAt = performance.now();
+		if (next !== this.progress) this.pace.stir();
 		this.progress = next;
 		if (immediate) this.position = this.rest(this.progress);
 	}
@@ -560,7 +558,7 @@ export class Garden {
 	public setPointer(x: number, y: number, active = true) {
 		this.pointer.set((x / this.width) * 2 - 1, -(y / this.height) * 2 + 1);
 		this.pointerActive = active;
-		this.activeAt = performance.now();
+		this.pace.stir();
 	}
 
 	/** The lawn all over the screen, all there : only then are flowers planted (nothing kept from before, to come at once) */
@@ -1071,20 +1069,20 @@ export class Garden {
 	}
 
 	public resize() {
-		this.activeAt = performance.now();
+		this.pace.stir();
 		const canvas = this.renderer.domElement;
 		this.width = canvas.clientWidth || innerWidth;
 		this.height = canvas.clientHeight || innerHeight;
 		Object.assign(this.prints.viewport, { width: this.width, height: this.height });
-		// (until its frame rate is known, no more pixels than its tier draws at ease)
-		if (!this.proven) {
-			const settings = QUALITY_SETTINGS[this.quality];
+		const { pixels, pixelRatio } = QUALITY_SETTINGS[this.quality];
+		this.ratios = ratiosWithin(pixels, this.width, this.height, pixelRatio);
+		const { finest, least } = this.ratios;
+		if (this.proven) this.pixelRatio = Math.min(this.pixelRatio, finest);
+		else {
 			// (a small GPU : its least, refined from there ; at ease or not, it drew its first twenty seconds at twice what it could)
-			const fitting =
-				this.modest || isShaken() ? 0 : Math.sqrt(settings.pixels / Math.max(this.width * this.height, 1));
-			const eased = Math.min(this.maxPixelRatio, Math.max(leastRatio(this.maxPixelRatio), fitting));
+			const eased = this.modest || isShaken() ? least : finest;
 			// (never finer than it held here last time)
-			this.pixelRatio = Math.min(eased, Math.max(this.kept, leastRatio(this.maxPixelRatio) * this.pace.floor));
+			this.pixelRatio = Math.min(eased, Math.max(this.kept, least * this.pace.floor));
 		}
 		// (unchanged, the canvas is left as it is : setting its size again reconfigures it and reallocates its targets, at every
 		// page change)
@@ -1165,7 +1163,7 @@ export class Garden {
 	}
 
 	private resting(now: number) {
-		return this.settled && this.lawnLife >= 1 && now - this.activeAt > REST_AFTER;
+		return this.settled && this.lawnLife >= 1 && this.pace.isLeft(now);
 	}
 
 	/** Draws every shader once while the loader hides the canvas, so compiling never stalls in sight */
@@ -1548,18 +1546,13 @@ export class Garden {
 	}
 
 	private frame = (now: number) => {
-		const tick = (now - this.lastTick) / 1000;
-		this.lastTick = now;
-		this.pace.beat(tick);
+		this.pace.beat(now);
 		if (this.renderer.isSwamped) return;
 		if (this.frozen && this.settled && !this.resized) return;
 		const elapsed = (now - this.last) / 1000;
-		if (this.quality !== 'high' && this.pace.vsync < 1 / 100 && elapsed < this.pace.vsync * 1.5 && !this.resized)
-			return;
-		// (on a phone at rest, untouched, every other frame : its grass sways slowly, thirty a second is as smooth to the
-		// eye ; sixty, the phone ran hot within minutes. Touched, scrolled, sixty again at once)
-		const atRest = this.quality !== 'high' && (this.resting(now) || now < this.easedUntil);
-		if (atRest && elapsed < 1 / 34 && !this.resized) return;
+		// (at rest, thirty a second : at sixty, a phone ran hot within minutes. Touched, scrolled, sixty again at once)
+		const atRest = this.resting(now) || (this.quality !== 'high' && now < this.easedUntil);
+		if (!this.pace.isDue(elapsed, atRest) && !this.resized) return;
 		this.resized = false;
 		const delta = Math.min(elapsed, 1 / 20);
 		this.last = now;
@@ -2084,11 +2077,11 @@ export class Garden {
 			kind: 'garden',
 			gpu: this.gpuTime,
 			ratio: this.pixelRatio,
-			finest: this.maxPixelRatio,
+			finest: this.ratios.finest,
 			density: this.density,
 			text: [
 				`jardin · écran ${(1 / this.pace.vsync).toFixed(0)} Hz · GPU ${this.gpuTime === null ? 'non mesurable' : `${this.gpuTime.toFixed(1)} ms`}`,
-				`${canvas.width}×${canvas.height} (×${this.pixelRatio.toFixed(2)} sur ×${this.maxPixelRatio.toFixed(2)}) · qualité ${this.quality}`,
+				`${canvas.width}×${canvas.height} (×${this.pixelRatio.toFixed(2)} sur ×${this.ratios.finest.toFixed(2)}) · qualité ${this.quality}`,
 				`brins ${(this.density * 100).toFixed(0)} % · photos ${photos.count} / ${(photos.bytes / 1e6).toFixed(0)} Mo`
 			].join('\n')
 		};

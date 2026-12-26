@@ -6,16 +6,20 @@ export type Quality = 'high' | 'low' | 'light';
 
 /**
  * `pixelRatio` : the finest it draws at (a phone : 2 on its ×3 screen, sharp where 1.5 was soft, at 60 frames a second
- * on an iPhone, scrolled ; ×3 hardly finer for twice the pixels). `pixels` : the most it draws at first ; `minDensity` : how far its blades may thin to keep its frame rate. Its pixels
+ * on an iPhone, scrolled ; ×3 hardly finer for twice the pixels). `pixels` : the most it ever draws (a fast GPU was given finer and
+ * finer ones, until it was busy all the time) ; `minDensity` : how far its blades may thin to keep its frame rate ;
+ * `wider` : its blades, this much wider. Its pixels
  * never go under the screen's own (`leastRatio`) : under them, all of it is blurred.
  */
 const TIERS = {
+	// (half the blades it had, each a third wider : as full, for half the work, on a laptop its battery)
 	high: {
-		density: 2600,
+		density: 1300,
+		wider: 1.35,
 		pixelRatio: 2,
 		pixels: 4.2e6,
 		minDensity: 0.45,
-		dofTaps: 48,
+		dofTaps: 24,
 		occlusionTaps: 10,
 		samples: 4,
 		press: 448,
@@ -26,6 +30,7 @@ const TIERS = {
 	// GPU spent more on it than on all the rest of the scene)
 	low: {
 		density: 1300,
+		wider: 1,
 		pixelRatio: 2,
 		pixels: 2.4e6,
 		minDensity: 0.4,
@@ -39,6 +44,7 @@ const TIERS = {
 	// (its blades fewer, each wider ; no smoothing of their edges, what costs a PC's own chip the most)
 	light: {
 		density: 800,
+		wider: 1,
 		pixelRatio: 1.5,
 		pixels: 1.4e6,
 		minDensity: 0.4,
@@ -95,6 +101,20 @@ export const isDense = () => finestRatio(2) >= 1.5;
 
 /** The fewest pixels drawn per CSS px, out of `finest` : the screen's own, or on a dense screen 0.6 of its finest */
 export const leastRatio = (finest: number) => Math.min(finest, Math.max(1, finest * 0.6));
+
+/**
+ * The finest and the least a scene of this size is drawn at (pixels per CSS px, up to `most`), within `pixels` in all. (On
+ * a large dense screen, a 5K one, its finest was its least too : no room left to keep its pace)
+ */
+export const ratiosWithin = (pixels: number, width: number, height: number, most: number) => {
+	const whole = finestRatio(most);
+	const least = leastRatio(whole);
+	const fitting = Math.sqrt(pixels / Math.max(width * height, 1));
+	return {
+		finest: Math.max(least, Math.min(whole, fitting)),
+		least: fitting < least ? Math.min(least, 1) : least
+	};
+};
 
 export const CAMERA = {
 	fov: 30,

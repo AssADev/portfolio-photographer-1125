@@ -37,6 +37,13 @@ const PACE = {
  */
 export const STRAINED = 0.6;
 
+/**
+ * The most images a second a scene draws, and at rest, left alone for `after` (ms). A powerful Mac drew as many as its
+ * screen shows (120), untouched too : a tenth of its battery gone in ten minutes or so. Grass sways and water moves
+ * slowly : thirty are as smooth to the eye
+ */
+const MOST = { moving: 60, resting: 30, after: 2500 };
+
 const memoryOf = (name: string) => `pace2:${name}:${screen.width}×${screen.height}@${devicePixelRatio}`;
 
 /**
@@ -116,8 +123,30 @@ export class Pace {
 		return this.strained ? STRAINED : 1;
 	}
 
-	/** The interval between two frames shown (s) : the screen's own pace, as fast as it goes */
-	public beat(interval: number) {
+	private refreshedAt = 0;
+	private stirredAt = 0;
+
+	/** Something of it asked for, or touched : it leaves its rest at once */
+	public stir() {
+		this.stirredAt = performance.now();
+	}
+
+	/** Nobody has touched it for a while */
+	public isLeft(now: number) {
+		return now - this.stirredAt > MOST.after;
+	}
+
+	/** A frame to be drawn now, `elapsed` (s) after the last ; else it is let go by (`MOST`), a whole number of refreshes apart */
+	public isDue(elapsed: number, resting: boolean) {
+		// (a tenth more : the screen's pace is never known to the bit)
+		const refreshes = Math.floor(1 / (resting ? MOST.resting : MOST.moving) / this.vsync + 0.1);
+		return elapsed > this.vsync * (refreshes - 0.5);
+	}
+
+	/** The screen refreshed (`now`, ms), a frame drawn or not : its own pace, as fast as it goes */
+	public beat(now: number) {
+		const interval = (now - this.refreshedAt) / 1000;
+		this.refreshedAt = now;
 		if (interval > 0.002) this.vsync = Math.min(this.vsync * 1.0005, Math.max(interval, 1 / 250));
 	}
 
