@@ -125,6 +125,48 @@ export const glint = (p: Vec2, toEye: Vec3, salt: number) => {
 	return present.mul(round).mul(twinkle) as Float;
 };
 
+/** How far round a hole in the snow its edge is worked out (m) : past the widest bank beside it */
+const HOLE_REACH = 0.14;
+
+/**
+ * The holes kicked in the snow, as one : how far outside the nearest edge (below 0 : in it), the way out of it (x, z),
+ * how wide its bank. Those that meet make one clean hole, with no bank nor wall left between them
+ */
+export const holesAt = (maps: PondMaps, p: Vec2) =>
+	Fn(() => {
+		const outside = float(1).toVar();
+		const side = vec2(1, 0).toVar();
+		const bankWidth = float(0.01).toVar();
+		// (its grain fixed on the ice, never swimming as the hole widens ; at level 0 : in a vertex too)
+		const grain = texture(maps.noise, p.mul(14)).level(float(0)).r.sub(0.5).mul(0.25).toVar();
+		Loop(pu.holeCount, ({ i }) => {
+			const hole = pu.holes.element(i) as unknown as Vec4;
+			const d = p.sub(hole.xy);
+			const away = length(d);
+			If(away.lessThan(hole.z.mul(1.3).add(HOLE_REACH)), () => {
+				const age = pu.time.sub(hole.w);
+				const grown = hole.z.mul(float(1).sub(exp(age.mul(-22))));
+				const angle = atan(d.y, d.x);
+				const seed = hash2(vec2(hole.w, hole.w.mul(1.7)), 21).mul(6.283);
+				// (an uneven edge, never a star)
+				const edge = grown.mul(
+					sin(angle.mul(3).add(seed))
+						.mul(0.1)
+						.add(sin(angle.mul(5).add(seed.mul(1.7))).mul(0.06))
+						.add(grain)
+						.add(1)
+				);
+				const gap = away.sub(edge).add(step(grown, 0.001));
+				If(gap.lessThan(outside), () => {
+					outside.assign(gap);
+					side.assign(normalize(d.add(0.0001)));
+					bankWidth.assign(max(edge.mul(0.45), 0.006));
+				});
+			});
+		});
+		return vec4(outside, side, bankWidth);
+	})() as unknown as Vec4;
+
 /** The fireflies' light at a world point : the garden's, a fifth of its size, as the pond is seen nearer */
 export const glowsAt = (world: Vec3) => glowsOf(pu.glows, MAX_GLOWS, world, 0.2, 1.3, true);
 
@@ -1078,33 +1120,10 @@ export function createWaterMaterial(
 			iceColor = iceColor.add(lights.mul(0.1)).add(fires.mul(0.45)) as Vec3;
 
 			// The snow on it, away from its edges, swept by the wind ; where it was kicked, pushed aside, the ice bare
-			// (the holes as one : how far outside the nearest edge, so that holes that meet make one clean hole, with no
-			// bank nor wall left between them)
-			const outside = float(1).toVar();
-			const holeSide = vec2(1, 0).toVar();
-			const bankWidth = float(0.01).toVar();
-			Loop(pu.holeCount, ({ i }) => {
-				const hole = pu.holes.element(i) as unknown as Vec4;
-				const d = p.sub(hole.xy);
-				const age = pu.time.sub(hole.w);
-				const grown = hole.z.mul(float(1).sub(exp(age.mul(-22))));
-				const angle = atan(d.y, d.x);
-				const seed = hash2(vec2(hole.w, hole.w.mul(1.7)), 21).mul(6.283);
-				// (an uneven edge, never a star ; its grain fixed on the ice, never swimming as the hole widens)
-				const edge = grown.mul(
-					sin(angle.mul(3).add(seed))
-						.mul(0.1)
-						.add(sin(angle.mul(5).add(seed.mul(1.7))).mul(0.06))
-						.add(texture(maps.noise, p.mul(14)).r.sub(0.5).mul(0.25))
-						.add(1)
-				);
-				const gap = length(d).sub(edge).add(step(grown, 0.001));
-				If(gap.lessThan(outside), () => {
-					outside.assign(gap);
-					holeSide.assign(normalize(d.add(0.0001)));
-					bankWidth.assign(max(edge.mul(0.45), 0.006));
-				});
-			});
+			const hole = holesAt(maps, p).toVar();
+			const outside = hole.x;
+			const holeSide = hole.yz;
+			const bankWidth = hole.w;
 			const cleared = smoothstep(0, -0.008, outside);
 			// (the snow pushed out banks up just outside, lit on its sun side)
 			const bank = smoothstep(-0.004, 0.006, outside).mul(smoothstep(bankWidth, 0.004, outside));

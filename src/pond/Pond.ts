@@ -54,7 +54,7 @@ import { PondFauna } from './PondFauna';
 import { PondPost } from './PondPost';
 import { Ripples } from './Ripples';
 import { Shadows } from './Shadows';
-import { SnowDrifts } from './SnowDrifts';
+import { DRIFT_HEIGHT, SnowDrifts } from './SnowDrifts';
 import { WaterDepths } from './WaterDepths';
 import { WaterTitle } from './WaterTitle';
 import { Weeds } from './Weeds';
@@ -739,8 +739,8 @@ export class Pond {
 	}
 
 	/**
-	 * A click : on the water a drop ; on the thin snow a kick that pushes it aside (once in a place : the ice is bare
-	 * there already) ; the drifts only take the print. Held and moved, plants sprout on its way over the water ; held still, it feeds
+	 * A click : on the water a drop ; on the snow a kick that pushes it aside, thin or heaped in a drift (once in a
+	 * place : the ice is bare there already). Held and moved, plants sprout on its way over the water ; held still, it feeds
 	 * the fish (`still` : it was held already) ; over the ice, nothing (it never digs on).
 	 */
 	public press(x: number, y: number, still = false) {
@@ -775,7 +775,7 @@ export class Pond {
 		if (!hit) return;
 		const threshold = pu.iceThreshold.value;
 		if (iceAt(hit.x, hit.z, threshold) > 0.5) {
-			// (heard only if some of it breaks : the bare ice, the drifts are silent)
+			// (heard only if some of it breaks : the bare ice is silent)
 			if (this.diggable(hit.x, hit.z) && this.dig(hit.x, hit.z)) cue('dig', x);
 			return;
 		}
@@ -796,10 +796,9 @@ export class Pond {
 		if (held?.does === 'wait' && held.wet) this.bloom(held.sownX, held.sownZ);
 	}
 
-	/** On the thin snow over the ice (the drifts only take the print) */
+	/** On the snow over the ice */
 	private diggable(x: number, z: number) {
-		const threshold = pu.iceThreshold.value;
-		return pu.snow.value > 0.5 && iceAt(x, z, threshold) > 0.5 && driftAt(x, z, threshold) < 0.02;
+		return pu.snow.value > 0.5 && iceAt(x, z, pu.iceThreshold.value) > 0.5;
 	}
 
 	/**
@@ -811,7 +810,7 @@ export class Pond {
 		const slots = pu.holes.array as Vector4[];
 		let nearest = -1;
 		let best = Infinity;
-		for (let i = 0; i < Math.min(this.holes, MAX_HOLES); i++) {
+		for (let i = 0; i < this.holes; i++) {
 			const reach = Math.hypot(slots[i].x - x, slots[i].y - z) - this.holeSizes[i] * 1.15;
 			if (reach < 0.025 && reach < best && this.holeSizes[i] < DIG.widest) {
 				best = reach;
@@ -820,28 +819,37 @@ export class Pond {
 		}
 		if (nearest < 0) {
 			const inside = slots
-				.slice(0, Math.min(this.holes, MAX_HOLES))
+				.slice(0, this.holes)
 				.some((hole, i) => Math.hypot(hole.x - x, hole.y - z) < this.holeSizes[i] * 0.7);
 			return !inside && this.kickSnow(x, z);
 		}
 		const hole = slots[nearest];
 		const away = Math.hypot(x - hole.x, z - hole.y);
 		this.holeSizes[nearest] = Math.min(Math.max(this.holeSizes[nearest] + DIG.step, away + 0.02), DIG.widest);
-		this.fauna.burst(x, z, this.time);
+		this.scatter(x, z);
 		return true;
 	}
 
 	private kickSnow(x: number, z: number) {
 		const slots = pu.holes.array as Vector4[];
-		// (never one reused : an old hole would close at once)
-		if (this.holes >= MAX_HOLES) return false;
-		const index = this.holes;
+		const farthest = () => {
+			const away = slots.map((hole, i) => (this.holeSizes[i] ? Math.hypot(hole.x - x, hole.y - z) : 0));
+			return away.indexOf(Math.max(...away));
+		};
+		const filled = this.holeSizes.indexOf(0);
+		const index = this.holes < MAX_HOLES ? this.holes++ : filled < 0 ? farthest() : filled;
 		this.holeSizes[index] = MathUtils.randFloat(0.04, 0.05);
 		slots[index].set(x, z, 0.001, this.time);
-		this.holes++;
-		pu.holeCount.value = Math.min(this.holes, MAX_HOLES);
-		this.fauna.burst(x, z, this.time);
+		pu.holeCount.value = this.holes;
+		// (none left for the next kick : the farthest one fills in again, slowly, rather than the snow no longer breaking)
+		if (this.holes === MAX_HOLES && !this.holeSizes.includes(0)) this.holeSizes[farthest()] = 0;
+		this.scatter(x, z);
 		return true;
+	}
+
+	/** Bits of snow thrown up, from the top of the drift if there is one */
+	private scatter(x: number, z: number) {
+		this.fauna.burst(x, z, driftAt(x, z, pu.iceThreshold.value) * DRIFT_HEIGHT);
 	}
 
 	/** Held still : a pinch of crumbs, then another, on the open water, between the pads */
@@ -1292,10 +1300,10 @@ export class Pond {
 		this.feeding();
 		// (the holes broken in the snow stay as it melts away, forgotten only once it is gone : never filled in at once)
 		if (this.holes && this.season !== 'winter' && this.change.snow < 0.001) this.clearHoles();
-		// (the holes widen to their size, smoothly)
+		// (the holes widen to their size, smoothly ; one filling in, slower)
 		const slots = pu.holes.array as Vector4[];
-		const ease = 1 - Math.exp(-delta * 9);
-		for (let i = 0; i < Math.min(this.holes, MAX_HOLES); i++) slots[i].z += (this.holeSizes[i] - slots[i].z) * ease;
+		for (let i = 0; i < this.holes; i++)
+			slots[i].z = MathUtils.damp(slots[i].z, this.holeSizes[i], this.holeSizes[i] ? 9 : 3, delta);
 
 		const view = this.footprint();
 		this.air.update(delta, view.x, view.z, this.season, this.life.afloat);

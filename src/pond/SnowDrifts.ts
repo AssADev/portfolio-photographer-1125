@@ -29,42 +29,34 @@ import {
 	vec3,
 	vec4
 } from 'three/tsl';
-import {
-	DoubleSide,
-	Mesh,
-	NodeMaterial,
-	PlaneGeometry,
-	QuadMesh,
-	RenderTarget,
-	Vector2,
-	Vector4
-} from 'three/webgpu';
+import { DoubleSide, Mesh, NodeMaterial, PlaneGeometry, QuadMesh, RenderTarget, Vector2, Vector4 } from 'three/webgpu';
 
-import { drawnInBackground } from '../garden/background';
 import type { Renderer } from '../garden/Renderer';
+import { drawnInBackground } from '../garden/background';
 import type { Float, Vec2, Vec3, Vec4 } from '../garden/shared';
 import { trackTargets } from '../garden/targets';
+import { type Shadows, sunlightAt } from './Shadows';
 import type { WaterTitle } from './WaterTitle';
-
 import { depthNode, driftNode } from './field';
 import { pu } from './looks';
-import { sunlightAt, type Shadows } from './Shadows';
-import { frayedIceField, glint, glowsAt, grade, shadeAt, type PondMaps } from './water';
+import { type PondMaps, frayedIceField, glint, glowsAt, grade, holesAt, shadeAt } from './water';
 
 const SEGMENTS = 224;
 const TRACK_SIZE = 512;
 const MAX_STROKES = 6;
 /** A drift's height (m), the track's width (m), how long a track takes to fill in again (s) */
-const DRIFT_HEIGHT = 0.07;
+export const DRIFT_HEIGHT = 0.07;
 const TRACK_RADIUS = 0.032;
 const TRACK_REFORM = 45;
 /** How much of its depth the snow loses where the pointer passed */
 const TRACK_DEPTH = 0.6;
+/** How far round a hole dug in a drift its sides slope down (m) */
+const HOLE_SLOPE = 0.055;
 
 /**
  * Winter's drifts : the snow the wind heaped on the ice, a soft blanket rolling up from the thin snow around it. The
  * pointer passing packs it down, a track that stays a while (a small bank along it) and slowly fills in again. A click
- * never breaks it.
+ * digs it down to the ice, as the thin snow.
  */
 export class SnowDrifts {
 	public readonly mesh: Mesh;
@@ -133,12 +125,18 @@ export class SnowDrifts {
 		const spacing = extent / SEGMENTS;
 		this.extent.value = extent;
 		// (moved by whole steps of its grid : its vertices keep their places, the drifts never swim)
-		this.origin.value.set(Math.round((x - extent / 2) / spacing) * spacing, Math.round((z - extent / 2) / spacing) * spacing);
+		this.origin.value.set(
+			Math.round((x - extent / 2) / spacing) * spacing,
+			Math.round((z - extent / 2) / spacing) * spacing
+		);
 		// (its texels' size kept as long as they still cover the view : changed with every reframing, the tracks drawn
 		// in them were read elsewhere, vanishing and coming back)
 		const needed = (extent * 1.15) / TRACK_SIZE;
 		if (needed > this.cell.value || needed < this.cell.value * 0.6) this.cell.value = needed * 1.1;
-		this.center.value.set(Math.round(x / this.cell.value) * this.cell.value, Math.round(z / this.cell.value) * this.cell.value);
+		this.center.value.set(
+			Math.round(x / this.cell.value) * this.cell.value,
+			Math.round(z / this.cell.value) * this.cell.value
+		);
 		const slots = this.strokes.array as Vector4[];
 		for (let i = 0; i < MAX_STROKES; i++) {
 			if (i < this.queued.length) slots[i].copy(this.queued[i]);
@@ -163,8 +161,14 @@ export class SnowDrifts {
 	/** The track (0 untouched, 1 packed down) at a world point (the thin snow on the ice reads it too) */
 	public trackAt(p: Vec2) {
 		const uv = p.div(this.cell.mul(TRACK_SIZE));
-		const away = p.sub(this.center).abs().div(this.cell.mul(TRACK_SIZE / 2));
-		return this.track.sample(uv).level(float(0)).r.mul(float(1).sub(smoothstep(0.8, 0.95, max(away.x, away.y)))) as Float;
+		const away = p
+			.sub(this.center)
+			.abs()
+			.div(this.cell.mul(TRACK_SIZE / 2));
+		return this.track
+			.sample(uv)
+			.level(float(0))
+			.r.mul(float(1).sub(smoothstep(0.8, 0.95, max(away.x, away.y)))) as Float;
 	}
 
 	/** How the track slopes at a world point (x, z) : read at each pixel, over a few texels, its sides soft and even */
@@ -176,7 +180,14 @@ export class SnowDrifts {
 				.div(this.cell.mul(texels * 2));
 		};
 		// (a near difference and a wide one : a single one shows the texels in the slope)
-		return vec2(across(1.5, 1, 0).add(across(3.5, 1, 0)).mul(0.5), across(1.5, 0, 1).add(across(3.5, 0, 1)).mul(0.5)) as Vec2;
+		return vec2(
+			across(1.5, 1, 0)
+				.add(across(3.5, 1, 0))
+				.mul(0.5),
+			across(1.5, 0, 1)
+				.add(across(3.5, 0, 1))
+				.mul(0.5)
+		) as Vec2;
 	}
 
 	private stepped() {
@@ -196,12 +207,17 @@ export class SnowDrifts {
 					const ab = stroke.zw.sub(a);
 					const t = clamp(dot(world.sub(a), ab).div(dot(ab, ab).max(1e-8)), 0, 1);
 					const d = world.sub(a.add(ab.mul(t))).length();
-					const pressed = smoothstep(TRACK_RADIUS, TRACK_RADIUS * 0.15, d).mul(select(float(i as unknown as Float).lessThan(this.strokeCount), float(1), float(0)));
+					const pressed = smoothstep(TRACK_RADIUS, TRACK_RADIUS * 0.15, d).mul(
+						select(float(i as unknown as Float).lessThan(this.strokeCount), float(1), float(0))
+					);
 					value.assign(max(value, pressed));
 				});
 			});
 			// (the texels about to come in at the far side start clean)
-			const edge = offset.sub(size / 2).abs().div(size / 2);
+			const edge = offset
+				.sub(size / 2)
+				.abs()
+				.div(size / 2);
 			value.mulAssign(float(1).sub(smoothstep(0.9, 0.98, max(edge.x, edge.y))));
 			return vec4(value, 0, 0, 1);
 		})();
@@ -220,10 +236,21 @@ export class SnowDrifts {
 			const swell = texture(this.maps.noise, at.mul(0.9).add(0.3)).level(float(0)).g.mul(0.35).add(0.65);
 			const drift = driftNode(at, field, pu.iceThreshold).mul(pu.snow).mul(swell);
 			const track = tracked ? this.trackAt(at) : float(0);
-			const bank = smoothstep(0, 0.25, track).mul(smoothstep(0.6, 0.25, track)).mul(0.008);
-			return drift.mul(DRIFT_HEIGHT).mul(float(1).sub(track.mul(TRACK_DEPTH))).add(bank.mul(smoothstep(0, 0.3, drift))) as Float;
+			const bank = smoothstep(0, 0.25, track)
+				.mul(smoothstep(0.6, 0.25, track))
+				.mul(0.008);
+			return drift
+				.mul(DRIFT_HEIGHT)
+				.mul(float(1).sub(track.mul(TRACK_DEPTH)))
+				.add(bank.mul(smoothstep(0, 0.3, drift))) as Float;
 		};
-		const height = heightAt(ground);
+		const whole = heightAt(ground).toVar();
+		// (round a hole its sides slope down to the ice : how high they stand there, how steep)
+		const dug = holesAt(this.maps, ground).toVar();
+		const climb = saturate(dug.x.div(HOLE_SLOPE));
+		const standing = climb.mul(climb).mul(float(3).sub(climb.mul(2)));
+		const steep = climb.mul(float(1).sub(climb)).mul(6 / HOLE_SLOPE);
+		const height = whole.mul(standing);
 		// (a sheet just over the ice where no drift lies : cut away pixel by pixel below, its edge smooth, never in steps)
 		// (never so low the ice could show through it : packed down by a track, it fought the ice for its pixels)
 		material.positionNode = vec3(ground.x, height.max(0.0025), ground.y);
@@ -232,23 +259,39 @@ export class SnowDrifts {
 		material.polygonOffsetFactor = -1;
 		material.polygonOffsetUnits = -2;
 		const step = 0.018;
-		const slopeX = heightAt(ground.add(vec2(step, 0)) as Vec2).sub(heightAt(ground.sub(vec2(step, 0)) as Vec2)).div(step * 2);
-		const slopeZ = heightAt(ground.add(vec2(0, step)) as Vec2).sub(heightAt(ground.sub(vec2(0, step)) as Vec2)).div(step * 2);
-		const vNormal = varying(normalize(vec3(slopeX.negate(), 1, slopeZ.negate())));
+		const slopeX = heightAt(ground.add(vec2(step, 0)) as Vec2)
+			.sub(heightAt(ground.sub(vec2(step, 0)) as Vec2))
+			.div(step * 2);
+		const slopeZ = heightAt(ground.add(vec2(0, step)) as Vec2)
+			.sub(heightAt(ground.sub(vec2(0, step)) as Vec2))
+			.div(step * 2);
+		const slopes = vec2(slopeX, slopeZ)
+			.mul(standing)
+			.add(dug.yz.mul(whole.mul(steep)));
+		const vNormal = varying(normalize(vec3(slopes.x.negate(), 1, slopes.y.negate())));
+		const vOutside = varying(dug.x);
 		const vHeight = varying(height);
 
 		material.fragmentNode = Fn(() => {
 			const world = positionWorld as unknown as Vec3;
 			// (its edge from the drift itself, here : smooth, never the grid's steps ; a track packs it down, never through)
 			const own = heightAt(world.xz as Vec2, false);
-			If(own.lessThan(0.0012), () => {
+			// (a hole's edge, here too : worked out near one only)
+			const outside = float(1).toVar();
+			If((vOutside as unknown as Float).lessThan(HOLE_SLOPE), () => {
+				outside.assign(holesAt(this.maps, world.xz as Vec2).x);
+			});
+			If(own.lessThan(0.0012).or(outside.lessThan(-0.002)), () => {
 				Discard();
 			});
 			// (thinning out, it melts into the snow lying on the ice under it : no line where the drift ends)
-			const thick = smoothstep(0.0012, 0.02, own);
+			const thick = smoothstep(0.0012, 0.02, own).mul(smoothstep(-0.002, 0.005, outside));
 			const view = normalize(cameraPosition.sub(world));
 			// (a soft grain turns its normal a little : the surface of fresh snow, never a crinkle, even by the low moon)
-			const grain = vec2(texture(this.maps.noise, world.xz.mul(7)).r.sub(0.5), texture(this.maps.noise, world.xz.mul(7).add(0.5)).g.sub(0.5)).mul(0.06);
+			const grain = vec2(
+				texture(this.maps.noise, world.xz.mul(7)).r.sub(0.5),
+				texture(this.maps.noise, world.xz.mul(7).add(0.5)).g.sub(0.5)
+			).mul(0.06);
 			// The track, read here rather than at the grid's vertices : its sides slope down crisp and even, as drawn
 			const track = this.trackAt(world.xz as Vec2);
 			const depth = (vHeight as unknown as Float).div(float(1).sub(track.mul(TRACK_DEPTH)).max(0.3));
@@ -256,18 +299,29 @@ export class SnowDrifts {
 			const slope = this.trackSlope(world.xz as Vec2).mul(depth.mul(TRACK_DEPTH).add(0.006).mul(-2.6));
 			const n = normalize((vNormal as unknown as Vec3).add(vec3(grain.x.sub(slope.x), 0, grain.y.sub(slope.y))));
 			// White ; a little bluer low down, barely where it was packed : the light models a track, no colour draws it
-			const hollow = saturate(float(0.035).sub(vHeight as unknown as Float).mul(14))
+			const hollow = saturate(
+				float(0.035)
+					.sub(vHeight as unknown as Float)
+					.mul(14)
+			)
 				.mul(0.35)
 				.add(smoothstep(0, 1, track).mul(0.14));
 			const albedo = mix(vec3(0.93, 0.95, 0.99), vec3(0.62, 0.71, 0.9), saturate(hollow));
 			// (kept off its own shade the more the light grazes it : by the low moon, never striped nor stepped by the map's
 			// texels, only a drift standing in the light shading the snow behind it)
 			const grazing = float(1).sub(saturate(dot(vNormal as unknown as Vec3, pu.sunDirection)));
-			const sunlit = shadeAt(this.maps, world.xz as Vec2).mul(sunlightAt(world, 0.02, grazing.mul(0.06).add(0.008)));
+			const sunlit = shadeAt(this.maps, world.xz as Vec2).mul(
+				sunlightAt(world, 0.02, grazing.mul(0.06).add(0.008))
+			);
 			// (as the garden's : the sun models it, its drifts and its tracks in relief ; the sky fills the shade, bluer)
 			const sun = pu.sunColor.mul(saturate(dot(n, pu.sunDirection).mul(0.85).add(0.15)).mul(sunlit).mul(0.36));
 			// (down in a track, a little less sky)
-			const sky = pu.skyZenith.mul(0.34).add(pu.skyHorizon.mul(0.22)).add(vec3(0.1, 0.13, 0.21).mul(pu.night)).mul(n.y.mul(0.4).add(0.6)).mul(float(1).sub(track.mul(0.18)));
+			const sky = pu.skyZenith
+				.mul(0.34)
+				.add(pu.skyHorizon.mul(0.22))
+				.add(vec3(0.1, 0.13, 0.21).mul(pu.night))
+				.mul(n.y.mul(0.4).add(0.6))
+				.mul(float(1).sub(track.mul(0.18)));
 			const lit = albedo.mul(sun.add(sky).add(glowsAt(world).mul(0.3)));
 			// (glints where the sun catches its crystals)
 			const half = normalize(pu.sunDirection.add(view));
@@ -277,7 +331,10 @@ export class SnowDrifts {
 				.mul(float(1).sub(pu.night))
 				.mul(1.4);
 			const cold = lit.mul(mix(vec3(0.86, 0.93, 1.08), vec3(0.95, 0.99, 1.04), sunlit));
-			return vec4(grade(cold.mul(this.title.carved(this.maps, world.xz as Vec2)).add(vec3(sparkle)) as Vec3), thick);
+			return vec4(
+				grade(cold.mul(this.title.carved(this.maps, world.xz as Vec2)).add(vec3(sparkle)) as Vec3),
+				thick
+			);
 		})();
 		return material;
 	}

@@ -1006,14 +1006,14 @@ class Chunks {
 		this.mesh.renderOrder = 2;
 	}
 
-	public burst(x: number, z: number, radius: number) {
+	public burst(x: number, z: number, radius: number, height: number) {
 		const count = 9;
 		for (let i = 0; i < count; i++) {
 			const chunk = this.list[this.next];
 			this.next = (this.next + 1) % CHUNKS;
 			const a = Math.random() * Math.PI * 2;
 			const r = Math.sqrt(Math.random()) * radius * 0.8;
-			chunk.p.set(x + Math.sin(a) * r, 0.01, z + Math.cos(a) * r);
+			chunk.p.set(x + Math.sin(a) * r, height + 0.01, z + Math.cos(a) * r);
 			const out = between(0.08, 0.22);
 			chunk.v.set(Math.sin(a) * out, between(0.15, 0.4), Math.cos(a) * out);
 			chunk.life = 1;
@@ -1288,8 +1288,8 @@ export class PondFauna {
 	}
 
 	/** Snow broken at (x, z) */
-	public burst(x: number, z: number, _time: number) {
-		this.chunks.burst(x, z, 0.1);
+	public burst(x: number, z: number, height: number) {
+		this.chunks.burst(x, z, 0.1, height);
 		this.near(x, z);
 	}
 
