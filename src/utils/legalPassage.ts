@@ -6,13 +6,17 @@ import { reducedMotion } from '#utils/device.ts';
 import { holdSwap } from '#utils/holdSwap.ts';
 import { clearWords, writeOn } from '#utils/pondWords.ts';
 
+import { $garden } from '#stores/garden.ts';
 import { $global, onceSiteLoaded } from '#stores/global.ts';
 
 /** How its lines go, however many they are : the last one leaves `amount` after the first (s) */
 const GOING = { duration: 0.6, ease: 'power3.in', stagger: { amount: 0.16 } };
 
-/** When they come (s) : at once from another page, as the loader fades the first time */
-const COMING = { at: 0.1, first: 0.35 };
+/**
+ * When they come (s) : at once from another page, as the loader fades the first time ; from the pond's, once it has
+ * withdrawn from where they are written (`Pond.vue`, `recede`)
+ */
+const COMING = { at: 0.1, first: 0.35, pond: 1.5 };
 
 let page: HTMLElement | null = null;
 /** Its lines as they come (none left once they are all there, put back together) */
@@ -26,14 +30,14 @@ const arrive = async () => {
 	page = root;
 	coming = gone = null;
 	if (!root) return;
-	const at = $global.get().isSiteLoaded ? COMING.at : COMING.first;
+	const from = !$global.get().isSiteLoaded ? 'first' : $garden.get().pond ? 'pond' : 'at';
 	// (its lines told apart in its own letters)
 	await document.fonts.ready;
 	onceSiteLoaded(() => {
 		if (page !== root || gone) return;
 		if (!reducedMotion()) {
 			const timeline = gsap.timeline();
-			coming = writeOn(timeline, root, at);
+			coming = writeOn(timeline, root, COMING[from]);
 		}
 		root.classList.add('is-here');
 	});

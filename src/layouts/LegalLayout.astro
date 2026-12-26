@@ -53,13 +53,14 @@ const heading = title.replace(/ (\S+)$/, ' <em>$1</em>');
 			<p data-written>{t('legalUpdated', { date: updated }, language)}</p>
 		</footer>
 	</article>
+
+	{/* (inside the page : outside it, a page come to from another was swapped in without it, its words never coming) */}
+	<script>
+		import { startLegalPassages } from '#utils/legalPassage.ts';
+
+		startLegalPassages();
+	</script>
 </BaseLayout>
-
-<script>
-	import { startLegalPassages } from '#utils/legalPassage.ts';
-
-	startLegalPassages();
-</script>
 
 <style lang="scss">
 	.legal {

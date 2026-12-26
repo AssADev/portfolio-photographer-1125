@@ -144,6 +144,12 @@ const orderedLocales = computed(() => {
 	return [language, ...(locales as string[]).filter((locale) => locale !== language)];
 });
 
+// (its path alone : the alternates tell the site's own address, a visitor of its preview was sent off to it)
+const pathIn = (locale: string) => {
+	const alternate = languageAlternates?.find(({ hrefLang }) => hrefLang.split('-')[0] === locale);
+	return alternate ? new URL(alternate.href).pathname : homePath(locale);
+};
+
 const isContactFormActive = computed(() => globalStore.value.isContactFormActive);
 
 const isInteractionToggled = computed<boolean>({
@@ -520,14 +526,7 @@ onUnmounted(() => {
 							<template v-for="(locale, index) in orderedLocales" :key="locale">
 								<li>
 									<span v-if="locale === language" ref="languageItemsRef">{{ locale }}</span>
-									<Button
-										v-else
-										:to="
-											languageAlternates
-												?.find((alt) => alt.hrefLang.split('-')[0] === locale)
-												?.href.toString() || homePath(locale)
-										"
-									>
+									<Button v-else :to="pathIn(locale)">
 										<span ref="languageItemsRef">{{ locale }}</span>
 									</Button>
 								</li>
