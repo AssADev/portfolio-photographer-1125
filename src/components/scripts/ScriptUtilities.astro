@@ -9,6 +9,7 @@
 	import { isPlainClick } from '#utils/plainClick.ts';
 	import { startPlainPassages } from '#utils/plainPassage.ts';
 
+	import { carrySky } from '../../garden/sky';
 	import { startSound } from '../../sound/sound';
 
 	/* ----- `?debug` : Stats.js over the site (loaded only then) ----- */
@@ -61,8 +62,8 @@
 
 	/* ----- Language switch ----- */
 	// Another language is another site : its paper closes over this one, in a ragged round, down to the middle, where the
-	// loader of the other language plays as on a first visit (nothing carried over : the garden, the interface, every page
-	// start again from the beginning)
+	// loader of the other language plays as on a first visit (the season and the light chosen go with the visitor ; the
+	// garden, the interface, every page start again from the beginning)
 	const languageOf = ({ pathname }: URL | Location) => {
 		const first = pathname.split('/')[1];
 		return locales.slice(1).includes(first) ? first : locales[0];
@@ -84,7 +85,10 @@
 			event.stopImmediatePropagation();
 			if (paper) return;
 			paper = closeOnPaper();
-			void paper.then(() => location.assign(url.href));
+			void paper.then(() => {
+				carrySky();
+				location.assign(url.href);
+			});
 		},
 		{ capture: true }
 	);
