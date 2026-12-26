@@ -127,7 +127,7 @@ const navigate = async (where: string) => {
 		seen.push(`${event.type.slice(6)} ${location.pathname} ${Math.round(performance.now() - start)} ms`);
 	events.forEach((type) => document.addEventListener(type, note));
 	const loaded = pageLoaded();
-	// (a link clicked, as a visitor would : the router, its transition, the language's shutter)
+	// (a link clicked, as a visitor would : the router, its transition, the language's paper)
 	const link = document.createElement('a');
 	link.href = to;
 	document.body.append(link);

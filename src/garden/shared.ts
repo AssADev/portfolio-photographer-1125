@@ -45,6 +45,7 @@ import {
 	ZeroFactor
 } from 'three/webgpu';
 
+import { readPixels } from '#utils/readPixels.ts';
 import { SITE_PAPER } from '#utils/sitePaper.ts';
 
 import { GRASS } from './config';
@@ -178,18 +179,7 @@ export const noise = { texture: null as unknown as Texture };
 export const sampleNoise = (coord: Vec2) => texture(noise.texture, coord);
 
 /** The same on the CPU, its channel `channel` (0..1), read `side` across (512 : its own texels). Null if the image can't be read */
-export const noiseReader = (side = 256) => {
-	const drawn = document.createElement('canvas');
-	drawn.width = drawn.height = side;
-	const context = drawn.getContext('2d');
-	if (!context) return null;
-	context.drawImage(noise.texture.image as ImageBitmap, 0, 0, side, side);
-	const { data } = context.getImageData(0, 0, side, side);
-	return (x: number, y: number, channel: number) => {
-		const [column, row] = [x, y].map((v) => Math.floor((v - Math.floor(v)) * side) % side);
-		return data[(row * side + column) * 4 + channel] / 255;
-	};
-};
+export const noiseReader = (side = 256) => readPixels(noise.texture.image as ImageBitmap, side);
 
 /** R crisp shadow, G soft shadow, B bare boughs (scripts/garden/canopy.mjs) */
 export const canopy = { texture: null as unknown as Texture };

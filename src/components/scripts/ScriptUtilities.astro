@@ -1,13 +1,13 @@
 <script>
 	import { type TransitionBeforeSwapEvent, swapFunctions } from 'astro:transitions/client';
-	import gsap from 'gsap';
 
+	import { closeOnPaper, readyPaper } from '#utils/closeOnPaper.ts';
 	import { isDebug, isRemote } from '#utils/debug.ts';
+	import { onceHeadedFor } from '#utils/intent.ts';
 	import { isWebView } from '#utils/iosWebViewDetector.ts';
 	import locales from '#utils/locales.json';
 	import { isPlainClick } from '#utils/plainClick.ts';
 	import { startPlainPassages } from '#utils/plainPassage.ts';
-	import { SITE_PAPER } from '#utils/sitePaper.ts';
 
 	import { startSound } from '../../sound/sound';
 
@@ -60,14 +60,16 @@
 	startPlainPassages();
 
 	/* ----- Language switch ----- */
-	// Another language is another site : a shutter of the loader's paper comes down over this one, from the top, then
-	// the page of the other language loads whole, its loader playing as on a first visit (nothing carried over : the
-	// garden, the interface, every page start again from the beginning)
-	const languageOf = (path: string) => {
-		const first = path.split('/')[1];
+	// Another language is another site : its paper closes over this one, in a ragged round, down to the middle, where the
+	// loader of the other language plays as on a first visit (nothing carried over : the garden, the interface, every page
+	// start again from the beginning)
+	const languageOf = ({ pathname }: URL | Location) => {
+		const first = pathname.split('/')[1];
 		return locales.slice(1).includes(first) ? first : locales[0];
 	};
-	let shutter: HTMLElement | null = null;
+	const isAbroad = (url: URL) => languageOf(url) !== languageOf(location);
+	onceHeadedFor(isAbroad, () => void readyPaper());
+	let paper: Promise<HTMLElement> | null = null;
 
 	addEventListener(
 		'click',
@@ -76,37 +78,22 @@
 			const link = (event.target as Element | null)?.closest?.('a');
 			if (!link || (link.target && link.target !== '_self') || link.hasAttribute('download')) return;
 			const url = new URL(link.href, location.href);
-			if (url.origin !== location.origin || languageOf(url.pathname) === languageOf(location.pathname)) return;
+			if (url.origin !== location.origin || !isAbroad(url)) return;
 			// (before Astro's router, which would bring the page in as any other)
 			event.preventDefault();
 			event.stopImmediatePropagation();
-			if (shutter) return;
-			shutter = document.createElement('div');
-			shutter.setAttribute('aria-hidden', 'true');
-			Object.assign(shutter.style, {
-				position: 'fixed',
-				inset: '0',
-				zIndex: '100',
-				background: SITE_PAPER,
-				clipPath: 'inset(0% 0% 100% 0%)'
-			});
-			document.body.append(shutter);
-			const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-			gsap.to(shutter, {
-				clipPath: 'inset(0% 0% 0% 0%)',
-				duration: reduced ? 0 : 0.9,
-				ease: 'expo.inOut',
-				onComplete: () => location.assign(url.href)
-			});
+			if (paper) return;
+			paper = closeOnPaper();
+			void paper.then(() => location.assign(url.href));
 		},
 		{ capture: true }
 	);
 
-	// (back to this page from the browser's cache : without its shutter)
+	// (back to this page from the browser's cache : without its paper)
 	addEventListener('pageshow', (event) => {
-		if (!event.persisted || !shutter) return;
-		shutter.remove();
-		shutter = null;
+		if (!event.persisted || !paper) return;
+		void paper.then((laid) => laid.remove());
+		paper = null;
 	});
 
 	/* ----- Custom swap ----- */
