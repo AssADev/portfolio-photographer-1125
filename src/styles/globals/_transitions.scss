@@ -9,3 +9,31 @@
 .fade-leave-to {
 	opacity: 0;
 }
+
+// What comes in a page or goes from it opens its place, then closes it : what is under never jumps (one child, clipped)
+.unfold {
+	display: grid;
+	grid-template-rows: 1fr;
+
+	> * {
+		min-height: 0;
+		overflow: hidden;
+	}
+}
+
+.unfold-enter-active,
+.unfold-leave-active {
+	transition:
+		grid-template-rows 0.4s $power2InOut,
+		opacity 0.4s $power2InOut;
+
+	@media (prefers-reduced-motion: reduce) {
+		transition-duration: 0.01s;
+	}
+}
+
+.unfold-enter-from,
+.unfold-leave-to {
+	grid-template-rows: 0fr;
+	opacity: 0;
+}

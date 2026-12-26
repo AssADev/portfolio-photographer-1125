@@ -4,7 +4,7 @@ import gsap from 'gsap';
 import { type Ref, computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 
 import { reducedMotion } from '#utils/device.ts';
-import { cancelFlight, cornersOnScreen, startFlight } from '#utils/flight.ts';
+import { cancelFlight, cornersOnScreen, paperCorners, startFlight } from '#utils/flight.ts';
 import { isProjectUrl } from '#utils/homePath.ts';
 import { smoothstep } from '#utils/math.ts';
 import { frameFractions, stageLanding, stageSources } from '#utils/projectStage.ts';
@@ -233,20 +233,32 @@ export function usePondPage(
 
 	const allPrints = (selector = '.pond-print') => [...(root.value?.querySelectorAll<HTMLElement>(selector) ?? [])];
 
-	/** The print lying over `print` (laid after it, and meeting it) : its corners on screen, until it has left it */
+	/** Whether `paper` is drawn over `print`, wherever both show (a few points of where their boxes meet) */
+	const isOver = (paper: HTMLElement, print: HTMLElement) => {
+		const [a, b] = [paper.getBoundingClientRect(), print.getBoundingClientRect()];
+		const [left, right] = [Math.max(a.left, b.left, 0), Math.min(a.right, b.right, innerWidth)];
+		const [top, bottom] = [Math.max(a.top, b.top, 0), Math.min(a.bottom, b.bottom, innerHeight)];
+		if (left >= right || top >= bottom) return false;
+		const shares = [0.1, 0.3, 0.5, 0.7, 0.9];
+		return shares.some((x) =>
+			shares.some((y) => {
+				const stack = document.elementsFromPoint(left + (right - left) * x, top + (bottom - top) * y);
+				const [above, below] = [paper, print].map((one) => stack.findIndex((element) => one.contains(element)));
+				return above >= 0 && above < below;
+			})
+		);
+	};
+
+	/** What lies over `print` (other prints, notes, their tags) : the corners of each on screen, until it has left it */
 	const lyingOver = (print: HTMLElement) => {
-		const box = print.getBoundingClientRect();
-		const over = allPrints().find((other) => {
-			if (!(print.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
-			const { left, top, right, bottom } = other.getBoundingClientRect();
-			return right > box.left && left < box.right && bottom > box.top && top < box.bottom;
-		});
-		const photo = over && photoIn(over);
-		if (!photo) return undefined;
+		// (a tag goes with its note : it doesn't always answer the mouse, which this test asks for)
+		const over = allPrints('.pond-print, .pond-note, .pond-note-tag').filter(
+			(paper) => paper !== print && isOver(paper.closest<HTMLElement>('.pond-note') ?? paper, print)
+		);
 		return () =>
-			over.isConnected && isOnScreen(over.getBoundingClientRect())
-				? cornersOnScreen(photo.image, photo.frame)
-				: null;
+			over.map((paper) =>
+				paper.isConnected && isOnScreen(paper.getBoundingClientRect()) ? paperCorners(paper) : null
+			);
 	};
 
 	/** The print that leads to a page, on screen : the one clicked, else (through the history) the one lying there */

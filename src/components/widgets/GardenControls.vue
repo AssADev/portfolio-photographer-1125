@@ -12,7 +12,7 @@ import { $garden, setGardenSeason } from '#stores/garden.ts';
 import { $pondOpening } from '#stores/pond.ts';
 
 import { $eclipsed, endEclipse, pressSky } from '../../garden/eclipse';
-import { SEASONS, type Season, seasonOf } from '../../garden/seasons';
+import { SEASONS, type Season } from '../../garden/seasons';
 
 /**
  * The garden's own buttons, top right (on the home only) : the season (it spreads from the print in front of you),
@@ -90,8 +90,9 @@ const current = computed(() => Math.round(garden.value.progress));
  * row, it changes once, smoothly, to the last one)
  */
 const SETTLE = 220;
-// (the hour may have made it night before the page woke up : told once it has, not while it does)
-const season = ref<Season>(seasonOf());
+// (the day and the hour are the visitor's, not those of the build : told once the page has woken up, not while it does,
+// the season built would have kept its drawing)
+const season = ref<Season>('winter');
 const dusk = ref(false);
 onMounted(() => {
 	season.value = garden.value.season;

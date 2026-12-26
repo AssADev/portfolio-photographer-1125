@@ -47,6 +47,7 @@ import {
 } from 'three/webgpu';
 
 import { CAMERA, OCCLUSION } from '../config';
+import { FIREFLY } from '../dusk';
 import { type Float, MAX_GLOWS, type Vec2, type Vec3, sampleNoise, u } from '../shared';
 import { FROST, Frost } from './Frost';
 
@@ -290,11 +291,11 @@ export class Post {
 					const glow = this.glows.element(i);
 					const d = uv.sub(glow.xy).mul(vec2(aspect, 1));
 					const fall = exp(dot(d, d).div(glow.z.mul(glow.z).max(1e-6)).negate());
-					halo = halo.add(vec3(1, 0.72, 0.26).mul(fall.mul(glow.w)));
+					halo = halo.add(vec3(...FIREFLY.halo).mul(fall.mul(glow.w)));
 				}
 				// (their halos one over another : never much more than one)
 				const gathered = halo.div(sqrt(halo.r.mul(halo.r).add(1)));
-				const lit = focused.add(gathered.mul(0.55)).min(vec3(4)) as Vec3;
+				const lit = focused.add(gathered.mul(FIREFLY.haze)).min(vec3(4)) as Vec3;
 
 				const frosted = this.frost.over(lit, u.skyColor, veil, scratches);
 

@@ -531,7 +531,19 @@ export class Garden {
 	 */
 	public printLook(index: number, resting = false) {
 		if (resting && !this.restingSheet(index)) return null;
-		return this.prints.look(index, this.camera, this.post.vignette.value, resting);
+		return this.prints.look(
+			index,
+			this.camera,
+			this.post.vignette.value,
+			resting,
+			this.post.glows.array as Vector4[]
+		);
+	}
+
+	/** The corners on screen of the note lying over the print `index` : none once it is clear of it */
+	public noteOver(index: number) {
+		if (!this.prints.noteOver(index)) return null;
+		return this.quads.find((quad) => quad.kind === 'note' && quad.index === index)?.points ?? null;
 	}
 
 	/** The file of a print's photo, as it came (null : not there yet) */
@@ -1857,11 +1869,15 @@ export class Garden {
 			const glow = u.glows.array[i] as Vector4;
 			_project.copy(this.air.glowPositions[i]).project(this.camera);
 			const depth = this.air.glowPositions[i].distanceTo(this.camera.position);
+			const [x, y] = [_project.x * 0.5 + 0.5, 0.5 - _project.y * 0.5];
+			const over = this.quads.find(
+				({ kind, points }) => kind === 'print' && insideQuad(points, x * this.width, y * this.height)
+			);
 			(this.post.glows.array[i] as Vector4).set(
-				_project.x * 0.5 + 0.5,
-				0.5 - _project.y * 0.5,
+				x,
+				y,
 				0.11 / Math.max(depth, 0.5),
-				_project.z < 1 ? glow.w : 0
+				_project.z < 1 ? glow.w * (over ? this.prints.haloOver(over.index) : 1) : 0
 			);
 		}
 

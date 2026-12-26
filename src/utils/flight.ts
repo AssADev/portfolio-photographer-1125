@@ -13,15 +13,18 @@ type Points = [number, number][];
 type Frame = [number, number, number, number];
 /**
  * How a print of the garden shows its photo, in linear light : each channel multiplied by `gain`, then `lift` added
- * (its gloss, the light of the lawn), at each point of a grid over the photo (rows from its top, red green blue) ; and
- * the colour of its white frame (sRGB). The picture takes it on as it flies to a print, and leaves it flying from one :
- * where it gives way, the two look the same
+ * (its gloss, the light of the lawn, the fireflies), at each point of a grid over the photo (rows from its top, red
+ * green blue) ; and the colour of its white frame (sRGB). The picture takes it on as it flies to a print, and leaves it
+ * flying from one : where it gives way, the two look the same
  */
 export type Look = { gain: Float32Array; lift: Float32Array; frame: [number, number, number] };
-/** Points of a look's grid, across and down */
-export const LOOK_GRID = 9;
+/** Points of a look's grid, across and down (as many as a firefly's halo needs to stay round) */
+export const LOOK_GRID = 33;
 /** The white frame of a picture on its page (`$sheet`) */
 const SHEET = [246, 243, 236];
+
+/** The corners on screen of what lies over a picture, each always at its own place : null once it is clear of it */
+type Under = () => (Points | null)[];
 
 type Flight = {
 	element: HTMLDivElement;
@@ -46,7 +49,7 @@ type Flight = {
 	} | null;
 	/** Its picture is there : until then it waits, unseen, where it takes off */
 	shown: boolean;
-	/** Given way : the frames it still stays (what took its place may only show at the next one) */
+	/** Given way : since when (ms), what took its place showing under it */
 	handing: number;
 	/** Landed : it fades away over what it landed on (when it began, ms) */
 	leaving: number;
@@ -59,8 +62,12 @@ type Flight = {
 	tonedAt: number;
 	/** The colour of its white frame under each look (the sheet's own without), and how far it had come when it began to turn */
 	framed: { from: number[]; to: number[]; at: number };
-	/** What still lies over it where they meet (its corners, every frame) : it comes out from under it ; none once clear */
-	under: (() => Points | null) | null;
+	/**
+	 * What still lies over it where they meet (the corners of each, every frame, none once clear of it) : it comes out from
+	 * under them, cut out of each in a box of its own (`holes` : two of them may lie one over the other)
+	 */
+	under: Under | null;
+	holes: HTMLElement[];
 	/** Takes on this look from here on (`wearLook`) */
 	wear: (look: Look) => void;
 	/**
@@ -76,33 +83,33 @@ type Flight = {
 	raf: number;
 };
 
-/**
- * The four corners of `element` on screen (`frame` around it), whatever turns it, moves it or leans it : where points
- * laid at its corners show (its parent positioned)
- */
-export const cornersOnScreen = (element: HTMLElement, frame: Frame = [0, 0, 0, 0]): Points => {
-	const { offsetLeft: x, offsetTop: y, offsetWidth: width, offsetHeight: height } = element;
-	const [left, top, right, bottom] = [
-		x - frame[0] * width,
-		y - frame[1] * height,
-		x + (1 + frame[2]) * width,
-		y + (1 + frame[3]) * height
-	];
-	const corners: Points = [
+/** Where the corners of a box laid in `parent` (positioned) show on screen, whatever turns it, moves it or leans it */
+const cornersIn = (parent: Element | null, left: number, top: number, width: number, height: number): Points => {
+	const probes = [
 		[left, top],
-		[right, top],
-		[right, bottom],
-		[left, bottom]
-	];
-	return corners.map(([across, down]) => {
+		[left + width, top],
+		[left + width, top + height],
+		[left, top + height]
+	].map(([across, down]) => {
 		const probe = document.createElement('span');
 		probe.style.cssText = `position: absolute; left: ${across}px; top: ${down}px`;
-		element.offsetParent?.append(probe);
-		const box = probe.getBoundingClientRect();
-		probe.remove();
-		return [box.left, box.top];
+		return probe;
 	});
+	parent?.append(...probes);
+	const corners = probes.map((probe) => {
+		const box = probe.getBoundingClientRect();
+		return [box.left, box.top];
+	}) as Points;
+	probes.forEach((probe) => probe.remove());
+	return corners;
 };
+
+/** The four corners of `element` on screen (its parent positioned) */
+export const cornersOnScreen = ({ offsetParent, offsetLeft, offsetTop, offsetWidth, offsetHeight }: HTMLElement) =>
+	cornersIn(offsetParent, offsetLeft, offsetTop, offsetWidth, offsetHeight);
+
+/** The same of a sheet of paper that leans itself (it is positioned) */
+export const paperCorners = (paper: HTMLElement) => cornersIn(paper, 0, 0, paper.offsetWidth, paper.offsetHeight);
 
 /** The spring : how fast it follows (rad/s), critically damped ; how long the print's white frame takes to go (s) */
 const OMEGA = 6.2;
@@ -114,8 +121,11 @@ const LANDING_MOST = 1.1;
 const SNAP = 0.32;
 const SNAP_NEAR = 28;
 const SNAP_AFTER = 0.45;
-/** Given way : the frames it stays over what took its place (the garden draws it on its own frame) */
-const HANDING = 2;
+/**
+ * Given way : how long it stays whole over what took its place (the garden draws it on its own frame), then how long it
+ * takes to fade off it (s) : the same picture, but for the grain and the shades of its white frame
+ */
+const HANDING = { whole: 0.05, fade: 0.25 };
 /** Landing on what is no longer there (the path scrolled on, its print out of sight) : given up after this long (ms) */
 const LOST_AFTER = 160;
 /** Given up if its page never comes (ms) */
@@ -224,20 +234,20 @@ const render = (current: Flight, p = current.points) => {
 	current.element.style.height = `${height}px`;
 	current.element.style.transform = transform;
 	if (!current.under) return;
-	// (cut out wherever the other is : its corners on screen, brought back into its own box)
+	// (cut out wherever the others are : their corners on screen, brought back into its own box)
 	const over = current.under();
-	if (!over) {
-		current.under = null;
-		current.element.style.clipPath = '';
-		return;
-	}
 	const back = new DOMMatrixReadOnly(transform).inverse();
-	const hole = over.map(([x, y]) => {
-		const point = back.transformPoint({ x, y });
-		return `${(point.x / point.w).toFixed(1)}px ${(point.y / point.w).toFixed(1)}px`;
-	});
 	const far = Math.ceil(Math.max(width, height) * 3);
-	current.element.style.clipPath = `polygon(evenodd, -${far}px -${far}px, ${far}px -${far}px, ${far}px ${far}px, -${far}px ${far}px, -${far}px -${far}px, ${hole.join(', ')}, ${hole[0]})`;
+	current.holes.forEach((box, index) => {
+		const hole = over[index]?.map(([x, y]) => {
+			const point = back.transformPoint({ x, y });
+			return `${(point.x / point.w).toFixed(1)}px ${(point.y / point.w).toFixed(1)}px`;
+		});
+		box.style.clipPath = hole
+			? `polygon(evenodd, -${far}px -${far}px, ${far}px -${far}px, ${far}px ${far}px, -${far}px ${far}px, -${far}px -${far}px, ${hole.join(', ')}, ${hole[0]})`
+			: '';
+	});
+	if (!over.some(Boolean)) current.under = null;
 };
 
 const end = () => {
@@ -251,10 +261,13 @@ const end = () => {
 const tick = (now: number) => {
 	const current = flight;
 	if (!current) return;
-	// Given way : it stays a frame or two over what took its place, then goes
+	// Given way : it stays exactly over what took its place, and fades off it
 	if (current.handing) {
-		current.handing -= 1;
-		if (!current.handing) return end();
+		const target = current.target();
+		const left = 1 - ((now - current.handing) / 1000 - HANDING.whole) / HANDING.fade;
+		if (!target || left <= 0) return end();
+		render(current, flatten(target));
+		current.element.style.opacity = String(Math.min(1, left));
 		current.raf = requestAnimationFrame(tick);
 		return;
 	}
@@ -291,7 +304,7 @@ const tick = (now: number) => {
 	}
 
 	// Landing on a print : once it is ready (near enough, or after a while), drawn onto it over the last of the way,
-	// its frame and its look with it ; there, it gives way at once : no fade, the print is the same picture
+	// its frame and its look with it ; there, it gives way at once : the print is the same picture
 	const landing = current.landing;
 	if (landing && target) landing.seen = now;
 	if (landing && !current.leaving && now - landing.seen > LOST_AFTER) return end();
@@ -316,7 +329,7 @@ const tick = (now: number) => {
 		current.come = 1;
 		setLook(current);
 		current.landing = null;
-		current.handing = HANDING;
+		current.handing = now;
 		landing.resolve();
 		current.raf = requestAnimationFrame(tick);
 		return;
@@ -376,8 +389,8 @@ export function startFlight(options: {
 	look?: { from: Look | null; to: Look | null };
 	/** The colour of the frame it leaves in, its picture as it is (by default its page's own) */
 	paper?: number[];
-	/** What lies over it as it leaves : its corners on screen, every frame, until it is clear of it (null) */
-	under?: () => Points | null;
+	/** What lies over it as it leaves : the corners of each on screen, every frame, until it is clear of it (null) */
+	under?: Under;
 	/** The shape of its picture as it leaves (by default its corners'), and as it lands (by default the same) */
 	aspect?: number;
 	aspectGoal?: number;
@@ -418,7 +431,14 @@ export function startFlight(options: {
 	// (unseen until its picture is there : never an empty frame for a moment)
 	element.style.visibility = 'hidden';
 	element.setAttribute('aria-hidden', 'true');
-	element.append(frame, image);
+	// (a box in another, one for each of the sheets over it : its picture in the last)
+	const holes = (options.under?.() ?? []).map(() => document.createElement('div'));
+	const content = holes.reduce((parent, box) => {
+		Object.assign(box.style, { position: 'absolute', inset: '0' });
+		parent.append(box);
+		return box;
+	}, element);
+	content.append(frame, image);
 	const sharpSource = typeof options.sharp === 'string' ? { src: options.sharp } : options.sharp;
 	if (sharpSource && sharpSource.src !== options.src) {
 		const sharp = image.cloneNode() as HTMLImageElement;
@@ -434,7 +454,7 @@ export function startFlight(options: {
 			.decode()
 			.then(() => (sharp.style.opacity = '1'))
 			.catch(() => sharp.remove());
-		element.append(sharp);
+		content.append(sharp);
 	}
 	// (over its pictures ; until it is drawn, or should the file not let itself be read, the picture as it is)
 	const tonedLayer = (look?: Look | null) => {
@@ -442,7 +462,7 @@ export function startFlight(options: {
 		const canvas = document.createElement('canvas');
 		canvas.style.cssText = image.style.cssText;
 		canvas.style.willChange = 'opacity';
-		element.append(canvas);
+		content.append(canvas);
 		return canvas;
 	};
 	const toned = { from: tonedLayer(options.look?.from), to: tonedLayer(options.look?.to) };
@@ -483,6 +503,7 @@ export function startFlight(options: {
 		shown: false,
 		keepFrame: !!options.keepFrame,
 		under: options.under ?? null,
+		holes,
 		toned,
 		tonedAt: 0,
 		framed: {

@@ -13,7 +13,9 @@ import type { Float, Vec3, Vec4 } from './shared';
 export const DUSK_TIME = 2.6;
 
 /** A firefly's light : warm */
-const FIREFLY_LIGHT = [1, 0.78, 0.32] as const;
+export const FIREFLY_LIGHT = [1, 0.78, 0.32] as const;
+/** Over the garden : how bright it is on what lies about it, how much of that a sheet takes ; the halo round it, on screen */
+export const FIREFLY = { strength: 3.4, onSheet: 0.25, halo: [1, 0.72, 0.26], haze: 0.55 } as const;
 
 /** How bright a firefly is at `time` (`index`, `seed` : its own) : always aglow, now and then brighter, never out */
 export const fireflyGlow = (time: number, index: number, seed: number) =>

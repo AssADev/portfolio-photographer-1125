@@ -228,16 +228,22 @@ const { onLabelLeave, onLabelEnter } = useLabelSwap(isAnimating);
 				</div>
 				<form v-else ref="formEl" key="form" @submit.prevent="onSubmit">
 					<div ref="formContentContainerRef" class="form-content-container">
-						<div v-if="offer" class="form-offer">
-							<p>
-								<span class="form-offer-label">{{ $t('formOffer') }}</span>
-								<em>{{ offer.title }}</em>
-								<span>{{ offer.duration }}, {{ offer.price }}</span>
-							</p>
-							<button type="button" class="form-offer-remove" @click="offer = undefined">
-								{{ $t('formOfferRemove') }}
-							</button>
-						</div>
+						<transition name="unfold">
+							<div v-if="offer" class="unfold">
+								<div>
+									<div class="form-offer">
+										<p>
+											<span class="form-offer-label">{{ $t('formOffer') }}</span>
+											<em>{{ offer.title }}</em>
+											<span>{{ offer.duration }}, {{ offer.price }}</span>
+										</p>
+										<button type="button" class="form-offer-remove" @click="offer = undefined">
+											{{ $t('formOfferRemove') }}
+										</button>
+									</div>
+								</div>
+							</div>
+						</transition>
 						<component
 							v-bind="fields[field.name].props.value"
 							:is="formInputs[field.component]"

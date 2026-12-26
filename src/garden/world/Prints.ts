@@ -140,6 +140,8 @@ const ARRIVAL = 4.2;
 const RETURN_PACE = { taken: 2, around: 1.35 };
 /** Back from a project : where its print's arrival takes up (its note and its pictures still under it) */
 const RETURN_FROM = 0.4;
+/** ... and how long the fireflies' light takes to come over it (s) */
+const GLOW_BACK = 1.8;
 export const DEPARTURE = 1.15;
 const DEVELOP = 2.2;
 /** Where the lamp hangs by night, from the middle of the print in front (units) */
@@ -346,6 +348,8 @@ class Print {
 	public hover = 0;
 	/** Warmed by the pointer (0..1) : winter's rime thaws on it, slowly, and comes back slower still */
 	public thaw = 0;
+	/** How much of the fireflies' light lies on it (0..1) : it comes slowly over a picture just landed */
+	public glow = 1;
 	public readonly screen = new Vector4(0, 0, 1, 1);
 	public drop = 1;
 	public from: 'top' | 'below' = 'below';
@@ -365,6 +369,8 @@ class Print {
 	/** The page draws its words, sharp, once it lies still */
 	public inked = false;
 	public taken = false;
+	/** Its note lies over it (not sliding under it, nor clear of it on its way there) */
+	public noteOver = false;
 	/** Laid by `settle` : it lies in its place already, whatever its arrival says */
 	public resting = false;
 	/** How much faster than the first time it comes in (back from a project, the way is known) */
@@ -755,7 +761,13 @@ export class Prints {
 	 * How the print `index` shows its photo, its sheet as it is now (or as `landing` has just laid it, `resting` : the
 	 * lamp over it by then) ; `vignette` : the scene's
 	 */
-	public look(index: number, camera: PerspectiveCamera, vignette: number, resting: boolean) {
+	public look(
+		index: number,
+		camera: PerspectiveCamera,
+		vignette: number,
+		resting: boolean,
+		halos: readonly Vector4[]
+	) {
 		const print = this.prints[index];
 		if (!print) return null;
 		const { print: at, size } = print.placement;
@@ -767,7 +779,9 @@ export class Prints {
 				toScreen: _toScreen,
 				aspect: camera.aspect,
 				vignette,
-				lamp: resting ? { x: at.x + LAMP.x, z: at.y + LAMP.z } : u.lamp.value
+				lamp: resting ? { x: at.x + LAMP.x, z: at.y + LAMP.z } : u.lamp.value,
+				// (once at rest there, they will have moved : their light comes over it then, slowly, as its rime does)
+				fireflies: resting ? null : { lights: u.glows.array as Vector4[], halos }
 			}
 		);
 	}
@@ -775,8 +789,8 @@ export class Prints {
 	/** The sheets held up now (a print and its label) : centre (x, z) and half sizes on the ground, into `out` */
 	public held(out: Vector4[]) {
 		let slot = 0;
-		const add = (mesh: Mesh, size: Vector2) => {
-			if (slot >= out.length || !mesh.visible) return;
+		const add = (mesh: Mesh, size: Vector2, there = mesh.visible) => {
+			if (slot >= out.length || !there) return;
 			const e = mesh.matrixWorld.elements;
 			out[slot++].set(
 				e[12],
@@ -787,7 +801,8 @@ export class Prints {
 		};
 		for (const print of this.prints) {
 			if (print.lift.value < 0.12) continue;
-			add(print.print, print.placement.size);
+			// (its picture flying back onto it, too : a flower stood through it the moment it showed)
+			add(print.print, print.placement.size, print.print.visible || (print.taken && !print.leaving));
 			add(print.note, print.placement.noteSize);
 		}
 		for (; slot < out.length; slot++) out[slot].set(0, 0, 0, 0);
@@ -894,6 +909,18 @@ export class Prints {
 		print.dropDelay = 0;
 	}
 
+	/** Whether the note of the print `index` lies over it */
+	public noteOver(index: number) {
+		const print = this.prints[index];
+		return !!print?.note.visible && print.noteOver;
+	}
+
+	/** How much of the fireflies' halos shows over the print `index` (all, while it is not there) */
+	public haloOver(index: number) {
+		const print = this.prints[index];
+		return !print || print.taken ? 1 : ease(print.glow);
+	}
+
 	/** The print laid by `settle` shows : its picture has landed on it */
 	public reveal(index: number) {
 		const print = this.prints.find((candidate) => candidate.index === index);
@@ -969,6 +996,8 @@ export class Prints {
 				: MathUtils.clamp(print.thaw + (hovered ? delta / 2.4 : -delta / 9), 0, 1);
 			const rime = frame.winter * (1 - ease(print.thaw));
 			print.paper.frost.value = rime;
+			print.glow = print.taken ? 0 : Math.min(1, print.glow + delta / GLOW_BACK);
+			print.paper.glow.value = ease(print.glow);
 			print.paper.flex.value = MathUtils.clamp(Math.abs(frame.speed) * 0.5 + fall * 0.9, 0, 1.2) * (0.3 + lift);
 
 			const { placement } = print;
@@ -1010,6 +1039,7 @@ export class Prints {
 			// with it)
 			const under = 1 - MathUtils.smoothstep(along, way.rising, way.falling);
 			this.sink(print.note, 0.08 * under, print.print);
+			print.noteOver = along > way.peak;
 			print.note.scale.multiplyScalar(MathUtils.lerp(1, fits, MathUtils.smoothstep(slide, 0.1, 0.9)));
 			print.note.updateMatrixWorld();
 			const leaning = frame.hoveredNote === print.index && noteFall < 0.02;

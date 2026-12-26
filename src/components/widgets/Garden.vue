@@ -671,6 +671,8 @@ const onBeforePreparation = (event: TransitionBeforePreparationEvent) => {
 			aspectGoal: shown.width / shown.height,
 			toward,
 			keepFrame: true,
+			// (its note slides out from over it, then under it)
+			under: () => [created.noteOver(index)],
 			look: { from: created.printLook(index), to: null }
 		}).finally(() => own && URL.revokeObjectURL(own));
 		// (back from it, the home opens on that print, in the middle : not wherever the path was when it was clicked)

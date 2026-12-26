@@ -39,6 +39,7 @@ import {
 } from 'three/tsl';
 import { DoubleSide, type Mesh, NodeMaterial, type Texture, Vector2, Vector3, Vector4 } from 'three/webgpu';
 
+import { FIREFLY } from '../dusk';
 import {
 	type Float,
 	type Vec2,
@@ -87,6 +88,8 @@ const createSheet = () => ({
 	lift: { value: 0 },
 	/** Winter's rime on its edges (0..1 : how far in it has crept) : it thaws where the sheet is warmed */
 	frost: { value: 0 },
+	/** How much of the fireflies' light it takes (0..1) */
+	glow: { value: 1 },
 	/** A note's words left out (0..1) : the page draws them over it, sharp at any resolution of the scene */
 	inkless: { value: 0 },
 	/** A tag's dots (the site's buttons) : the left one's size, the right one's (0..1), how far its text has slid */
@@ -338,7 +341,7 @@ function createPaperMaterial(map: Texture, kind: Kind, press?: Texture) {
 		const brightness = mix(float(0.86), float(1.03), ndl)
 			.mul(mix(dappled, float(1), u.dusk.mul(pool)))
 			.add(p.lift.mul(0.03));
-		const lit = color.mul(daylight.mul(brightness)).add(glowsAt(world).mul(0.25));
+		const lit = color.mul(daylight.mul(brightness)).add(glowsAt(world).mul(p.glow.mul(FIREFLY.onSheet)));
 
 		// A soft window reflected in the gloss, and the sheen of the paper :
 		const reflected = reflect(toEye.negate(), facing);

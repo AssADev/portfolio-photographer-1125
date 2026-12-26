@@ -49,7 +49,7 @@ import { readPixels } from '#utils/readPixels.ts';
 import { SITE_PAPER } from '#utils/sitePaper.ts';
 
 import { GRASS } from './config';
-import { RESTING_RHYTHM, glowsOf, graded } from './dusk';
+import { FIREFLY, RESTING_RHYTHM, glowsOf, graded } from './dusk';
 import { SEASON_LOOKS, type SeasonLook } from './seasons';
 
 export type Float = Node<'float'>;
@@ -390,7 +390,7 @@ const lampAt = (world: Vec3, n: Vec3) => {
 	return vec3(1, 0.78, 0.52).mul(u.lamp.w.mul(pool).mul(facing));
 };
 
-export const glowsAt = (world: Vec3) => glowsOf(u.glows, MAX_GLOWS, world, 1, 3.4);
+export const glowsAt = (world: Vec3) => glowsOf(u.glows, MAX_GLOWS, world, 1, FIREFLY.strength);
 
 export const grade = (color: Vec3) =>
 	graded(color, {

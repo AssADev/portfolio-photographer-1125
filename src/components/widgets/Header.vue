@@ -152,11 +152,19 @@ const pathIn = (locale: string) => {
 
 const isContactFormActive = computed(() => globalStore.value.isContactFormActive);
 
+/** Its panels opening or closing (`animateHeader`), since when they were last asked to (ms) */
+let turning = false;
+let askedAt = 0;
+/** Asked again while they turn, they take it (they hurry to it, `HURRY`), but for the second click of a double one (ms) */
+const DOUBLE_CLICK = 500;
+const HURRY = 3;
+const isBusy = () => isAnimating.value && !(turning && performance.now() - askedAt > DOUBLE_CLICK);
+
 const isInteractionToggled = computed<boolean>({
 	get: () => isMenuToggled.value || isContactToggled.value,
 	set: (val) => {
 		if (!val) {
-			if (isAnimating.value || isContactFormActive.value) return;
+			if (isBusy() || isContactFormActive.value) return;
 
 			isMenuToggled.value = false;
 			isContactToggled.value = false;
@@ -165,7 +173,11 @@ const isInteractionToggled = computed<boolean>({
 });
 
 // Composables :
-useTrap(interactionsRef, { model: isInteractionToggled, escapeDeactivates: true });
+// (Escape unheard while they can't close : let go of then, the focus would never be held again, nor Escape heard)
+useTrap(interactionsRef, {
+	model: isInteractionToggled,
+	escapeDeactivates: () => !isBusy() && !isContactFormActive.value
+});
 watch(isInteractionToggled, (open) => document.body.classList.toggle('has-panel-open', open));
 // (leaving for another page : the menu closes, wherever the visit goes)
 const closeMenu = () => {
@@ -176,7 +188,7 @@ onUnmounted(() => document.removeEventListener('astro:before-preparation', close
 
 // Methods :
 const toggleContact = () => {
-	if (isAnimating.value) return;
+	if (isBusy()) return;
 
 	if (isMenuToggled.value) {
 		isMenuToggled.value = false;
@@ -187,7 +199,7 @@ const toggleContact = () => {
 };
 
 const toggleMenu = () => {
-	if (isAnimating.value) return;
+	if (isBusy()) return;
 
 	if (isContactToggled.value) {
 		isContactToggled.value = false;
@@ -198,7 +210,7 @@ const toggleMenu = () => {
 };
 
 const onContactToggled = (val: boolean) => {
-	if (isAnimating.value) return;
+	if (isBusy()) return;
 	if (!val && isContactFormActive.value) return;
 
 	isContactToggled.value = val;
@@ -206,15 +218,16 @@ const onContactToggled = (val: boolean) => {
 };
 
 const onMenuToggled = (val: boolean) => {
-	if (isAnimating.value) return;
+	if (isBusy()) return;
 	isMenuToggled.value = val;
 };
 
 const handleContactAction = () => {
-	if (isAnimating.value || isMenuToggled.value) return;
+	if (isBusy() || isMenuToggled.value) return;
 
 	if (isContactToggled.value) {
 		if (isContactFormActive.value) {
+			if (isAnimating.value) return;
 			isAnimating.value = true;
 			contactFormsRef.value?.backToChoices();
 			return;
@@ -296,7 +309,7 @@ const animateHeader = async (
 	[oldContact, oldMenu]: [boolean | undefined, boolean | undefined]
 ) => {
 	if (isAnimating.value) return;
-	isAnimating.value = true;
+	isAnimating.value = turning = true;
 	drawn = [contactVal, menuVal];
 
 	if (tlHeader) {
@@ -444,14 +457,18 @@ const animateHeader = async (
 	} catch (e) {
 		console.error('Header animation error:', e);
 	} finally {
-		isAnimating.value = false;
+		isAnimating.value = turning = false;
 		// (closed or opened while it moved, the menu leaving with the page for one : never left half open)
 		const now: [boolean, boolean] = [isContactToggled.value, isMenuToggled.value];
 		if (now[0] !== drawn[0] || now[1] !== drawn[1]) void animateHeader(now, drawn);
 	}
 };
 
-watch([isContactToggled, isMenuToggled], (now, was) => animateHeader(now, was));
+watch([isContactToggled, isMenuToggled], (now, was) => {
+	askedAt = performance.now();
+	if (turning) tlHeader?.timeScale(HURRY);
+	void animateHeader(now, was);
+});
 
 // Events :
 useEventListener('scroll', () => {

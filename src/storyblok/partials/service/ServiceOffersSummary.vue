@@ -50,8 +50,13 @@ const close = () => {
 	closing = setTimeout(() => dialogRef.value?.close(), SLIDE);
 };
 defineExpose({ open });
-// (the water beside the panel : the dialog itself, which Escape closes from the keyboard)
+// (the water beside the panel : the dialog itself ; Escape is taken as a key first, `cancel` can't always be held back)
 useEventListener(dialogRef, 'click', ({ target }) => target === dialogRef.value && close());
+useEventListener(dialogRef, 'keydown', (event) => {
+	if (event.key !== 'Escape') return;
+	event.preventDefault();
+	close();
+});
 
 onBeforeUnmount(() => {
 	clearTimeout(closing);

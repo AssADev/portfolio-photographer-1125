@@ -477,7 +477,7 @@ class Generation {
 	}
 
 	/** Whether `plant`, moved by (dx, dz), shows over `place`, seen from the eye */
-	private covers({ from, to }: Rooted, place: Place, slope: number, dx = 0, dz = 0) {
+	public covers({ from, to }: Pick<Rooted, 'from' | 'to'>, place: Place, slope: number, dx = 0, dz = 0) {
 		const over = (x: number, y: number, z: number, wide = 0) => {
 			// (a part standing up lies over the water behind it)
 			const behind = z + dz - y * slope;
@@ -797,12 +797,15 @@ export class Flora {
 		this.born = 0;
 		// (whole or not at all ; and something of it seen, never a stem alone where no leaf found room)
 		const bare = generation.layers[0].count === counts[0] && generation.layers[1].count === counts[1];
-		if (bare || generation.layers.some((layer) => layer.full)) {
+		// (nor over the page's last title, the pointer left on it)
+		const to = generation.layers.map((layer) => layer.count);
+		const over = !!this.clear && generation.covers({ from: counts, to }, this.clear, this.slope);
+		if (bare || over || generation.layers.some((layer) => layer.full)) {
 			generation.layers.forEach((layer, i) => layer.rollback(counts[i]));
 			generation.perches.length = laid[0];
 			generation.pads.length = laid[1];
 			generation.crowns.length = laid[2];
-			if (bare && !pads) this.sown--;
+			if ((bare || over) && !pads) this.sown--;
 			return false;
 		}
 		const born = Math.max(time, 0.001);
@@ -812,7 +815,7 @@ export class Flora {
 			x,
 			z,
 			from: counts,
-			to: generation.layers.map((layer) => layer.count),
+			to,
 			dies,
 			gone: dies + SOWN.closing,
 			pads: generation.pads.slice(laid[1]),

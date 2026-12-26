@@ -44,9 +44,13 @@ const accessibleLabel = computed(() => label || placeholder || name);
 						placeholder
 					}"
 				/>
-				<p v-if="error" :id="_id + '-error'" class="error-message">
-					<span>{{ error }}</span>
-				</p>
+				<transition name="unfold">
+					<div v-if="error" class="unfold">
+						<div>
+							<p :id="_id + '-error'" class="error-message">{{ error }}</p>
+						</div>
+					</div>
+				</transition>
 			</div>
 		</div>
 	</div>
@@ -147,7 +151,7 @@ const accessibleLabel = computed(() => label || placeholder || name);
 .error-message {
 	@include roobert-12;
 
-	margin-block-start: 8px;
+	padding-block-start: 8px;
 	color: $red;
 }
 </style>
