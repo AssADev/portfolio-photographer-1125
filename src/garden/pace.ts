@@ -13,7 +13,9 @@ import { pacesHeld } from './paceHold';
  * spare, a level it was too slow at is tried again (it may have been slow for another reason : another tab, a stall) ;
  * after `retryUntimed`, when the frames alone tell (each try, a second of jolts). Held `steady` seconds, its level is
  * kept for the next time (`remembered`). At its least and still late by `strain` (under forty a second), it is drawn under it
- * after all (`STRAINED`) ; `crawl` : so late that a second of it is enough to tell.
+ * after all (`STRAINED`) ; `crawl` : so late that a second of it is enough to tell ; `alike` : drawn smaller and as late
+ * all the same, its pixels were not the reason. What was kept is trusted for `kept` (ms) : a phone too hot, or saving its battery, is not
+ * so for good
  */
 const PACE = {
 	hitch: 0.1,
@@ -28,7 +30,9 @@ const PACE = {
 	steady: 8,
 	overrun: 2.6,
 	strain: 1.5,
-	crawl: 3
+	crawl: 3,
+	alike: 0.95,
+	kept: 7_200_000
 };
 
 /**
@@ -44,7 +48,7 @@ export const STRAINED = 0.6;
  */
 const MOST = { moving: 60, resting: 30, after: 2500 };
 
-const memoryOf = (name: string) => `pace2:${name}:${screen.width}×${screen.height}@${devicePixelRatio}`;
+const memoryOf = (name: string) => `pace3:${name}:${screen.width}×${screen.height}@${devicePixelRatio}`;
 
 /**
  * What a scene's pace kept on this device, the last visit or page : the level it held steadily. It starts there, not
@@ -55,8 +59,9 @@ export const remembered = (name: string): { level: number; strained: boolean } |
 		const kept = JSON.parse(localStorage.getItem(memoryOf(name)) ?? 'null') as {
 			level?: number;
 			strained?: boolean;
+			at?: number;
 		} | null;
-		if (!kept || !Number.isFinite(kept.level)) return null;
+		if (!kept || !Number.isFinite(kept.level) || Date.now() - (kept.at ?? 0) > PACE.kept) return null;
 		return { level: kept.level!, strained: !!kept.strained };
 	} catch {
 		return null;
@@ -106,6 +111,12 @@ export class Pace {
 	private strained = false;
 	/** The GPU's timings shown wrong here (more than a frame's time, the frames on time) : the frames alone decide */
 	private untimed = false;
+	/** The last frame was one at rest */
+	private rested = false;
+	/** Before it was drawn smaller : its level, and how long its frames took (s) */
+	private before: { level: number; average: number } | null = null;
+	/** The device shows no more than thirty frames a second (saving its battery) : nothing it draws would change that */
+	private capped = false;
 
 	constructor(
 		private readonly renderer: Renderer,
@@ -150,8 +161,14 @@ export class Pace {
 		if (interval > 0.002) this.vsync = Math.min(this.vsync * 1.0005, Math.max(interval, 1 / 250));
 	}
 
-	/** A frame drawn, `elapsed` (s) after the last */
-	public frame(elapsed: number) {
+	/**
+	 * A frame drawn, `elapsed` (s) after the last. (At rest its pace is its own choice, up to the first one after it : they say
+	 * nothing of its frame rate. That one, taken for a late one at every touch, never let a phone be drawn finer again)
+	 */
+	public frame(elapsed: number, resting: boolean) {
+		const chosen = resting || this.rested;
+		this.rested = resting;
+		if (chosen) return;
 		if (pacesHeld()) {
 			this.frameTimes = this.frameCount = this.missed = this.hitches = 0;
 			this.slowSeconds = this.spareSeconds = this.steadySeconds = 0;
@@ -165,7 +182,7 @@ export class Pace {
 		this.frameCount++;
 		// (a refresh or so late : the GPU over its frame, what a smaller frame helps. Later still, alone, it is a stall —
 		// a photo sent to the GPU, a page laid out : drawn smaller, it would come as late, only blurred)
-		const frame = Math.max(this.vsync, 1 / 60);
+		const frame = this.aim;
 		if (elapsed > frame * 1.5 && elapsed < frame * PACE.overrun) this.missed++;
 		if (this.frameCount % 20 === 0) void this.measure();
 		if (this.frameTimes < 1) return;
@@ -175,9 +192,15 @@ export class Pace {
 		this.judge(average, missed);
 	}
 
+	/** How long a frame should take (s) */
+	private get aim() {
+		return this.capped ? 1 / 30 : Math.max(this.vsync, 1 / 60);
+	}
+
 	private judge(average: number, missed: number) {
 		const { scene } = this;
-		const aim = Math.max(this.vsync, 1 / 60);
+		if (average < 1 / 40) this.capped = false;
+		const { aim } = this;
 		const late = average / aim;
 		const timed = this.gpuTime === null ? null : this.gpuTime / 1000 / aim;
 		// (more than a whole frame on the GPU while the frames come on time : not its time. Apple's GPUs (an iPhone, Safari)
@@ -219,6 +242,22 @@ export class Pace {
 				0.85
 			);
 			const level = scene.level();
+			const { before } = this;
+			// (at its least and no sooner there, thirty a second to the bit : the device's own limit. As fine as it was)
+			if (
+				before &&
+				level <= scene.least() + 0.01 &&
+				average > before.average * PACE.alike &&
+				Math.abs(average * 30 - 1) < 0.04
+			) {
+				this.capped = true;
+				this.strained = false;
+				this.before = null;
+				this.ceiling = Infinity;
+				scene.set(before.level);
+				return;
+			}
+			this.before ??= { level, average };
 			// (at its least, and far from it still)
 			if (level <= scene.least() + 0.01 && late > PACE.strain) this.strained = true;
 			const least = scene.least() * this.floor;
@@ -231,6 +270,7 @@ export class Pace {
 
 		if (this.spareSeconds < (load === null ? 4 : 3)) return;
 		this.spareSeconds = 0;
+		this.before = null;
 		if (scene.regain?.()) return;
 		// (by the GPU's timings : straight to what it can afford ; without them, a small step)
 		const gain = load === null ? 1.12 : Math.min(Math.sqrt(PACE.eased / Math.max(load, 0.05)), 1.5);
@@ -249,7 +289,7 @@ export class Pace {
 		try {
 			const level = +this.scene.level().toFixed(3);
 			const strained = level < this.scene.least() - 0.01;
-			localStorage.setItem(memoryOf(this.name), JSON.stringify({ level, strained }));
+			localStorage.setItem(memoryOf(this.name), JSON.stringify({ level, strained, at: Date.now() }));
 		} catch {
 			// (no storage : private browsing)
 		}

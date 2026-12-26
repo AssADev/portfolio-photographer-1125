@@ -1,5 +1,6 @@
 import { quadTransform } from '../garden/quad';
 import { ease } from './math';
+import { sleep } from './sleep';
 
 /**
  * A picture flying from a page to the next : a print of the home that grows into the first picture of its project.
@@ -43,6 +44,8 @@ type Flight = {
 		/** Drawn onto it from then on (ms) : the last of the way, whatever the spring still has to go */
 		snapping: number;
 	} | null;
+	/** Its picture is there : until then it waits, unseen, where it takes off */
+	shown: boolean;
 	/** Given way : the frames it still stays (what took its place may only show at the next one) */
 	handing: number;
 	/** Landed : it fades away over what it landed on (when it began, ms) */
@@ -79,7 +82,12 @@ type Flight = {
  */
 export const cornersOnScreen = (element: HTMLElement, frame: Frame = [0, 0, 0, 0]): Points => {
 	const { offsetLeft: x, offsetTop: y, offsetWidth: width, offsetHeight: height } = element;
-	const [left, top, right, bottom] = [x - frame[0] * width, y - frame[1] * height, x + (1 + frame[2]) * width, y + (1 + frame[3]) * height];
+	const [left, top, right, bottom] = [
+		x - frame[0] * width,
+		y - frame[1] * height,
+		x + (1 + frame[2]) * width,
+		y + (1 + frame[3]) * height
+	];
 	const corners: Points = [
 		[left, top],
 		[right, top],
@@ -112,6 +120,8 @@ const HANDING = 2;
 const LOST_AFTER = 160;
 /** Given up if its page never comes (ms) */
 const TIMEOUT = 9000;
+/** Its picture not there after this long (ms) : it takes off all the same */
+const PATIENCE = 4000;
 
 let flight: Flight | null = null;
 
@@ -250,6 +260,11 @@ const tick = (now: number) => {
 	}
 	const delta = Math.min((now - current.last) / 1000, 1 / 30);
 	current.last = now;
+	if (!current.shown) {
+		if (current.landing) current.landing.since = current.landing.seen = now;
+		current.raf = requestAnimationFrame(tick);
+		return;
+	}
 	const target = current.target();
 	let far = 0;
 	let goal: number[] | null = null;
@@ -444,7 +459,9 @@ export function startFlight(options: {
 		}
 	};
 	const [tl, tr, , bl] = options.points;
-	const aspect = options.aspect ?? Math.hypot(tr[0] - tl[0], tr[1] - tl[1]) / Math.max(1, Math.hypot(bl[0] - tl[0], bl[1] - tl[1]));
+	const aspect =
+		options.aspect ??
+		Math.hypot(tr[0] - tl[0], tr[1] - tl[1]) / Math.max(1, Math.hypot(bl[0] - tl[0], bl[1] - tl[1]));
 	const aspectGoal = options.aspectGoal ?? aspect;
 	// (leaving a print, it shows with its look from the first frame ; taking one on, it has the whole way)
 	const toning = tone(options.look?.from, options.look?.to).catch(() => undefined);
@@ -463,11 +480,16 @@ export function startFlight(options: {
 		landing: null,
 		leaving: 0,
 		started: now,
+		shown: false,
 		keepFrame: !!options.keepFrame,
 		under: options.under ?? null,
 		toned,
 		tonedAt: 0,
-		framed: { from: options.look?.from?.frame ?? options.paper ?? SHEET, to: options.look?.to?.frame ?? SHEET, at: 0 },
+		framed: {
+			from: options.look?.from?.frame ?? options.paper ?? SHEET,
+			to: options.look?.to?.frame ?? SHEET,
+			at: 0
+		},
 		wear: (look) => {
 			toned.to = tonedLayer(look);
 			if (toned.to) toned.to.style.opacity = '0';
@@ -484,13 +506,14 @@ export function startFlight(options: {
 	render(flight);
 	setLook(flight);
 	flight.raf = requestAnimationFrame(tick);
-	return image
+	const ready = image
 		.decode()
 		.catch(() => undefined)
-		.then(() => (toned.from ? toning : undefined))
-		.then(() => {
-			element.style.visibility = '';
-		});
+		.then(() => (toned.from ? toning : undefined));
+	return Promise.race([ready, sleep(PATIENCE)]).then(() => {
+		element.style.visibility = '';
+		if (flight?.element === element) flight.shown = true;
+	});
 }
 
 /**
@@ -498,7 +521,8 @@ export function startFlight(options: {
  * it lies exactly over it
  */
 export function landFlight(element: HTMLElement, frame?: Frame) {
-	if (flight && element.offsetWidth && element.offsetHeight) flight.aspect.to = element.offsetWidth / element.offsetHeight;
+	if (flight && element.offsetWidth && element.offsetHeight)
+		flight.aspect.to = element.offsetWidth / element.offsetHeight;
 	return landFlightOn(() => (element.isConnected ? rectPoints(element.getBoundingClientRect()) : null), frame);
 }
 
@@ -512,7 +536,15 @@ export function landFlightOn(target: () => Points | null, frame?: Frame, ready?:
 		if (!flight) return resolve();
 		flight.target = target;
 		if (frame) flight.borderGoal = frame;
-		const landing = { resolve, settled: 0, since: performance.now(), seen: performance.now(), ready: !ready, instant, snapping: 0 };
+		const landing = {
+			resolve,
+			settled: 0,
+			since: performance.now(),
+			seen: performance.now(),
+			ready: !ready,
+			instant,
+			snapping: 0
+		};
 		flight.landing = landing;
 		void ready?.finally(() => (landing.ready = true));
 	});

@@ -1204,8 +1204,7 @@ export class Pond {
 		this.resized = false;
 		const delta = Math.min(elapsed, 0.1);
 		this.last = now;
-		// (its pace at rest is its own choice : it says nothing of its frame rate)
-		if (!atRest) this.pace.frame(elapsed);
+		this.pace.frame(elapsed, atRest);
 		this.time += delta;
 		pu.time.value = this.time;
 

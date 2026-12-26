@@ -213,7 +213,7 @@ function createPaperMaterial(map: Texture, kind: Kind, press?: Texture) {
 		if (kind === 'print') {
 			const rect = p.photoRect;
 			const inPhoto = coord.sub(rect.xy).div(rect.zw.sub(rect.xy));
-			const aa = fwidth(coord.x).mul(1.5);
+			const aa = fwidth(coord.x).mul(0.75);
 			const maskX = smoothstep(rect.x.sub(aa), rect.x.add(aa), coord.x).mul(
 				smoothstep(rect.z.add(aa), rect.z.sub(aa), coord.x)
 			);
@@ -221,7 +221,8 @@ function createPaperMaterial(map: Texture, kind: Kind, press?: Texture) {
 				smoothstep(rect.w.add(aa), rect.w.sub(aa), coord.y)
 			);
 			const mask = maskX.mul(maskY);
-			const photo = mapNode.sample(inPhoto.mul(p.photoCrop.xy).add(p.photoCrop.zw)).rgb;
+			// (half a mip finer than its size asks for : drawn at fewer pixels than the screen's own, it stays crisp)
+			const photo = mapNode.sample(inPhoto.mul(p.photoCrop.xy).add(p.photoCrop.zw)).bias(float(-0.5)).rgb;
 
 			// Not there yet : the paper's own pale grey, barely darker than its frame. It develops as an instant film
 			// does : the whole picture comes up at once, faint and without colour at first, then its densities and its

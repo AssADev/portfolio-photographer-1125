@@ -534,8 +534,9 @@ export class Garden {
 		return this.prints.look(index, this.camera, this.post.vignette.value, resting);
 	}
 
-	public photoUrl(index: number) {
-		return this.prints.sourceOf(index);
+	/** The file of a print's photo, as it came (null : not there yet) */
+	public photoFile(index: number) {
+		return this.prints.fileOf(index);
 	}
 
 	public preload(timeout = 3000) {
@@ -804,7 +805,8 @@ export class Garden {
 
 	/**
 	 * The prints leave, the lawn stays (a project page lies over it). `toward` : the print opened, which the
-	 * path glides on to as on any snap, under the picture flying off it : back home, the lawn already lies there
+	 * path glides on to as on any snap, under the picture flying off it (it stays until then : `take`) : back home, the
+	 * lawn already lies there
 	 */
 	public scatter(taken: number | null = null, toward: number | null = null) {
 		this.still = true;
@@ -821,7 +823,7 @@ export class Garden {
 					ease: 'sine.inOut'
 				});
 		}
-		this.prints.dismiss(toward ?? this.position, taken);
+		this.prints.dismiss(toward ?? this.position, taken, toward);
 	}
 
 	/**
@@ -1557,8 +1559,7 @@ export class Garden {
 		const delta = Math.min(elapsed, 1 / 20);
 		this.last = now;
 		this.time += delta;
-		// (its pace at rest is its own choice : it says nothing of its frame rate)
-		if (!atRest) this.pace.frame(elapsed);
+		this.pace.frame(elapsed, atRest);
 		this.update(delta);
 
 		try {

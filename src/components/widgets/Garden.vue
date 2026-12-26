@@ -658,9 +658,12 @@ const onBeforePreparation = (event: TransitionBeforePreparationEvent) => {
 		document.body.classList.add('is-flight-landing');
 		const toward = stageLanding(shown.width / shown.height);
 		const sharp = stageSources((width) => resized(shown.image, width), shown.width / shown.height);
-		// (it leaves the look of the print as it goes, for the picture's own)
+		// (its photo is here already, in the file its print was made of : asked for again, it came late on a phone's network,
+		// its print long gone. It leaves the look of the print as it goes, for the picture's own)
+		const file = created.photoFile(index);
+		const own = file && URL.createObjectURL(file);
 		flown = startFlight({
-			src: created.photoUrl(index) ?? sharp.src,
+			src: own ?? sharp.src,
 			sharp,
 			points: photo.points,
 			frame: photo.frame,
@@ -669,7 +672,7 @@ const onBeforePreparation = (event: TransitionBeforePreparationEvent) => {
 			toward,
 			keepFrame: true,
 			look: { from: created.printLook(index), to: null }
-		});
+		}).finally(() => own && URL.revokeObjectURL(own));
 		// (back from it, the home opens on that print, in the middle : not wherever the path was when it was clicked)
 		$garden.setKey('progress', index);
 	}

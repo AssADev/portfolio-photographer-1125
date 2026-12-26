@@ -1,7 +1,6 @@
 import {
 	Euler,
 	Group,
-	ImageBitmapLoader,
 	LinearMipmapLinearFilter,
 	MathUtils,
 	Matrix4,
@@ -102,9 +101,13 @@ const sized = (url: string, natural: Vector2, frame: Vector2, detail: number) =>
 };
 const _natural = new Vector2();
 
-const loader = new ImageBitmapLoader();
-loader.setOptions({ imageOrientation: 'flipY', premultiplyAlpha: 'none' });
-loader.setCrossOrigin('anonymous');
+/** A photo, right way up for the GPU, and the file it came in (some hundred kB : what flies from its print, at once) */
+const loadPhoto = async (url: string) => {
+	const answer = await fetch(url);
+	if (!answer.ok) throw new Error(`${answer.status} ${url}`);
+	const file = await answer.blob();
+	return { file, bitmap: await createImageBitmap(file, { imageOrientation: 'flipY', premultiplyAlpha: 'none' }) };
+};
 
 /** The four corners of a sheet on screen (CSS px : clockwise from top left), for the links above it */
 export type ScreenQuad = {
@@ -272,12 +275,12 @@ class Extra {
 		const turn = ++this.turn;
 		try {
 			const natural = _natural.set(this.picture.width, this.picture.height);
-			const bitmap = await loader.loadAsync(
+			const { bitmap } = await loadPhoto(
 				sized(this.picture.image, natural, this.placement.photo, detail * EXTRA_DETAIL)
 			);
 			// (let go of meanwhile : the path has moved on)
-			if (turn !== this.turn) return (bitmap as ImageBitmap).close();
-			const texture = photoTexture(bitmap as ImageBitmap, maxAnisotropy);
+			if (turn !== this.turn) return bitmap.close();
+			const texture = photoTexture(bitmap, maxAnisotropy);
 			this.photo = texture;
 			this.paper.map.value = texture;
 			this.loaded = true;
@@ -368,7 +371,10 @@ class Print {
 	public pace = 1;
 	private photoReady: Promise<void> | null = null;
 	private photo: Texture | null = null;
-	public source: string | null = null;
+	/** Its photo's file, as it came */
+	public file: Blob | null = null;
+	/** Leaving, it stays where it lies until its photo has taken off (`take`) */
+	public held = false;
 	private failed = false;
 	private turn = 0;
 	private detail = 400;
@@ -461,6 +467,7 @@ class Print {
 		this.printPaper.map.value = placeholder;
 		release(this.photo);
 		this.photo = null;
+		this.file = null;
 		this.loaded = false;
 		this.late = false;
 		this.develop = 0;
@@ -506,11 +513,11 @@ class Print {
 
 		try {
 			const source = sized(this.item.image, _natural.set(this.item.width, this.item.height), photo, this.detail);
-			const bitmap = await loader.loadAsync(source);
-			if (turn !== this.turn) return (bitmap as ImageBitmap).close();
-			this.source = source;
+			const { bitmap, file } = await loadPhoto(source);
+			if (turn !== this.turn) return bitmap.close();
+			this.file = file;
 			const texture = photoTexture(
-				this.item.product ? drawProduct(bitmap as ImageBitmap, photo.x / photo.y) : (bitmap as ImageBitmap),
+				this.item.product ? drawProduct(bitmap, photo.x / photo.y) : bitmap,
 				this.maxAnisotropy
 			);
 			this.photo = texture;
@@ -636,8 +643,8 @@ export class Prints {
 		this.group.name = 'Prints';
 	}
 
-	public sourceOf(index: number) {
-		return this.prints[index]?.source ?? null;
+	public fileOf(index: number) {
+		return this.prints[index]?.file ?? null;
 	}
 
 	public get memory() {
@@ -807,9 +814,10 @@ export class Prints {
 	/**
 	 * Every sheet goes off by the edge it lies nearest, the path resting on `position` : those before it by the top, those
 	 * after it by the bottom, none crossing the screen (the way it came is of no help : the path has moved since). `taken` :
-	 * that print's sheet is gone at once (its photo flies to its project page)
+	 * that print's sheet is gone at once (its photo flies to its project page) ; `held` : it goes once its photo has taken
+	 * off (`take`)
 	 */
-	public dismiss(position: number, taken: number | null = null) {
+	public dismiss(position: number, taken: number | null = null, held: number | null = null) {
 		const front = this.nearest(position);
 		this.prints.forEach((print) => {
 			// (still falling, or going already : it keeps its way, never thrown to the other side)
@@ -817,13 +825,16 @@ export class Prints {
 			// (sent off again while going : the one whose photo flew off stays gone)
 			print.taken = print.index === taken || (taken === null && print.leaving && print.taken);
 			print.leaving = true;
+			print.held = print.index === held;
 		});
 	}
 
 	/** The print `index` is gone at once (its photo flies to its project page) */
 	public take(index: number) {
 		const print = this.prints.find((candidate) => candidate.index === index);
-		if (print) print.taken = true;
+		if (!print) return;
+		print.taken = true;
+		print.held = false;
 	}
 
 	/** The prints around `position` are held above the screen, until `drop` lets them fall */
@@ -925,8 +936,10 @@ export class Prints {
 			const upward = hovered ? (frame.cursor.y - print.screen.y) / print.screen.w : 0;
 			spring(print.tiltX, -MathUtils.clamp(upward, -1.2, 1.2) * 0.2, delta, 1.4, 0.9);
 			spring(print.tiltY, MathUtils.clamp(across, -1.2, 1.2) * 0.34, delta, 1.4, 0.9);
-			if (print.leaving) print.drop = Math.max(0, print.drop - delta / DEPARTURE);
-			else if (print.drop < 1) {
+			if (print.leaving) {
+				const least = print.held ? Math.min(print.drop, STAGES.print[1]) : 0;
+				print.drop = Math.max(least, print.drop - delta / DEPARTURE);
+			} else if (print.drop < 1) {
 				print.dropDelay -= delta;
 				if (print.dropDelay <= 0) print.drop = Math.min(1, print.drop + (delta * print.pace) / ARRIVAL);
 			}
