@@ -74,7 +74,8 @@ export function printLook(
 	const dusk = u.dusk.value;
 
 	/** The light on the sheet at (x, y) of it (its uv) : what its colour is multiplied by, what is added to it */
-	const lightAt = (x: number, y: number, gloss: number) => {
+	const lightAt = (x: number, y: number, on: keyof typeof GLOSS) => {
+		const gloss = GLOSS[on];
 		const [nx, ny] = [(x - 0.5) * 2, (y - 0.5) * 2];
 		const curl = paper.curl.value;
 		const bow = paper.bow.value;
@@ -103,13 +104,15 @@ export function printLook(
 		const shade = 1 - smoothstep(fromMiddle, 0.25, 0.95) * view.vignette;
 		const day = BY_DAY.map((value, i) => lerp(value, lerp(BY_NIGHT[i], BY_LAMP[i], pool), dusk) * shade);
 		const { fireflies } = view;
-		const glow = fireflies ? glowAt(_world, fireflies.lights) * FIREFLY.onSheet * shade : 0;
+		const glow = fireflies ? glowAt(_world, fireflies.lights) * shade : 0;
+		// (it lights the photo's own colours, it lies over the white of the frame)
+		const [through, over] = on === 'photo' ? [glow * FIREFLY.onPhoto, 0] : [0, glow * FIREFLY.onSheet];
 		const halo = fireflies
 			? haloAt(_screen.x * 0.5 + 0.5, 0.5 - _screen.y * 0.5, view.aspect, fireflies.halos) * FIREFLY.haze * shade
 			: 0;
 		return {
-			gain: day.map((value) => value * brightness),
-			lift: day.map((value, i) => value * shine + FIREFLY_LIGHT[i] * glow + FIREFLY.halo[i] * halo)
+			gain: day.map((value, i) => value * brightness + FIREFLY_LIGHT[i] * through),
+			lift: day.map((value, i) => value * shine + FIREFLY_LIGHT[i] * over + FIREFLY.halo[i] * halo)
 		};
 	};
 
@@ -132,7 +135,7 @@ export function printLook(
 		for (let column = 0; column < LOOK_GRID; column++) {
 			const [x, y] = [column / (LOOK_GRID - 1), 1 - row / (LOOK_GRID - 1)];
 			const [across, up] = [lerp(x0, x1, x), lerp(y0, y1, y)];
-			const light = lightAt(across, up, GLOSS.photo);
+			const light = lightAt(across, up, 'photo');
 			const corner = 1 - smoothstep(Math.hypot(x - 0.5, y - 0.5) * 1.35, 0.5, 0.95) * 0.12;
 			const rime = rimeAt(across, up);
 			const clear = corner * (row ? 1 : 1 - RECESS) * (1 - rime);
@@ -143,7 +146,7 @@ export function printLook(
 			}
 		}
 	// (its white frame, as its chin shows it)
-	const chin = lightAt(0.5, y0 / 2, GLOSS.frame);
+	const chin = lightAt(0.5, y0 / 2, 'frame');
 	const rimed = rimeAt(0.5, y0 / 2);
 	const frame = PAPER.map((value, i) =>
 		Math.round(encode(Math.min(1, lerp(value * 0.996, RIME[i], rimed) * chin.gain[i] + chin.lift[i])) * 255)

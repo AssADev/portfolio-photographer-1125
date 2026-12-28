@@ -212,6 +212,8 @@ function createPaperMaterial(map: Texture, kind: Kind, press?: Texture) {
 
 		let color: Vec3;
 		let gloss: Float;
+		/** What a firefly's light meets : the paper's white, or the photo's colours */
+		let onPhoto: Float = float(0);
 
 		if (kind === 'print') {
 			const rect = p.photoRect;
@@ -224,6 +226,7 @@ function createPaperMaterial(map: Texture, kind: Kind, press?: Texture) {
 				smoothstep(rect.w.add(aa), rect.w.sub(aa), coord.y)
 			);
 			const mask = maskX.mul(maskY);
+			onPhoto = mask as Float;
 			// (half a mip finer than its size asks for : drawn at fewer pixels than the screen's own, it stays crisp)
 			const photo = mapNode.sample(inPhoto.mul(p.photoCrop.xy).add(p.photoCrop.zw)).bias(float(-0.5)).rgb;
 
@@ -341,7 +344,8 @@ function createPaperMaterial(map: Texture, kind: Kind, press?: Texture) {
 		const brightness = mix(float(0.86), float(1.03), ndl)
 			.mul(mix(dappled, float(1), u.dusk.mul(pool)))
 			.add(p.lift.mul(0.03));
-		const lit = color.mul(daylight.mul(brightness)).add(glowsAt(world).mul(p.glow.mul(FIREFLY.onSheet)));
+		const warmed = mix(vec3(FIREFLY.onSheet), color.mul(FIREFLY.onPhoto), onPhoto);
+		const lit = color.mul(daylight.mul(brightness)).add(glowsAt(world).mul(p.glow).mul(warmed));
 
 		// A soft window reflected in the gloss, and the sheen of the paper :
 		const reflected = reflect(toEye.negate(), facing);

@@ -9,7 +9,6 @@
 	import { isPlainClick } from '#utils/plainClick.ts';
 	import { startPlainPassages } from '#utils/plainPassage.ts';
 
-	import { carrySky } from '../../garden/sky';
 	import { startSound } from '../../sound/sound';
 
 	/* ----- `?debug` : Stats.js over the site (loaded only then) ----- */
@@ -85,10 +84,7 @@
 			event.stopImmediatePropagation();
 			if (paper) return;
 			paper = closeOnPaper();
-			void paper.then(() => {
-				carrySky();
-				location.assign(url.href);
-			});
+			void paper.then(() => location.assign(url.href));
 		},
 		{ capture: true }
 	);

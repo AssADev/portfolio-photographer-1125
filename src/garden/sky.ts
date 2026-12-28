@@ -31,25 +31,21 @@ const follow = (hour: number | null) => {
 	setting = false;
 };
 
-/** The season and the light the visitor chose, on their way to the site's other language (loaded whole) ; none, not chosen */
-const CARRIED = 'sky-chosen';
-type Carried = { season?: Season | null; dusk?: boolean | null };
-export const carrySky = () => {
-	// (no scene seen here : what came with the visitor, if anything did, still waits for one)
-	if (!started) return;
+/** The season and the light the visitor chose, kept for the visit : the page reloaded, or its other language (none, not chosen) */
+const KEPT = 'sky-chosen';
+type Kept = { season?: Season | null; dusk?: boolean | null };
+const keepSky = () => {
 	const { season, dusk } = $garden.get();
-	const carried: Carried = { season: season === seasonOf() ? null : season, dusk: chosen ? dusk : null };
+	const kept: Kept = { season: season === seasonOf() ? null : season, dusk: chosen ? dusk : null };
 	try {
-		sessionStorage.setItem(CARRIED, JSON.stringify(carried));
+		sessionStorage.setItem(KEPT, JSON.stringify(kept));
 	} catch {
-		// (no storage : the other language opens in the light of the hour)
+		// (no storage : the next page opens in the light of the hour)
 	}
 };
-const receiveSky = (): Carried => {
+const keptSky = (): Kept => {
 	try {
-		const carried = JSON.parse(sessionStorage.getItem(CARRIED) ?? '{}') as Carried;
-		sessionStorage.removeItem(CARRIED);
-		return carried;
+		return (JSON.parse(sessionStorage.getItem(KEPT) ?? '{}') ?? {}) as Kept;
 	} catch {
 		return {};
 	}
@@ -62,18 +58,20 @@ export const startSky = () => {
 	const asked = new URLSearchParams(location.search);
 	const hour = asked.has('hour') ? Number(asked.get('hour')?.replace(',', '.')) : NaN;
 	const fixed = hour >= 0 && hour < 24 ? hour : null;
-	const carried = receiveSky();
-	const season = SEASONS.find((name) => name === (asked.get('season') ?? carried.season));
+	const kept = keptSky();
+	const season = SEASONS.find((name) => name === (asked.get('season') ?? kept.season));
 	if (season) setGardenSeason(season);
-	if (fixed === null && typeof carried.dusk === 'boolean') {
+	if (fixed === null && typeof kept.dusk === 'boolean') {
 		chosen = true;
-		$garden.setKey('dusk', carried.dusk);
+		$garden.setKey('dusk', kept.dusk);
 	}
 	follow(fixed);
-	let { dusk } = $garden.get();
+	let { dusk, season: worn } = $garden.get();
 	$garden.listen((state) => {
+		if (state.dusk === dusk && state.season === worn) return;
 		if (state.dusk !== dusk && !setting) chosen = true;
-		dusk = state.dusk;
+		({ dusk, season: worn } = state);
+		keepSky();
 	});
 	setInterval(() => follow(fixed), EVERY);
 };

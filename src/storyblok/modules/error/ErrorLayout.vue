@@ -431,7 +431,7 @@ onBeforeUnmount(() => {
 
 	max-width: 34ch;
 	margin: 0;
-	color: #6b645b;
+	color: $soft;
 }
 
 // The way home : laid over the label's lower edge, toward its end, turned a little the other way (as a print's

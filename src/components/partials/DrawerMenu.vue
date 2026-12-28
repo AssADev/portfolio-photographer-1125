@@ -238,6 +238,11 @@ defineExpose({
 
 		opacity: 0.5;
 	}
+
+	.light & :deep(.description) {
+		color: $soft;
+		opacity: 1;
+	}
 }
 
 .drawer-body {

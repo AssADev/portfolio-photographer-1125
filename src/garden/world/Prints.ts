@@ -84,9 +84,14 @@ const WIDTH_MAX = 1920;
 const WIDTH_MARGIN = 1.5;
 /** The pictures on the lawn are farther than the print held up : this share of its detail */
 const EXTRA_DETAIL = 0.8;
-/** Loaded for the prints this near along the path, let go of past `KEEP` */
+/**
+ * Loaded for the prints this near along the path, let go of past `KEEP` (their files still on their way, given up : flung
+ * past, they held up those of the prints reached). Farther ahead the quicker it goes, by `LEAD` (s of its way), up to `FAR`
+ */
 const LOAD = 3.6;
 const KEEP = 5.2;
+const LEAD = 0.5;
+const FAR = 5;
 const ANISOTROPY = 4;
 /** A print serves again while the screen shows it at most this much larger than its photos were loaded for */
 const DETAIL_KEPT = 1.2;
@@ -102,8 +107,8 @@ const sized = (url: string, natural: Vector2, frame: Vector2, detail: number) =>
 const _natural = new Vector2();
 
 /** A photo, right way up for the GPU, and the file it came in (some hundred kB : what flies from its print, at once) */
-const loadPhoto = async (url: string) => {
-	const answer = await fetch(url);
+const loadPhoto = async (url: string, signal: AbortSignal) => {
+	const answer = await fetch(url, { signal });
 	if (!answer.ok) throw new Error(`${answer.status} ${url}`);
 	const file = await answer.blob();
 	return { file, bitmap: await createImageBitmap(file, { imageOrientation: 'flipY', premultiplyAlpha: 'none' }) };
@@ -143,7 +148,8 @@ const RETURN_FROM = 0.4;
 /** ... and how long the fireflies' light takes to come over it (s) */
 const GLOW_BACK = 1.8;
 export const DEPARTURE = 1.15;
-const DEVELOP = 2.2;
+/** How long a photo late takes to come out of its paper (s) ; the path flung along (prints a second), it hurries */
+const DEVELOP = { calm: 2.2, hurried: 0.6, from: 1.5 };
 /** Where the lamp hangs by night, from the middle of the print in front (units) */
 export const LAMP = { x: 0.3, z: 0.55 };
 
@@ -224,20 +230,28 @@ const release = (texture: Texture | null) => {
 	texture.dispose();
 };
 
+/** A sheet and its photo : late, in sight before it, the photo comes out of the paper over `late` (s ; 0, there at once) */
+type Developing = { loaded: boolean; late: number; develop: number };
+const develop = (sheet: Developing, inSight: boolean, delta: number, speed: number) => {
+	if (!sheet.loaded && inSight) sheet.late ||= DEVELOP.calm;
+	if (sheet.late && Math.abs(speed) > DEVELOP.from) sheet.late = DEVELOP.hurried;
+	if (!sheet.loaded) sheet.develop = 0;
+	else sheet.develop = sheet.late ? Math.min(1, sheet.develop + delta / sheet.late) : 1;
+	return sheet.develop;
+};
+
 class Extra {
 	public readonly mesh: Mesh;
 	public placement: ExtraPlacement | null = null;
 	public loaded = false;
-	/** It was in sight before its picture : it comes out of the paper, gently */
-	public late = false;
+	public late = 0;
 	public develop = 0;
 	public readonly aside: Spring = { value: 0, velocity: 0 };
 	public fall = 0;
 	public readonly ground = new Vector2();
 	private photo: Texture | null = null;
-	/** Its loads, counted : one that ends after its photo was let go of is dropped */
-	private turn = 0;
-	private asked = false;
+	/** Its photo on its way : given up once let go of */
+	private loading: AbortController | null = null;
 	public failed = false;
 	private readonly paper: Paper;
 
@@ -272,21 +286,22 @@ class Extra {
 	}
 
 	public async load(maxAnisotropy: number, detail: number) {
-		if (!this.placement || this.asked) return;
-		this.asked = true;
-		const turn = ++this.turn;
+		if (!this.placement || this.loading) return;
+		const { signal } = (this.loading = new AbortController());
 		try {
 			const natural = _natural.set(this.picture.width, this.picture.height);
 			const { bitmap } = await loadPhoto(
-				sized(this.picture.image, natural, this.placement.photo, detail * EXTRA_DETAIL)
+				sized(this.picture.image, natural, this.placement.photo, detail * EXTRA_DETAIL),
+				signal
 			);
 			// (let go of meanwhile : the path has moved on)
-			if (turn !== this.turn) return bitmap.close();
+			if (signal.aborted) return bitmap.close();
 			const texture = photoTexture(bitmap, maxAnisotropy);
 			this.photo = texture;
 			this.paper.map.value = texture;
 			this.loaded = true;
 		} catch (error) {
+			if (signal.aborted) return;
 			this.failed = true;
 			console.warn('[Garden] A picture could not be loaded', error);
 		}
@@ -297,28 +312,26 @@ class Extra {
 	}
 
 	public unload() {
-		this.turn++;
-		this.asked = false;
+		this.loading?.abort();
+		this.loading = null;
 		this.paper.map.value = placeholder;
 		release(this.photo);
 		this.photo = null;
 		this.loaded = false;
 		this.failed = false;
-		this.late = false;
-		this.develop = 0;
+		this.late = this.develop = 0;
 	}
 
 	/** As new, its picture kept */
 	public renew() {
 		this.mesh.visible = false;
-		this.late = false;
-		this.develop = 0;
+		this.late = this.develop = 0;
 		this.fall = 0;
 		this.aside.value = this.aside.velocity = 0;
 	}
 
 	public dispose() {
-		this.turn++;
+		this.loading?.abort();
 		release(this.photo);
 		discard(this.mesh);
 	}
@@ -357,7 +370,7 @@ class Print {
 	public dropDelay = 0;
 	public develop = 0;
 	public loaded = false;
-	public late = false;
+	public late = 0;
 	/** `taken` : its own print is gone (it flies to its project page) */
 	public leaving = false;
 	/** How much its note's words are the page's (sharp) : still, in place, on the print looked at ; its tag's */
@@ -382,7 +395,7 @@ class Print {
 	/** Leaving, it stays where it lies until its photo has taken off (`take`) */
 	public held = false;
 	private failed = false;
-	private turn = 0;
+	private loading: AbortController | null = null;
 	private detail = 400;
 	private noteMap: Texture | null = null;
 	private tagMap: Texture | null = null;
@@ -468,22 +481,21 @@ class Print {
 
 	public unload() {
 		if (!this.photoReady) return;
-		this.turn++;
+		this.loading?.abort();
 		this.photoReady = null;
 		this.printPaper.map.value = placeholder;
 		release(this.photo);
 		this.photo = null;
 		this.file = null;
 		this.loaded = false;
-		this.late = false;
-		this.develop = 0;
+		this.late = this.develop = 0;
 		this.extras.forEach((extra) => extra.unload());
 	}
 
 	private async loadAll() {
-		const turn = ++this.turn;
+		const { signal } = (this.loading = new AbortController());
 		await loadNoteFonts();
-		if (turn !== this.turn) return;
+		if (signal.aborted) return;
 		// (its label as wide as its name, measured now its font is there)
 		if (!this.notePaper && !this.bare) this.place(...this.placed);
 		const { noteSize, noteLines, tagSize, lineSize, photo } = this.placement;
@@ -519,8 +531,8 @@ class Print {
 
 		try {
 			const source = sized(this.item.image, _natural.set(this.item.width, this.item.height), photo, this.detail);
-			const { bitmap, file } = await loadPhoto(source);
-			if (turn !== this.turn) return bitmap.close();
+			const { bitmap, file } = await loadPhoto(source, signal);
+			if (signal.aborted) return bitmap.close();
 			this.file = file;
 			const texture = photoTexture(
 				this.item.product ? drawProduct(bitmap, photo.x / photo.y) : bitmap,
@@ -530,6 +542,7 @@ class Print {
 			this.printPaper.map.value = texture;
 			this.loaded = true;
 		} catch (error) {
+			if (signal.aborted) return;
 			this.failed = true;
 			console.warn(`[Garden] The photo of ${this.item.title} could not be loaded`, error);
 		}
@@ -558,12 +571,13 @@ class Print {
 			this.tagInk =
 			this.overflown =
 			this.develop =
+			this.late =
 			this.dropDelay =
 				0;
 		this.drop = this.pace = 1;
 		this.from = 'below';
 		this.landedOnce = true;
-		this.late = this.leaving = this.flownOver = this.taken = this.resting = false;
+		this.leaving = this.flownOver = this.taken = this.resting = false;
 		this.screen.set(0, 0, 1, 1);
 		this.print.visible = this.note.visible = this.tag.visible = this.line.visible = false;
 		this.extras.forEach((extra) => extra.renew());
@@ -586,7 +600,7 @@ class Print {
 	}
 
 	public dispose() {
-		this.turn++;
+		this.loading?.abort();
 		release(this.photo);
 		this.noteMap?.dispose();
 		this.tagMap?.dispose();
@@ -936,6 +950,7 @@ export class Prints {
 		// (several labels read at once on a free path : their words sharp whenever it rests)
 		const still = Math.abs(frame.speed) < 0.015;
 		this.calm = MathUtils.clamp(this.calm + (still ? delta / 0.25 : -delta / 0.06), 0, 1);
+		const lead = Math.min(LOAD + Math.abs(frame.speed) * LEAD, FAR);
 
 		for (const print of this.prints) {
 			const distance = print.along - position;
@@ -947,7 +962,7 @@ export class Prints {
 			print.tag.visible = shown && !!print.tagPaperUniforms;
 			print.line.visible = shown && !!print.linePaperUniforms;
 			for (const extra of print.extras) extra.mesh.visible = shown && !!extra.placement;
-			if (Math.abs(distance) < LOAD) void print.load(this.detail);
+			if (Math.abs(distance) < (distance * frame.speed > 0 ? lead : LOAD)) void print.load(this.detail);
 			else if (Math.abs(distance) > KEEP) print.unload();
 			if (!near) continue;
 
@@ -984,9 +999,7 @@ export class Prints {
 				this.landed.forEach((callback) => callback(print.placement.print.x, print.placement.print.y));
 			}
 
-			if (!print.loaded && print.print.visible && print.drop > 0) print.late = true;
-			print.develop = print.loaded ? (print.late ? Math.min(1, print.develop + frame.delta / DEVELOP) : 1) : 0;
-			print.paper.develop.value = print.develop;
+			print.paper.develop.value = develop(print, print.print.visible && print.drop > 0, delta, frame.speed);
 			print.paper.lying.value = 1 - MathUtils.clamp(lift, 0, 1);
 			print.paper.tucked.value = MathUtils.clamp(1 - lift * 6 - fall * 8, 0, 1);
 			print.paper.lift.value = print.hover;
@@ -1127,13 +1140,7 @@ export class Prints {
 				extra.aside.value = 0;
 				this.placeExtra(extra, print, k, extraFall);
 				const uniforms = extra.uniforms;
-				if (!extra.loaded && extra.mesh.visible) extra.late = true;
-				extra.develop = extra.loaded
-					? extra.late
-						? Math.min(1, extra.develop + frame.delta / DEVELOP)
-						: 1
-					: 0;
-				uniforms.develop.value = extra.develop;
+				uniforms.develop.value = develop(extra, extra.mesh.visible, delta, frame.speed);
 				uniforms.lying.value = 1;
 				uniforms.tucked.value = extra.placement.over ? 0 : MathUtils.clamp(1 - extraFall * 12, 0, 1);
 				uniforms.lift.value = print.hover * 0.5;

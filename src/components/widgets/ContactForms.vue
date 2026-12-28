@@ -275,7 +275,7 @@ $border: 1px solid rgba($eerieBlack, 0.08);
 				@include roobert-16-uppercase;
 
 				flex-shrink: 0;
-				color: $khaki;
+				color: $soft;
 			}
 		}
 
@@ -284,7 +284,7 @@ $border: 1px solid rgba($eerieBlack, 0.08);
 
 			width: 100%;
 			padding-inline-end: var(--menu-padding-inline);
-			color: $khaki;
+			color: $soft;
 		}
 	}
 }

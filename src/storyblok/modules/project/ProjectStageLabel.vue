@@ -131,7 +131,7 @@ defineExpose({ enter });
 	rotate: -1deg;
 
 	@include mq($until: tablet) {
-		top: calc(var(--line-bottom) + 18px);
+		top: calc(var(--line-bottom) + 14px);
 		left: 50%;
 		translate: -50% 0;
 	}
@@ -176,7 +176,7 @@ defineExpose({ enter });
 	@include roobert-14;
 
 	margin: 0;
-	color: #6b645b;
+	color: $soft;
 }
 
 .project-stage-label-tag {

@@ -6,7 +6,7 @@ import { PROJECT_WIDTHS } from './storyblokImage';
 const { border: SIDE, chin: CHIN } = frameOf(1, 1);
 
 /** What the line leaves under it (px) : the label (and the count beside it) over the bar at the screen's foot */
-const BELOW = { desktop: 240, mobile: 215 };
+const BELOW = { desktop: 240, mobile: 240 };
 /** The height of the line's middle, as a fraction of the screen's */
 const MIDDLE = { desktop: 0.44, mobile: 0.42 };
 /** Narrower than this (px), a phone's line */

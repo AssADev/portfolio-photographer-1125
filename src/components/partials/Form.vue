@@ -311,7 +311,7 @@ const { onLabelLeave, onLabelEnter } = useLabelSwap(isAnimating);
 		@include roobert-14;
 
 		margin-block-start: 8px;
-		color: $khaki;
+		color: $soft;
 	}
 
 	.partials-button {
@@ -420,7 +420,7 @@ const { onLabelLeave, onLabelEnter } = useLabelSwap(isAnimating);
 	.total-wrapper {
 		@include roobert-16;
 
-		color: $khaki;
+		color: $soft;
 	}
 }
 </style>
