@@ -1,4 +1,4 @@
-import { positionLocal, texture, uniform, vec4 } from 'three/tsl';
+import { Discard, Fn, dot, positionLocal, texture, uniform, vec3, vec4 } from 'three/tsl';
 import {
 	AddEquation,
 	BufferGeometry,
@@ -15,11 +15,13 @@ import {
 	OneMinusSrcAlphaFactor,
 	SRGBColorSpace,
 	SrcAlphaFactor,
-	Vector3
+	Vector3,
+	ZeroFactor
 } from 'three/webgpu';
 
+import { OCCLUSION } from '../config';
 import { lawnWriting } from '../lawnWriting';
-import { lawnWords, u } from '../shared';
+import { lawnWords, u, viewDistance } from '../shared';
 
 const _from = new Vector3();
 const _to = new Vector3();
@@ -43,6 +45,7 @@ export class Writing {
 	/** The camera's at rest on the first screen : where on it each point of the ground showed */
 	private readonly view = uniform(new Matrix4());
 	private readonly map;
+	private readonly materials: NodeMaterial[];
 	private readonly geometry = new BufferGeometry();
 	private canvas: HTMLCanvasElement | null = null;
 	private written: CanvasTexture | null = null;
@@ -71,8 +74,10 @@ export class Writing {
 		material.blendSrc = SrcAlphaFactor;
 		material.blendDst = OneMinusSrcAlphaFactor;
 		material.blendEquationAlpha = AddEquation;
-		material.blendSrcAlpha = OneFactor;
-		material.blendDstAlpha = OneMinusSrcAlphaFactor;
+		// (the lawn's distance to the eye, kept in its alpha, left as it is : taken for things held against the lens, the
+		// letters came out blurred, a halo round them)
+		material.blendSrcAlpha = ZeroFactor;
+		material.blendDstAlpha = OneFactor;
 		const seen = vec4(this.map);
 		material.colorNode = seen.rgb;
 		material.opacityNode = seen.a;
@@ -81,6 +86,33 @@ export class Writing {
 		this.mesh.name = 'Writing';
 		this.mesh.renderOrder = 1.05;
 		this.mesh.visible = false;
+
+		// (then its letters alone, their distance : flat, and as the flowers' put `aside`. Left the blades' under them, each
+		// blade's own shade showed through the letters)
+		const flat = new NodeMaterial();
+		flat.side = DoubleSide;
+		flat.depthTest = flat.depthWrite = flat.transparent = false;
+		flat.blending = CustomBlending;
+		flat.blendEquation = flat.blendEquationAlpha = AddEquation;
+		flat.blendSrc = ZeroFactor;
+		flat.blendDst = OneFactor;
+		flat.blendSrcAlpha = OneFactor;
+		flat.blendDstAlpha = ZeroFactor;
+		flat.fragmentNode = Fn(() => {
+			// (their shadow is dark : only what is pale, and there, is a letter)
+			Discard(
+				dot(seen.rgb, vec3(1 / 3))
+					.mul(seen.a)
+					.lessThan(0.4)
+			);
+			return vec4(0, 0, 0, viewDistance().add(OCCLUSION.aside));
+		})();
+		const letters = new Mesh(this.geometry, flat);
+		letters.frustumCulled = false;
+		letters.name = 'WritingDepth';
+		letters.renderOrder = this.mesh.renderOrder + 0.01;
+		this.mesh.add(letters);
+		this.materials = [material, flat];
 	}
 
 	/** The first screen's corners on the ground (from its top left, clockwise), and the camera then */
@@ -150,7 +182,7 @@ export class Writing {
 
 	public dispose() {
 		this.geometry.dispose();
-		(this.mesh.material as NodeMaterial).dispose();
+		this.materials.forEach((material) => material.dispose());
 		this.written?.dispose();
 		this.placeholder.dispose();
 	}

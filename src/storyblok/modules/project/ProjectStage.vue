@@ -144,6 +144,21 @@ let position = 0;
 let aim = 0;
 /** How far each picture still is from its place, coming in from the right (px) */
 let entering: { x: number }[] = [];
+/**
+ * Walked through while the others are still closing in : they catch up with the first over the first steps (0 to 1, a
+ * share of the screen), whatever is left of their entrance. Late, they left it going off alone
+ */
+let caughtUp = 0;
+const CATCH_UP = 0.16;
+/** Where the line was when they set off (an index) */
+let enteredAt = 0;
+const offsetOf = (index: number) => (entering[index]?.x ?? 0) * (1 - caughtUp);
+/** Each carries on from where it shows, whatever was bringing it in */
+const takeOver = () => {
+	entering = Array.from({ length: count.value }, (_, index) => ({ x: offsetOf(index) }));
+	caughtUp = 0;
+	entering.forEach((offset) => offset.x && gsap.to(offset, { x: 0, duration: 0.5, ease: 'power3.out' }));
+};
 /** How much of its white frame each picture wears (0..1) */
 let framing: { amount: number }[] = [];
 /** Its pictures' middles along the line, the first at 0 (px) */
@@ -177,7 +192,7 @@ const layout = () => {
 	sizes.forEach((size, index) => {
 		const element = items[index];
 		if (!element) return;
-		const left = lefts[index] + (entering[index]?.x ?? 0);
+		const left = lefts[index] + offsetOf(index);
 		element.style.width = `${size.width.toFixed(2)}px`;
 		element.style.height = `${size.height.toFixed(2)}px`;
 		element.style.transform = `translate3d(${left.toFixed(2)}px, ${(centre - size.height / 2).toFixed(2)}px, 0)`;
@@ -278,6 +293,10 @@ const tick = () => {
 		position += (aim - position) * (1 - Math.exp(-delta * 8));
 		speed = 0;
 	} else glide(delta);
+	if (laid) {
+		const walked = Math.abs(pixelsAt(position) - pixelsAt(enteredAt)) / (innerWidth * CATCH_UP);
+		caughtUp = Math.max(caughtUp, Math.min(1, walked));
+	}
 	layout();
 	tilt(delta);
 	current.value = Math.round(position);
@@ -665,6 +684,7 @@ const closeIn = (targets: { x: number }[], from: number) => {
 const enter = (mode: 'flight' | 'drop' | 'plain') => {
 	framing = Array.from({ length: count.value }, (_, index) => ({ amount: index === 0 ? 1 : 0 }));
 	entering = [];
+	caughtUp = enteredAt = 0;
 	const lefts = layout();
 	const beyond = lefts.length > 1 ? Math.max(0, innerWidth - lefts[1]) + 80 : 0;
 	entering = lefts.map((_, index) => ({ x: index && beyond + (index - 1) * 70 }));
@@ -731,8 +751,8 @@ const leave = async (toward: 'home' | 'away') => {
 	deal((card) => {
 		if (card.time() > 0) card.timeScale(Math.max(1, card.time() / CARD_OUT)).reverse();
 	}, CARDS_APART.out);
+	takeOver();
 	const lefts = layout();
-	entering = lefts.map((_, index) => entering[index] ?? { x: 0 });
 	const looked = Math.round(aim);
 	const last = toward === 'home' ? -1 : looked;
 	departing.value = last >= 0;
@@ -820,8 +840,8 @@ const setOut = (target: number) => {
 	countRef.value?.fold();
 	moved = new Promise((resolve) => gsap.delayedCall(CHAIN, resolve));
 	// (each where it will be once the line rests on `target` : its left edge, its width)
+	takeOver();
 	const lefts = layout();
-	entering = lefts.map((_, index) => entering[index] ?? { x: 0 });
 	const shift = pixelsAt(target) - pixelsAt(position);
 	return lefts.map((left, index) => [left - shift, items[index]?.offsetWidth ?? 0]);
 };
@@ -901,6 +921,8 @@ const land = (at: number) => {
 	framing = Array.from({ length: count.value }, (_, index) => ({ amount: index === at ? carried : 0 }));
 	if (carried < 1) gsap.to(framing[at], { amount: 1, duration: 0.5, ease: 'power3.out' });
 	entering = [];
+	caughtUp = 0;
+	enteredAt = at;
 	const lefts = layout();
 	const right = (index: number) => lefts[index] + (items[index]?.offsetWidth ?? 0);
 	const after = at + 1 < lefts.length ? Math.max(0, innerWidth - lefts[at + 1]) + 80 : 0;
@@ -1033,11 +1055,11 @@ onMounted(async () => {
 		// The print opened lands on the first picture (hidden until then : `is-flight-landing`), once its file is there
 		const frame = frames[0];
 		const image = frame?.querySelector('img');
-		await Promise.race([
+		const there = Promise.race([
 			image?.decode().catch(() => undefined),
 			new Promise((resolve) => setTimeout(resolve, 2500))
 		]);
-		if (frame) await landFlight(frame, frameFractions(frame.offsetWidth, frame.offsetHeight));
+		if (frame) await landFlight(frame, frameFractions(frame.offsetWidth, frame.offsetHeight), there);
 		else cancelFlight();
 	}
 	document.body.classList.remove('is-flight-landing', 'is-seamless');

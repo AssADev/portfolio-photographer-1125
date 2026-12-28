@@ -46,6 +46,9 @@ type Flight = {
 		seen: number;
 		/** Drawn onto it from then on (ms) : the last of the way, whatever the spring still has to go */
 		snapping: number;
+		/** It moves with what it lands on (a line walked through meanwhile), never trailing behind : where that was last */
+		carried: number[] | null;
+		carries: boolean;
 	} | null;
 	/** Its picture is there : until then it waits, unseen, where it takes off */
 	shown: boolean;
@@ -283,6 +286,11 @@ const tick = (now: number) => {
 	let goal: number[] | null = null;
 	if (target) {
 		goal = flatten(target);
+		if (current.landing?.carries) {
+			const { carried } = current.landing;
+			if (carried) current.points = current.points.map((value, i) => value + goal![i] - carried[i]);
+			current.landing.carried = goal;
+		}
 		for (let i = 0; i < 8; i++) {
 			const accel = (goal[i] - current.points[i]) * OMEGA * OMEGA - current.velocity[i] * 2 * OMEGA;
 			current.velocity[i] += accel * delta;
@@ -538,13 +546,19 @@ export function startFlight(options: {
 }
 
 /**
- * Lands on `element` (it follows it, should the page move under it), its frame turning into `frame` : resolves once
- * it lies exactly over it
+ * Lands on `element` (it moves with it, should the page move under it), its frame turning into `frame` : resolves once
+ * it lies exactly over it, and `ready` has come
  */
-export function landFlight(element: HTMLElement, frame?: Frame) {
+export function landFlight(element: HTMLElement, frame?: Frame, ready?: Promise<unknown>) {
 	if (flight && element.offsetWidth && element.offsetHeight)
 		flight.aspect.to = element.offsetWidth / element.offsetHeight;
-	return landFlightOn(() => (element.isConnected ? rectPoints(element.getBoundingClientRect()) : null), frame);
+	const landed = landFlightOn(
+		() => (element.isConnected ? rectPoints(element.getBoundingClientRect()) : null),
+		frame,
+		ready
+	);
+	if (flight?.landing) flight.landing.carries = true;
+	return landed;
 }
 
 /**
@@ -564,7 +578,9 @@ export function landFlightOn(target: () => Points | null, frame?: Frame, ready?:
 			seen: performance.now(),
 			ready: !ready,
 			instant,
-			snapping: 0
+			snapping: 0,
+			carried: null,
+			carries: false
 		};
 		flight.landing = landing;
 		void ready?.finally(() => (landing.ready = true));

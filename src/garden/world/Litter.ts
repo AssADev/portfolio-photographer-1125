@@ -280,7 +280,29 @@ export const flowerRelief = (ring: Float, angle: Float, layer: Float, cup: Float
 	return { radius, rise, shade };
 };
 
-/** A flower's sheet, lit : its painting read as relief too, the sun through its petals, a sheen */
+/**
+ * How a flower's face is turned at a point of it (its own frame, `dir` : where that point is from its heart), as the light
+ * reads it : its bowl, each petal a rounded blade of its own, its rim curling down. A little more than its real relief,
+ * too shallow at that size to show any
+ */
+const CARVED = 1.5;
+export const flowerFace = (dir: Vec2, radius: Float, angle: Float, layer: Float, cup: Float, petals: Float) => {
+	const heart = step(petals, 0.5).mul(layer);
+	const bowl = radius.mul(mix(cup.mul(2), float(-1.5), heart));
+	const curled = smoothstep(0.55, 1, radius).mul(-0.45).mul(float(1).sub(layer));
+	const petal = sin(angle.mul(petals))
+		.mul(petals.min(6))
+		.mul(smoothstep(0.15, 0.6, radius))
+		.mul(-0.1);
+	const across = vec2(dir.y, dir.x.negate());
+	const slope = dir.mul(bowl.add(curled)).add(across.mul(petal)).mul(CARVED);
+	return normalize(vec3(slope.x.negate(), 1, slope.y.negate())) as Vec3;
+};
+
+/** How much the sun faces a flower as a whole : one lying open, an upright one (its `normal`). Its petals' own light turns about it */
+export const faceLight = (normal: Vec3, upright: Float) => mix(u.sunDirection.y, dot(normal, u.sunDirection), upright) as Float;
+
+/** A flower's sheet, lit : its painting read as relief too, the sun through its petals, a sheen (`level` : `faceLight`) */
 export const paintedFlower = (
 	sheet: Float,
 	inCell: Vec2,
@@ -289,7 +311,8 @@ export const paintedFlower = (
 	along: Vec3,
 	world: Vec3,
 	sunlit: Float,
-	shade: Float
+	shade: Float,
+	level: Float
 ) => {
 	const uv = cellUV(sheet, inCell, MEADOW_GRID);
 	const painted = atlases.meadow.sample(uv);
@@ -298,7 +321,7 @@ export const paintedFlower = (
 	});
 	// (modelled, then baked : each petal's own slope and grain, and how open it lies to the sky)
 	const carved = atlases.meadowRelief.sample(uv);
-	const slope = carved.rg.sub(0.5).mul(2);
+	const slope = carved.rg.sub(0.5).mul(2.6);
 	const facing = saturate(float(1).sub(dot(slope, slope)))
 		.sqrt()
 		.max(0.4);
@@ -313,6 +336,14 @@ export const paintedFlower = (
 	const deep = mix(rich.mul(rich).mul(0.9).add(rich.mul(0.22)), rich, smoothstep(0, 0.55, out.mul(0.6).add(carved.b.mul(0.5)))) as Vec3;
 	const albedo = deep.mul(shade).mul(mix(float(0.62), float(1.04), carved.b)) as Vec3;
 	const lit = foliageLight(albedo, n, toEye, world, occlusion, sunlit, thin.mul(0.6).add(0.35));
+	// Its side toward the sun, its side away from it (its face as a whole between the two) : as it leans, blown or pushed,
+	// the light goes round its petals
+	const toSun = dot(n, u.sunDirection).sub(level);
+	const lee = smoothstep(0.02, 0.75, toSun.negate());
+	const turnedTo = smoothstep(-0.12, 0.42, toSun);
+	const lightness = mix(float(0.55), float(1), sunlit).mul(mix(float(1), float(0.8), u.dusk)).toVar();
+	// (its shade goes deep in its own colour, never grey)
+	const modelled = mix(vec3(1), albedo.mul(0.5).add(0.3).min(1), lee.mul(lightness).mul(0.85)).mul(turnedTo.mul(lightness).mul(0.62).add(1));
 	// (the sun through its petals, warmer and stronger toward their thin edges)
 	const through = albedo.mul(albedo.add(0.25)).mul(u.sunColor).mul(sunlit.mul(thin).mul(0.34));
 	// (velvet : a pale down at what turns away)
@@ -320,11 +351,15 @@ export const paintedFlower = (
 		.mul(sunlit.mul(0.5).add(0.5))
 		.mul(0.5);
 	const half = normalize(u.sunDirection.add(toEye));
-	const sheen = pow(saturate(dot(n, half)), 9)
-		.mul(0.045)
+	// (a satin over each petal, and where it faces just so, a small bright glint that slides along it)
+	const spec = saturate(dot(n, half));
+	const sheen = pow(spec, 10)
+		.mul(0.07)
+		.add(pow(spec, 60).mul(0.2))
 		.mul(thin.mul(0.7).add(0.3))
+		.mul(carved.b)
 		.mul(sunlit);
-	return lit.add(through).add(u.sunColor.mul(sheen)).add(albedo.add(0.08).mul(u.skyColor).mul(velvet)) as Vec3;
+	return lit.add(through).mul(modelled).add(u.sunColor.mul(sheen)).add(albedo.add(0.08).mul(u.skyColor).mul(velvet)) as Vec3;
 };
 
 const cellOf = (name: Flower) => MEADOW.names.indexOf(name);
@@ -1003,33 +1038,16 @@ export class Litter {
 		if (shadow) {
 			// (on the blades nearest under it, not down on the lawn's top : seen from above at a slant, the gap between a
 			// flower and a shadow low beneath it reads as a stain far off it)
-			const canopy = mix(top, height, 0.85);
-			const cast = u.shadowCast.mul(height.sub(canopy).mul(0.5).add(0.035)).negate();
-			const there = float(1).sub(layer.max(upright));
-			const under = vec3(
-				root.x.add(swayed.x).add(local.x.mul(there).mul(1.15)).add(cast.x),
-				canopy,
-				root.y.add(swayed.y).add(local.y.mul(there).mul(1.15)).add(cast.y)
-			) as Vec3;
-			material.positionNode = under;
-			material.vertexNode = restingOn(under, 0.3);
-			const vCell = varying(unturned.div(1.04).mul(0.5).add(0.5));
-			const vFlower = varying(species);
-			const vDark = varying(press.g.mul(float(1).sub(u.dusk.mul(0.5))));
-			material.fragmentNode = Fn(() =>
-				shadowOf(atlases.meadow, floor(vFlower.add(0.5)), vCell as Vec2, MEADOW_GRID, vDark.mul(0.46))
-			)();
+			const heart = root.add(swayed) as Vec2;
+			const there = float(1).sub(layer.max(upright)) as Float;
+			flowerShadow(material, heart, local.mul(there) as Vec2, height, top, unturned, species, press.g as Float);
 			return;
 		}
 		material.positionNode = world;
 
-		const slope = mix(
-			cup,
-			mix(float(0.9), float(-0.9), step(meadowPetals.element(which) as unknown as Float, 0.5)),
-			layer
-		);
+		const petals = meadowPetals.element(which) as unknown as Float;
 		const normal = mix(
-			face.turn(normalize(vec3(dir.x.mul(radius).mul(slope).negate(), 1, dir.y.mul(radius).mul(slope).negate())) as Vec3),
+			face.turn(flowerFace(dir as Vec2, radius, angle, layer, cup, petals)),
 			stood.normal,
 			upright
 		);
@@ -1038,6 +1056,7 @@ export class Litter {
 		const vSheet = varying(species);
 		const vNormal = varying(normal);
 		const vSunlit = varying(press.g);
+		const vLevel = varying(faceLight(stood.normal, upright as Float));
 		const vShade = varying(mix(shade, sprigShade(cos(angle).mul(ring).add(1) as Float), upright));
 		const vAcross = varying(mix(face.turn(vec3(cos(spin), 0, sin(spin).negate()) as Vec3), vec3(1, 0, 0), upright));
 		const vAlong = varying(mix(face.turn(vec3(sin(spin), 0, cos(spin)) as Vec3), vec3(0, 1, 0), upright));
@@ -1056,7 +1075,8 @@ export class Litter {
 					normalize(vAlong) as Vec3,
 					positionOf(),
 					vSunlit.mul(dapple(positionOf())),
-					vShade
+					vShade,
+					vLevel
 				)
 			);
 			return vec4(painted.rgb, painted.a.add(vAbove));
@@ -1082,6 +1102,35 @@ const shadowOf = (atlas: typeof atlases.litter, cell: Float, inCell: Vec2, grid:
 		Discard();
 	});
 	return vec4(vec3(float(1).sub(dark.mul(smoothstep(0.02, 1, shape)))), 1);
+};
+
+/**
+ * A flower's shadow (`multiplied`), cast from its `heart` on the ground, `local` what lies around it, `height` above the
+ * lawn : on the blades nearest under it, not down on their `top` : seen from above at a slant, the gap between a flower
+ * and a shadow low beneath it reads as a stain far off it
+ */
+export const flowerShadow = (
+	material: NodeMaterial,
+	heart: Vec2,
+	local: Vec2,
+	height: Float,
+	top: Float,
+	inSheet: Vec2,
+	sheet: Float,
+	open: Float
+) => {
+	const canopy = mix(top, height, 0.85);
+	const cast = u.shadowCast.mul(height.sub(canopy).mul(0.7).add(0.045)).negate();
+	const at = heart.add(local.mul(1.18)).add(cast);
+	const under = vec3(at.x, canopy, at.y) as Vec3;
+	material.positionNode = under;
+	material.vertexNode = restingOn(under, 0.3);
+	const vCell = varying(inSheet.div(1.04).mul(0.5).add(0.5));
+	const vFlower = varying(sheet);
+	const vDark = varying(open.mul(float(1).sub(u.dusk.mul(0.5))));
+	material.fragmentNode = Fn(() =>
+		shadowOf(atlases.meadow, floor(vFlower.add(0.5)), vCell as Vec2, MEADOW_GRID, vDark.mul(0.64) as Float)
+	)();
 };
 
 /** Drawn where it is but as deep as if `lift` nearer : the blade tips it lies on never come through it */

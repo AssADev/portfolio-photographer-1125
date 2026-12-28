@@ -53,6 +53,19 @@ export class Renderer extends ThreeRenderer {
 		return !!this.flow?.turnsAway(this);
 	}
 
+	/** Resolves once the GPU is done with all it was given */
+	public async done() {
+		const { device, gl } = this.backend as unknown as { device?: GPUDevice; gl?: WebGL2RenderingContext };
+		if (!this.webgl) return void (await device?.queue.onSubmittedWorkDone());
+		// (one pixel asked back : it can only be given once all is drawn)
+		gl?.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+	}
+
+	/** Frames drawn one after the other, outside its loop : each one of its own to the passes, drawn again */
+	public turn() {
+		(this as unknown as { _nodes: { nodeFrame: { update(): void } } })._nodes.nodeFrame.update();
+	}
+
 	/** A frame is drawn, all of its passes */
 	public drawn() {
 		this.flow?.sent();

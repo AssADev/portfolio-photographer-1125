@@ -40,9 +40,9 @@ import {
 	ratiosWithin
 } from './config';
 import { DUSK_TIME } from './dusk';
-import { type FoundGPU, compiledIn, isFeebleGPU, isShaken, isSmallGPU } from './gpu';
+import { type FoundGPU, compiledIn, drawnBySoftware, isFeebleGPU, isShaken, isSmallGPU } from './gpu';
 import { type GardenItem, dwell } from './layout';
-import { Pace, remembered } from './pace';
+import { Pace, STRAINED, remembered } from './pace';
 import { Post } from './post/Post';
 import { insideQuad } from './quad';
 import { SEASON_LOOKS, SPECIES, type Season, type SeasonLook, airWeights, mixLooks } from './seasons';
@@ -83,6 +83,8 @@ type GardenOptions = {
 	season: Season;
 	/** The print it opens on, if known : its shaders made with the others, not as it first shows (one : all of them, it opened a second later) */
 	front?: GardenItem;
+	/** How much of it is made so far (0..1) */
+	onMade?: (share: number) => void;
 	onFrame?: (quads: ScreenQuad[]) => void;
 	onHover?: (index: number | null) => void;
 	onLost?: () => void;
@@ -204,6 +206,12 @@ const ROOTED_AT = 0.2;
 const LEAF_FALL = 34;
 /** What is made last (`makeLate`) : so long after the lawn opens ; without it opening at all (ms) */
 const LATE = { after: 1400, unopened: 6000 };
+/**
+ * Before the lawn is first seen (`rehearse`). `patience` : what is made late is waited for this long at most ; `frames`
+ * timed at once, a frame taking under `ease` is quick enough, over it is brought down to `aim`, in so many `tries` at the
+ * most ; where a small GPU has room to spare (under `spare`), drawn finer at once (ms)
+ */
+const REHEARSAL = { patience: 9000, frames: 4, ease: 12.5, aim: 10.5, spare: 6, tries: 3 };
 /** Until the last leaves have come down there (units) */
 const FRONT_PAST = SEASON_BAND * FALL_BAND + 1.6;
 
@@ -461,6 +469,7 @@ export class Garden {
 	public static async create(canvas: HTMLCanvasElement, device: GPUDevice | null, options: GardenOptions) {
 		const renderer = new Renderer({ canvas, device });
 		await renderer.init();
+		options.onMade?.(0.12);
 
 		[noise.texture, canopy.texture] = await Promise.all([
 			loadTiled(gardenImage('noise'), 4),
@@ -473,11 +482,86 @@ export class Garden {
 		if (import.meta.env.DEV) (window as Window & { gardenShared?: unknown }).gardenShared = { u, canopy };
 		garden.resize();
 		await nextFrame();
+		options.onMade?.(0.24);
 		if (options.front) garden.setItems([options.front]);
 		await nextFrame();
 		await garden.warm();
-		void garden.makeLate();
+		options.onMade?.(0.62);
+		garden.late = garden.makeLate();
 		return garden;
+	}
+
+	/** What is made late, once it all is */
+	private late: Promise<void> = Promise.resolve();
+	/** Nothing of it is seen yet, the loader waits for it : what is made late is made at once */
+	private hurried = false;
+
+	/**
+	 * Under the loader : what was to be made as the lawn opens is made now, then the lawn is drawn whole, unseen, and
+	 * timed. Too slow, it gives up blades, then pixels, before anyone looks at it : it found its pace in plain sight, its
+	 * first seconds jolting on every PC drawn by its processor's own chip
+	 */
+	public async rehearse() {
+		if (this.hurried || this.opened || this.lost || this.ahead || drawnBySoftware()) return;
+		this.hurried = true;
+		await Promise.race([this.late, sleep(REHEARSAL.patience)]);
+		if (this.opened || this.lost || this.gone) return;
+		const { tweens, running } = this;
+		const before = { ...tweens };
+		this.stop();
+		Object.assign(tweens, { reveal: 1, growth: GROWTH.full, spread: SPREAD.full, vignette: 1 });
+		try {
+			await this.findPace();
+		} catch (error) {
+			console.warn('[Garden] It could not be timed ahead', error);
+		}
+		if (this.gone || this.lost) return;
+		// (opened meanwhile : its spreading is its own)
+		if (!this.opened) Object.assign(tweens, before);
+		if (running) this.start();
+	}
+
+	private async findPace() {
+		const { renderer, pace, ratios } = this;
+		const time = async (frames: number) => {
+			this.update(1 / 60);
+			await renderer.done();
+			const since = performance.now();
+			for (let i = 0; i < frames; i++) {
+				renderer.turn();
+				this.draw(1 / 60);
+			}
+			await renderer.done();
+			return (performance.now() - since) / frames;
+		};
+		// (the first ones send all they need to the GPU)
+		await time(2);
+		let took = await time(REHEARSAL.frames);
+		if (took > REHEARSAL.ease && !this.opened) {
+			this.grass.thin();
+			await time(1);
+			took = await time(REHEARSAL.frames);
+		}
+		const finest = Math.min(ratios.finest, this.kept);
+		let lowered = false;
+		for (let i = 0; i < REHEARSAL.tries && !this.opened; i++) {
+			const slow = took > REHEARSAL.ease;
+			if (!slow && (!this.modest || took > REHEARSAL.spare)) break;
+			const share = MathUtils.clamp(Math.sqrt(REHEARSAL.aim / took), 0.6, 1.4);
+			const level = MathUtils.clamp(
+				this.pixelRatio * share,
+				ratios.least * STRAINED,
+				Math.max(finest, ratios.least * STRAINED)
+			);
+			if (Math.abs(level - this.pixelRatio) < 0.02) break;
+			lowered ||= slow;
+			this.pixelRatio = level;
+			this.proven = true;
+			this.resize();
+			await time(1);
+			took = await time(REHEARSAL.frames);
+		}
+		pace.found(this.pixelRatio, lowered);
 	}
 
 	public get tier() {
@@ -1189,11 +1273,7 @@ export class Garden {
 		compiledIn(performance.now() - since);
 		this.everything(() => {
 			try {
-				this.field.update(this.renderer, 1 / 60);
-				this.wind.update(this.renderer, 1 / 60);
-				this.readFields();
-				this.grass.sort();
-				this.post.render();
+				this.draw(1 / 60);
 			} catch (error) {
 				console.warn('[Garden] Its first frame could not be drawn ahead', error);
 			}
@@ -1219,11 +1299,14 @@ export class Garden {
 		const { renderer, scene } = this;
 		// (the lawn spreading first ; one made ahead, or lying under a page, opens nothing)
 		const since = performance.now();
-		while (!this.ahead && !this.opened && performance.now() - since < LATE.unopened) await sleep(200);
+		while (!this.ahead && !this.opened && !this.hurried && performance.now() - since < LATE.unopened)
+			await sleep(100);
 		if (this.opened) await sleep(LATE.after);
 		const all = drawables(scene);
-		const slices = new Slices();
-		for (const object of this.waiting.splice(0)) {
+		// (behind the loader, nothing moves but its bar)
+		const slices = this.hurried ? new Slices(10, 1) : new Slices();
+		const { length } = this.waiting;
+		for (const [index, object] of this.waiting.splice(0).entries()) {
 			const geometry = (object as Mesh).geometry as unknown as { instanceCount?: number };
 			const draw = () => {
 				const empty = geometry.instanceCount === 0;
@@ -1240,6 +1323,7 @@ export class Garden {
 				console.warn('[Garden] A shader could not be compiled ahead', error);
 			}
 			object.layers.enable(0);
+			this.options.onMade?.(0.62 + (0.33 * (index + 1)) / length);
 			await nextFrame();
 		}
 	}
@@ -1281,11 +1365,7 @@ export class Garden {
 		const materials = new Map<Mesh, Mesh['material']>();
 		const vertices = new Map<NodeMaterial, NodeMaterial['vertexNode']>();
 		try {
-			this.field.update(renderer, 1 / 60);
-			this.wind.update(renderer, 1 / 60);
-			this.readFields();
-			this.grass.sort();
-			this.post.render();
+			this.draw(1 / 60);
 			apply(before);
 			for (const call of calls) {
 				const { scene, material } = call;
@@ -1561,7 +1641,8 @@ export class Garden {
 
 	private frame = (now: number) => {
 		this.pace.beat(now);
-		if (this.renderer.isSwamped) return;
+		// (its canvas just emptied : drawn all the same, or its paper would blink through)
+		if (this.renderer.isSwamped && !this.resized) return;
 		if (this.frozen && this.settled && !this.resized) return;
 		const elapsed = (now - this.last) / 1000;
 		// (at rest, thirty a second : at sixty, a phone ran hot within minutes. Touched, scrolled, sixty again at once)
@@ -1575,17 +1656,21 @@ export class Garden {
 		this.update(delta);
 
 		try {
-			this.field.update(this.renderer, delta);
-			this.wind.update(this.renderer, delta);
-			this.readFields();
-			this.grass.sort();
-			this.post.render();
+			this.draw(delta);
 			this.renderer.drawn();
 		} catch (error) {
 			console.error('[Garden]', error);
 			this.fail();
 		}
 	};
+
+	private draw(delta: number) {
+		this.field.update(this.renderer, delta);
+		this.wind.update(this.renderer, delta);
+		this.readFields();
+		this.grass.sort();
+		this.post.render();
+	}
 
 	/** Read after the fields are drawn : otherwise leaves swept by the pointer blinked back for a frame as the window stepped */
 	private readFields() {

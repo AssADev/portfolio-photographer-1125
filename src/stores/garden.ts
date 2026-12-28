@@ -22,6 +22,8 @@ type GardenStore = {
 	landing: [number, number][] | null;
 	/** The first print's photo is there (or waited for long enough) : the loader can go */
 	primed: boolean;
+	/** How much of the garden is made (0..1) : the loader's bar */
+	made: number;
 	/** Asks the garden to open (the loader is gone) */
 	opened: boolean;
 	/** A print to go to (the index) : the home scrolls to it, then clears it */
@@ -73,6 +75,7 @@ export const $garden = map<GardenStore>({
 	covering: false,
 	landing: null,
 	primed: false,
+	made: 0,
 	opened: false,
 	target: null,
 	meadow: false,

@@ -94,6 +94,9 @@ function createBlade(segments: number) {
 
 const SNOW_BLADES = 0.045;
 
+/** Too slow with all its blades : this share of them, each this much wider, none at its finest */
+const THINNED = { kept: 0.7, wider: 1.2 };
+
 /** (`cellRandom` of the shaders, to the bit) */
 const randomAt = (x: number, z: number, salt: number) => {
 	const seed = Math.imul(x + 65536, 73856093) ^ Math.imul(z + 65536, 19349663);
@@ -122,6 +125,8 @@ export class Grass {
 	public readonly mesh = new Group();
 	private readonly cellSize = uniform(0.025);
 	private baseCell = 0.025;
+	private readonly wider = uniform(1);
+	private thinned = false;
 	private readonly columns = uniform(1, 'uint');
 	private readonly originCell = uniform(new Vector2());
 	private readonly trailNode: ReturnType<typeof texture>;
@@ -145,9 +150,10 @@ export class Grass {
 		density: number,
 		private readonly modest = false,
 		/** Its blades fewer, each this much wider */
-		private readonly wider = 1
+		wider = 1
 	) {
 		this.baseCell = 1 / Math.sqrt(density);
+		this.wider.value = wider;
 		this.trailNode = texture(inputs.trail());
 		this.trackNode = texture(inputs.track());
 		this.mesh.name = 'Grass';
@@ -171,8 +177,12 @@ export class Grass {
 		});
 	}
 
-	public setDensity(density: number) {
-		this.baseCell = 1 / Math.sqrt(density);
+	/** Fewer blades, wider and plainer, the lawn as full (once : every blade is laid out anew, only ever unseen) */
+	public thin() {
+		if (this.thinned) return;
+		this.thinned = true;
+		this.baseCell /= Math.sqrt(THINNED.kept);
+		this.wider.value *= THINNED.wider;
 	}
 
 	/** After `Field.update`, which turns the fields' buffers over */
@@ -238,7 +248,8 @@ export class Grass {
 		const [mostX, mostY, mostW] = [most(0), most(1), most(3)];
 		const lists = this.lists.map(({ array }) => array as Uint32Array);
 		const counts = lists.map(() => 0);
-		const [finest] = lists;
+		const best = this.thinned ? 1 : 0;
+		const finest = lists[best];
 		const { near, falloff, farShare, lodNear, lodFar } = GRASS;
 		const whole = Math.min(near + SORTED_WITHIN, lodNear / 1.15);
 		for (let row = 0; row < rows; row++) {
@@ -272,9 +283,9 @@ export class Grass {
 			const to = Math.max(from, Math.min(end + 1, Math.floor((eye.x + half) / size - 0.5) - firstX + 1));
 			for (let column = start; column <= end; column++) {
 				if (column === from && half) {
-					let count = counts[0];
+					let count = counts[best];
 					for (; column < to; column++) finest[count++] = at + column;
-					counts[0] = count;
+					counts[best] = count;
 					if (column > end) break;
 				}
 				const distance = Math.sqrt(away + ((firstX + column + 0.5) * size - eye.x) ** 2);
@@ -285,7 +296,7 @@ export class Grass {
 				}
 				// (the bounds dithered so that no line pops)
 				const far = distance * (randomAt(firstX + column, firstZ + row, 17) * 0.3 + 0.85);
-				const lod = far < lodNear ? 0 : far < lodFar ? 1 : 2;
+				const lod = Math.max(best, far < lodNear ? 0 : far < lodFar ? 1 : 2);
 				lists[lod][counts[lod]++] = at + column;
 			}
 		}
@@ -441,7 +452,7 @@ export class Grass {
 		const spread = right.add(vec3(toEyeFlat.z.negate(), 0, toEyeFlat.x).mul(edgeOn));
 		const kept = this.keep(length(vec3(root.x, GRASS.length * 0.4, root.y).sub(u.eye)));
 		const width = mix(float(0.75), float(1.3), random(10))
-			.mul(GRASS.width * this.wider)
+			.mul(this.wider.mul(GRASS.width))
 			.mul(float(1).sub(pow(t, 1.6)).mul(0.92).add(0.08))
 			.mul(sqrt(lengthScale.max(0.2)))
 			.mul(mix(sqrt(keptLength).max(0.45), float(1.15), under))

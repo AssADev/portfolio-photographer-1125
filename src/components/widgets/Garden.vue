@@ -91,6 +91,7 @@ const create = (ahead = false): Promise<Garden | null> =>
 				gpu,
 				reducedMotion: reducedMotion(),
 				ahead,
+				onMade: (made) => $garden.setKey('made', made),
 				onFrame: (quads) => {
 					$gardenQuads.set(quads);
 					// (the pond opening or closing on the lawn's round : the same, frame by frame)
@@ -122,6 +123,11 @@ const create = (ahead = false): Promise<Garden | null> =>
 			return null;
 		}
 	})());
+
+/** Under the loader : its first photo, all of it made, its pace found (`rehearse`) */
+const prime = async (created: Garden) => {
+	await Promise.all([created.preload(), garden.value.opened || created.rehearse()]);
+};
 
 /**
  * Arrived by the pond : made once it has opened, while nothing happens. A project or the home opened from there then
@@ -228,7 +234,11 @@ const onScene = async () => {
 		created.bare(false);
 		created.start();
 		visible.value = true;
-		if (garden.value.opened && !garden.value.lawnHeld) created.bare(true);
+		if (!garden.value.opened) {
+			// (the page come to first : its lawn made ready under the loader, spreading once that opens)
+			await created.rehearse();
+			$garden.setKey('primed', true);
+		} else if (!garden.value.lawnHeld) created.bare(true);
 		return;
 	}
 
@@ -329,7 +339,7 @@ const onScene = async () => {
 		visible.value = true;
 		$garden.setKey('visible', true);
 		if (!garden.value.primed) {
-			await created.preload();
+			await prime(created);
 			$garden.setKey('primed', true);
 		}
 		return;
@@ -339,7 +349,7 @@ const onScene = async () => {
 	visible.value = true;
 	$garden.setKey('visible', true);
 	if (!garden.value.primed) {
-		await created.preload();
+		await prime(created);
 		$garden.setKey('primed', true);
 	}
 	// (opened meanwhile, or left for another page : its prints are not called in again)

@@ -134,6 +134,12 @@ export class Pace {
 		return this.strained ? STRAINED : 1;
 	}
 
+	/** Its level found before it was ever seen : not tried finer for a while, if it was brought down to it */
+	public found(level: number, lowered: boolean) {
+		this.strained = level < this.scene.least() - 0.01;
+		if (lowered) this.ceiling = level;
+	}
+
 	private refreshedAt = 0;
 	private stirredAt = 0;
 

@@ -62,7 +62,7 @@ import {
 	u
 } from '../shared';
 import { SOWN } from '../sowing';
-import { MEADOW, SPRIG_FOOT, type Span, apart, flowerRelief, lawnFlowers, meadowOf, paintedFlower, restingOn, spanOf, sprigShade, standing } from './Litter';
+import { MEADOW, SPRIG_FOOT, type Span, apart, faceLight, flowerFace, flowerRelief, flowerShadow, lawnFlowers, meadowOf, paintedFlower, restingOn, spanOf, sprigShade, standing } from './Litter';
 import type { Prints } from './Prints';
 import type { Wind } from './Wind';
 import { atlases, cellUV, insideCell } from './atlases';
@@ -745,8 +745,18 @@ class Beds {
 		geometry.instanceCount = 0;
 		this.mesh = new Mesh(geometry, this.material());
 		this.mesh.frustumCulled = false;
-		this.mesh.renderOrder = 1;
+		// (as the lawn's own : over what the page writes on it)
+		this.mesh.renderOrder = 1.2;
 		this.mesh.name = 'Beds';
+		const shade = new NodeMaterial();
+		shade.side = DoubleSide;
+		const shadows = new Mesh(geometry, this.material(multiplied(shade)));
+		// (drawn with the lawn, before what casts it, not after everything as see-through things are)
+		shade.transparent = false;
+		shadows.frustumCulled = false;
+		shadows.renderOrder = 1.1;
+		shadows.name = 'BedShadows';
+		this.mesh.add(shadows);
 		// Their stems, out of the ground up to each heart (its child : shown and hidden with it)
 		this.stemGeometry.setAttribute('bloom', this.dataAttribute);
 		this.stemGeometry.setAttribute('bloomMore', this.moreAttribute);
@@ -961,8 +971,9 @@ class Beds {
 		return material;
 	}
 
-	private material() {
-		const material = new NodeMaterial();
+	/** Their own, or what they cast on the blades under them (`shade`) */
+	private material(shade?: NodeMaterial) {
+		const material = shade ?? new NodeMaterial();
 		material.side = DoubleSide;
 		const angle = attribute('angle', 'float') as Float;
 		const ring = attribute('ring', 'float') as Float;
@@ -991,12 +1002,28 @@ class Beds {
 			stood.position,
 			upright
 		);
+		if (shade) {
+			const heart = foot.add(sway) as Vec2;
+			const local = turned.xz.mul(float(1).sub(upright)) as Vec2;
+			const height = lift.add(turned.y) as Float;
+			flowerShadow(shade, heart, local, height, height.min(0.34) as Float, unturned, more.x as Float, float(1));
+			return shade;
+		}
 		material.positionNode = world;
 		const inCell = unturned.div(1.04).mul(0.5).add(0.5);
 		const vInCell = varying(vec2(inCell.x, mix(inCell.y, float(1).sub(inCell.y), step(stand, -0.5))));
 		const vSheet = varying(more.x);
 		const vShade = varying(mix(float(1), sprigShade(unturned.y.add(1) as Float), upright)) as Float;
-		const vNormal = varying(mix(face.turn(vec3(0, 1, 0) as Vec3), stood.normal, upright));
+		const vLevel = varying(faceLight(stood.normal, upright as Float));
+		const vNormal = varying(
+			mix(
+				face.turn(
+					flowerFace(vec2(sin(a), cos(a)) as Vec2, ring, angle, float(0), shape.x as Float, shape.y as Float)
+				),
+				stood.normal,
+				upright
+			)
+		);
 		const vAcross = varying(mix(face.turn(vec3(cos(more.y), 0, sin(more.y).negate()) as Vec3), vec3(1, 0, 0), upright));
 		const vAlong = varying(mix(face.turn(vec3(sin(more.y), 0, cos(more.y)) as Vec3), vec3(0, 1, 0), upright));
 		material.fragmentNode = Fn(() =>
@@ -1009,7 +1036,8 @@ class Beds {
 					normalize(vAlong) as Vec3,
 					positionWorld as Vec3,
 					dapple(positionWorld),
-					vShade
+					vShade,
+					vLevel
 				)
 			)
 		)();

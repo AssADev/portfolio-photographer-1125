@@ -87,6 +87,8 @@ export class Ground {
 		this.mesh = new Mesh(geometry, material);
 		this.mesh.name = 'Ground';
 		this.mesh.frustumCulled = false;
+		// (after the blades, that hide most of it : drawn first, it was lit all over for nothing, a tenth of the scene)
+		this.mesh.renderOrder = 1.02;
 	}
 
 	/** Covers the fields' window */

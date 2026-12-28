@@ -7,6 +7,7 @@ import { cornersOf, hideUnder, printCorners } from '#utils/hideUnderPrint.ts';
 
 import { $garden } from '#stores/garden.ts';
 import { $global } from '#stores/global.ts';
+import { $pondStatus } from '#stores/pond.ts';
 
 import { insideQuad } from '../../garden/quad';
 
@@ -39,13 +40,14 @@ const initials = computed(() => {
 // it is what one comes to see
 const MAX_LOADING_DURATION = 7000;
 const MAX_GARDEN_DURATION = 25_000;
+/** The scene under another page (a project's lawn, the pond) : its page can be read without it, it is waited for less */
+const MAX_SCENE_DURATION = 9000;
 /** The bar is seen filling for at least this long once it has set off (ms) */
 const MINIMUM = 1000;
 /** How far past the print's edge its initials are cut out (px) : they go under it a frame early, never show over it */
 const MARGIN = 10;
 
 const progress = { value: 0 };
-let progressTween: gsap.core.Tween | null = null;
 let parting: gsap.core.Timeline | null = null;
 const unsubscribers: (() => void)[] = [];
 let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -93,12 +95,11 @@ const spread = ({ content, left, right, bar }: NonNullable<ReturnType<typeof par
 };
 
 /**
- * Resolves on the first calm frames (two in a row under `CALM` ms), or after `CALM_WAIT` ms whatever : the page starting
- * holds the first frames up, and an entrance played through them is skipped
+ * Resolves on the first calm frames (`frames` in a row under `CALM` ms), or after `wait` ms whatever : the page starting
+ * holds the first frames up, and an entrance played through them is skipped ; its last works do the same as it leaves
  */
 const CALM = 40;
-const CALM_WAIT = 900;
-const calm = () =>
+const calm = (frames = 2, wait = 900) =>
 	new Promise<void>((resolve) => {
 		const since = performance.now();
 		let last = since;
@@ -106,7 +107,7 @@ const calm = () =>
 		const tick = (now: number) => {
 			quiet = now - last < CALM ? quiet + 1 : 0;
 			last = now;
-			if (quiet >= 2 || now - since > CALM_WAIT) resolve();
+			if (quiet >= frames || now - since > wait) resolve();
 			else requestAnimationFrame(tick);
 		};
 		requestAnimationFrame(tick);
@@ -168,14 +169,28 @@ const part = async () => {
 let filled: () => void = () => {};
 const whenFilled = new Promise<void>((resolve) => (filled = resolve));
 
-/** The bar fills on its own, from nothing, slowing down, until everything is there */
+/**
+ * How much is there (0..1) : the page, then the scene it lies on, as it is being made. (Between two of its steps the bar
+ * creeps on, by `CREEP` at the most : never still, never full before its time)
+ */
+const CREEP = 0.09;
+const FULLEST = 0.94;
+const there = () => {
+	const { items, backdrop, status, made, primed } = $garden.get();
+	const page = document.readyState === 'complete' ? 0.3 : document.readyState === 'interactive' ? 0.18 : 0.08;
+	const gardened = !!items?.length || backdrop;
+	if (gardened && status !== 'unsupported') return page + (primed ? 1 : made * 0.95) * (FULLEST - 0.3);
+	return document.querySelector('[data-pond]') && !isPondThere() ? page + 0.3 : page * (FULLEST / 0.3);
+};
+/** The bar fills toward it, from nothing */
+const chase = (_time: number, delta: number) => {
+	const seconds = Math.min(delta, 60) / 1000;
+	const goal = Math.min(FULLEST, there() + CREEP);
+	const pull = Math.max(0, goal - progress.value) * (1 - Math.exp(-1.7 * seconds));
+	setProgress(progress.value + pull);
+};
 const fill = () => {
-	progressTween = gsap.to(progress, {
-		value: 0.86,
-		duration: 3.6,
-		ease: 'power2.out',
-		onUpdate: () => setProgress(progress.value)
-	});
+	gsap.ticker.add(chase);
 	setTimeout(filled, MINIMUM);
 };
 
@@ -317,7 +332,7 @@ const close = () => {
 };
 
 const animateOut = () => {
-	progressTween?.kill();
+	gsap.ticker.remove(chase);
 	// The first arrival is always at the top of the page (whatever the browser restored meanwhile)
 	scrollTo(0, 0);
 	const { items, status, visible, landing, meadow, backdrop } = $garden.get();
@@ -344,10 +359,12 @@ const whenGarden = (decide: () => boolean | null, wait: number, fallback: boolea
 		const now = decide();
 		if (now !== null) return resolve(now);
 		const timer = setTimeout(() => finish(fallback), wait);
-		const unlisten = $garden.listen(() => {
+		const ask = () => {
 			const answer = decide();
 			if (answer !== null) finish(answer);
-		});
+		};
+		const unlistens = [$garden.listen(ask), $pondStatus.listen(ask)];
+		const unlisten = () => unlistens.forEach((stop) => stop());
 		const finish = (answer: boolean) => {
 			clearTimeout(timer);
 			unlisten();
@@ -356,17 +373,26 @@ const whenGarden = (decide: () => boolean | null, wait: number, fallback: boolea
 		unsubscribers.push(unlisten);
 	});
 
-// The home waits for its garden (ready, its first photo there, or the plain fallback) ; the other pages only for
-// themselves
-const whenGardenSettled = () =>
-	whenGarden(
+/** The pond made, waiting for the loader to open ; or not to be had */
+const isPondThere = () => $garden.get().pond || ['unsupported', 'lost'].includes($pondStatus.get());
+
+// Each page waits for the scene it lies on, made whole and at its pace (`Garden.rehearse`), or for its plain fallback :
+// gone sooner, the loader left the scene still being made, jolting, in plain sight
+const whenSceneSettled = () => {
+	const { items, backdrop } = $garden.get();
+	const lawn = !!items?.length;
+	if (!lawn && !backdrop && !document.querySelector('[data-pond]')) return true;
+	return whenGarden(
 		() => {
-			const { items, status, primed } = $garden.get();
-			return !items?.length || (status === 'ready' && primed) || status === 'unsupported' ? true : null;
+			const { status, primed } = $garden.get();
+			const settled =
+				lawn || backdrop ? (status === 'ready' && primed) || status === 'unsupported' : isPondThere();
+			return settled || null;
 		},
-		MAX_GARDEN_DURATION,
+		lawn ? MAX_GARDEN_DURATION : MAX_SCENE_DURATION,
 		true
 	);
+};
 
 const whenLoaded = () =>
 	new Promise<void>((resolve) => {
@@ -402,7 +428,10 @@ onMounted(() => {
 	};
 	timeout = setTimeout(start, MAX_LOADING_DURATION + MAX_GARDEN_DURATION);
 
-	void Promise.all([whenLoaded(), whenFilled]).then(whenGardenSettled).then(start);
+	void Promise.all([whenLoaded(), whenFilled])
+		.then(whenSceneSettled)
+		.then(() => calm(8, 2500))
+		.then(start);
 });
 
 onUnmounted(() => {
@@ -410,7 +439,7 @@ onUnmounted(() => {
 	unsubscribers.forEach((unlisten) => unlisten());
 	clearTimeout(timeout);
 	clearTimeout(giveUp);
-	progressTween?.kill();
+	gsap.ticker.remove(chase);
 	parting?.kill();
 	gsap.ticker.lagSmoothing(...LAG.default);
 });
