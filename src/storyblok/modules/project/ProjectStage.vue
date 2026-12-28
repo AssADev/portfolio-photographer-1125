@@ -220,8 +220,8 @@ const layout = () => {
 };
 
 // Any picture of the line, hovered, leans toward the pointer with the whole of its print (the home's springs) ; the one
-// left settles back flat meanwhile
-const LEAN = { x: 7, y: 10, lift: 0.018, depth: 1600 };
+// left settles back flat meanwhile (far less turned than a little card : so large, a few degrees already tell)
+const LEAN = { x: 3.5, y: 5, lift: 0.012, depth: 2200 };
 /** Where the mouse is on the screen (px), on which picture (its place in the line, or -1), where on it (-1 to 1) */
 const pointer = { left: 0, top: 0, on: -1, x: 0, y: 0 };
 const finePointer = typeof matchMedia === 'function' && matchMedia('(hover: hover) and (pointer: fine)').matches;
