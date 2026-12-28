@@ -19,6 +19,12 @@
 	clip-path: inset(-0.14em -0.1em -0.2em);
 }
 
+// (a word on its own while the lines are told apart : its width, rounded up by 1/64 px, given back, else the last word of
+// a full line went to the next one)
+.pond-word {
+	margin-right: -0.016px;
+}
+
 // How far a thin line is drawn (`drawn-rule`). Its own only : inherited, as any other, each frame of it had all that
 // the line belongs to styled anew (ten times as long)
 @property --drawn {

@@ -16,19 +16,24 @@ const TURNED = 6;
 /** They turn about their start : about their middle, one of their ends would stay in sight */
 const transformOrigin = '0 50%';
 
-/** « est-elle » never cut at its hyphen : it is whole in a split text, and would be cut again once put back together */
-const holdHyphens = (element: Element) => {
+/**
+ * Lines cut at the same words taken apart as put back together, else they jump as the split goes : « est-elle » never at
+ * its hyphen (whole in a split text), « photo ? » never at its no-break space (kept by `splitLines` : plain spaces are
+ * made one here instead)
+ */
+const holdLines = (element: Element) => {
 	const texts = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
 	while (texts.nextNode()) {
 		const text = texts.currentNode as Text;
-		const held = text.data.replace(/(?<=\S)-(?=[^\s\u2060])/g, '-\u2060');
+		const held = text.data.replace(/(?<=\S)-(?=[^\s\u2060])/g, '-\u2060').replace(/[ \t\r\n]+/g, ' ');
 		if (held !== text.data) text.data = held;
 	}
 };
 
 const splitLines = (words: ArrayLike<Element>) => {
-	Array.from(words).forEach(holdHyphens);
-	return new SplitText(words, { type: 'lines', mask: 'lines', linesClass: 'pond-words' });
+	Array.from(words).forEach(holdLines);
+	const classes = { linesClass: 'pond-words', wordsClass: 'pond-word' };
+	return new SplitText(words, { type: 'lines', mask: 'lines', ...classes, reduceWhiteSpace: false });
 };
 
 /** Read all at once before any is written to : one read after each written had the page laid out again for each */
