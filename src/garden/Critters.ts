@@ -10,9 +10,10 @@ import { restingOn } from './world/Litter';
 import { createFan } from './world/fan';
 import { passing } from './world/passers';
 
-/** What a point is made of, told by its tint's mark : skin, fur, a spine */
+/** What a point is made of, told by its tint's mark : skin, down, a thick coat, a spine */
 const BARE = 0;
 const FUR = 0.5;
+const PELT = 0.7;
 const SPINE = 1;
 
 /** The top of the grass : how high over the ground (units) ; how deep in it they stand (a share of their length) */
@@ -126,6 +127,7 @@ const DUSK = [0.11, 0.075, 0.05];
 const UMBER = [0.075, 0.048, 0.03];
 const SNOW = [0.8, 0.77, 0.72];
 const ROSE = [0.5, 0.27, 0.22];
+const RUST = [0.36, 0.19, 0.09];
 
 /** A hedgehog, then her little ones : a pale one, a dark stout one, a russet lean one */
 const LOOKS: Record<'hedgehog' | 'hoglet', Look[]> = {
@@ -203,6 +205,9 @@ const _p = new Vector3();
 const _n = new Vector3();
 const _w = new Vector3();
 const _still = new Matrix4();
+/** The skin a hair or a feather stands on, tipped a little any way */
+export const ruffled = (skin: Vector3, much: number) =>
+	skin.set(skin.x + between(-much, much), skin.y + between(-much, much), skin.z + between(-much, much)).normalize();
 
 /** The blades close round them, dark at their feet, a little away from the sun : in the grass, not over it */
 export function createShade(many: number) {
@@ -306,7 +311,7 @@ export class Critters {
 			hull.map(([z, wide, up, down]) => ({ at: [0, 0, z * (z < 0 ? drawn : 1)], wide: wide * stout, up: up * (stout + 1) * 0.5, down, bone: root + step01(0.12, -0.24, z) * 0.999 })),
 			30,
 			28,
-			(flank = (_t, a) => tinted(mixed(look.hair, mixed(look.hair, UMBER, 0.6), step01(-0.1, 0.2, Math.sin(a))), FUR))
+			(flank = (_t, a) => tinted(mixed(look.hair, mixed(look.hair, UMBER, 0.92), step01(-0.1, 0.2, Math.sin(a))), PELT))
 		);
 		// (its face : broad, full in the cheeks, drawn out to a short muzzle ; pale at its brow, brown from its eyes to its nose)
 		const face: [z: number, y: number, wide: number, high: number][] = [
@@ -333,7 +338,7 @@ export class Critters {
 				const muzzle = step01(0.55, 0.9, t) * 0.7;
 				const cheek = step01(0.6, 0.95, side) * step01(0.75, 0.4, t);
 				const base = mixed(pale, CREAM, cheek * 0.35);
-				return tinted(mixed(base, UMBER, Math.min(0.92, Math.max(band, muzzle))), FUR);
+				return tinted(mixed(base, UMBER, Math.min(0.92, Math.max(band, muzzle))), PELT);
 			})
 		);
 		// (its nose, black, wet, a little turned up)
@@ -348,13 +353,20 @@ export class Critters {
 			const [ex, ey, ez] = [side * 0.142, 0.085, 0.262];
 			body.ball([ex, ey, ez], [0.036, 0.04, 0.013], head, (n) => (n.z > 0.35 ? tinted(mixed(EARTH, ROSE, 0.25), BARE, 0.8) : ear(0, 0)), 14);
 		}
-		this.fur(brow, mask, small ? 1500 : 3400, 0.034, 0.17, [0, 0.05, -1], [0.2, 0.93], [[0.095, 0.07, 0.347, 0.034]], -0.75, 1.1, 0.16);
+		this.fur(brow, mask, small ? 900 : 2400, 0.044, 0.24, [0, 0.05, -1], [0.2, 0.93], [[0.095, 0.07, 0.362, 0.046]], -0.9, 1.1, 0.2, small ? 1.3 : 0.9);
 		yield;
 		// (a skirt of coarse hair where its spines end)
-		this.fur(hide, flank, small ? 900 : 1900, 0.055, 0.2, [0, -0.75, -0.45], [0.06, 0.92], [], -0.6, 0.12);
+		this.fur(hide, flank, small ? 800 : 2000, 0.085, 0.3, [0, -0.75, -0.45], [0.06, 0.92], [], -0.7, 0.12, 0.2, small ? 1.3 : 1);
 		yield;
-		// (its spines, each its own way, over its back to its brow)
-		const spines = small ? 2200 : 5200;
+		// (its spines, each its own way, over its back to its brow : as wide as the eye can tell, now and then a pale one)
+		// (crossed, no two the same way up : all lying alike, their skin showed bare wherever they point at the eye)
+		const spine = (bone: number, long: number, lift: number) => {
+			_w.x += between(-0.55, 0.55);
+			_w.y += between(-0.4, 0.4);
+			ruffled(_n, 0.5);
+			body.feather(_p, _n, _w, { long, wide: small ? 0.0135 : 0.0088, lift, pointed: true, round: 0.45 }, bone, tinted(mixed(look.spines, Math.random() < 0.2 ? CREAM : EARTH, Math.random() * 0.5), SPINE, between(0.75, 1.2)));
+		};
+		const spines = small ? 1700 : 4400;
 		for (let i = 0; i < spines; i++) {
 			const t = 0.04 + 0.92 * ((i + 0.5) / spines);
 			const turn = (i * 0.61803) % 1;
@@ -367,12 +379,11 @@ export class Critters {
 			// (fanned out at its very end, where they would else all lie along its axis, its skin bare between them)
 			const fan = step01(-0.3, -0.43, _p.z) * 4;
 			_w.set(_p.x * (1.1 + fan) + tuft * wild + between(-wild, wild), between(0.05, 0.25) + tuft * wild * 0.3 + Math.min(0, _p.y) * fan, -1);
-			const long = between(0.088, 0.13) * (small ? 1.15 : 1);
-			body.feather(_p, _n, _w, { long, wide: small ? 0.0058 : 0.0042, lift: between(0.32, 0.5) + wild * 0.45, pointed: true, round: 0.25 }, bone, tinted(mixed(look.spines, EARTH, Math.random() * 0.45), SPINE, between(0.85, 1.12)));
+			spine(bone, between(0.115, 0.18) * (small ? 1.15 : 1), between(0.42, 0.72) + wild * 0.5);
 		}
 		yield;
 		// (down over its brow, shorter and shorter, to a point between its eyes)
-		const crest = small ? 500 : 1300;
+		const crest = small ? 320 : 900;
 		for (let i = 0; i < crest; i++) {
 			const t = 0.02 + 0.42 * ((i + 0.5) / crest);
 			const turn = (i * 0.61803) % 1;
@@ -380,8 +391,7 @@ export class Critters {
 			if (up < 0.3 + t * 1.6) continue;
 			const bone = brow(t, turn, _p, _n);
 			_w.set(_p.x * 1.3 + between(-0.2, 0.2), between(0.1, 0.3), -1);
-			const long = (0.105 - t * 0.12) * between(0.85, 1.1);
-			body.feather(_p, _n, _w, { long, wide: 0.0042, lift: between(0.36, 0.56), pointed: true, round: 0.25 }, bone, tinted(mixed(look.spines, EARTH, Math.random() * 0.45), SPINE, between(0.85, 1.12)));
+			spine(bone, (0.135 - t * 0.16) * between(0.85, 1.15), between(0.42, 0.7));
 		}
 		const paws = [
 			[0.13, 0.17],
@@ -427,15 +437,15 @@ export class Critters {
 			[0.27, 0.075, 0.004, 0.004, 0.004]
 		];
 		// (ticked brown, darker along its back, a warm nape, white beneath)
-		const back = (up: number, k = 0): number[] => mixed(mixed(SNOW, HARE, step01(-0.55, -0.1, up)), DUSK, step01(0.35, 1, up) * 0.5 + k);
+		const back = (up: number, k = 0): number[] => mixed(mixed(mixed(SNOW, SAND, step01(-0.6, -0.15, up)), HARE, step01(-0.1, 0.5, up)), DUSK, step01(0.45, 1, up) * 0.62 + k);
 		let trunk!: Paint;
 		const hide = body.loft(
 			hull.map(([z, y, wide, up, down]) => ({ at: [0, y, z], wide, up, down, bone: root + step01(0.09, -0.24, z) * 0.999 })),
 			30,
 			28,
-			(trunk = (t, a) => tinted(mixed(back(Math.sin(a)), [0.36, 0.2, 0.1], step01(0.7, 0.95, t) * 0.22), FUR))
+			(trunk = (t, a) => tinted(mixed(back(Math.sin(a)), RUST, step01(0.68, 0.86, t) * 0.6), PELT))
 		);
-		this.fur(hide, trunk, 11000, 0.05, 0.1, [0, -0.05, -1], [0.03, 0.97], [], -0.55, 1.1, 0.24);
+		this.fur(hide, trunk, 10000, 0.06, 0.24, [0, -0.05, -1], [0.03, 0.97], [], -1.1, 1.1, 0.24, 1);
 		const [thighs, feet]: number[][] = [[], []];
 		for (const side of [1, -1]) {
 			yield;
@@ -444,7 +454,7 @@ export class Critters {
 			const foot = body.joint(hip, [side * 0.165, -0.12, -0.24]);
 			thighs.push(hip);
 			feet.push(foot);
-			const sole: Paint = (t, a) => tinted(mixed(back(Math.sin(a) * 0.7, 0.02), SNOW, step01(0.5, 1, t) * 0.3), FUR);
+			const sole: Paint = (t, a) => tinted(mixed(back(Math.sin(a) * 0.7, 0.02), SNOW, step01(0.5, 1, t) * 0.3), PELT);
 			const pad = body.loft(
 				[
 					{ at: [side * 0.165, -0.115, -0.27], wide: 0.004, up: 0.004, bone: foot },
@@ -460,7 +470,7 @@ export class Critters {
 				toes
 			);
 			// (its hock, from under its haunch to its heel : folded out of sight at rest, all the leg there is as it kicks back)
-			const shank: Paint = (_t, a) => tinted(back(Math.sin(a) * 0.7, 0.03), FUR);
+			const shank: Paint = (_t, a) => tinted(back(Math.sin(a) * 0.7, 0.03), PELT);
 			const hock = body.loft(
 				[
 					{ at: [side * 0.163, -0.045, -0.17], wide: 0.004, up: 0.004, bone: hip },
@@ -474,9 +484,9 @@ export class Critters {
 				16,
 				shank
 			);
-			this.fur(hock, shank, 700, 0.034, 0.1, [0, -0.6, -0.6], [0.1, 0.9], [], -0.8, 1.1, 0.2);
-			this.fur(pad, sole, 700, 0.026, 0.09, [0, -0.1, 1], [0.05, 0.95], [], -0.7, 1.1, 0.16);
-			const haunch: Paint = (_t, a) => tinted(back(Math.sin(a), 0.04), FUR);
+			this.fur(hock, shank, 600, 0.042, 0.24, [0, -0.6, -0.6], [0.1, 0.9], [], -0.8, 1.1, 0.2, 0.8);
+			this.fur(pad, sole, 700, 0.03, 0.2, [0, -0.1, 1], [0.05, 0.95], [], -0.7, 1.1, 0.18, 0.7);
+			const haunch: Paint = (_t, a) => tinted(back(Math.sin(a), 0.04), PELT);
 			const thigh = body.loft(
 				[
 					{ at: [side * 0.13, -0.03, -0.35], wide: 0.004, up: 0.004, bone: hip },
@@ -489,7 +499,7 @@ export class Critters {
 				18,
 				haunch
 			);
-			this.fur(thigh, haunch, 2600, 0.046, 0.1, [0, -0.25, -1], [0.05, 0.95], [], -0.55, 1.1, 0.24);
+			this.fur(thigh, haunch, 2600, 0.056, 0.24, [0, -0.25, -1], [0.05, 0.95], [], -0.8, 1.1, 0.24, 1);
 		}
 		yield;
 		// (its head : full cheeks, a blunt nose)
@@ -511,10 +521,10 @@ export class Critters {
 			(cap = (t, a) => {
 				// (a pale ring round each eye, pale about its nose)
 				const ring = Math.exp(-(((t - 0.52) / 0.09) ** 2) - ((Math.sin(a) - 0.42) / 0.3) ** 2);
-				return tinted(mixed(back(Math.sin(a), -0.02), SNOW, Math.max(ring * 0.5, step01(0.84, 0.97, t) * 0.45)), FUR);
+				return tinted(mixed(back(Math.sin(a), -0.02), SNOW, Math.max(ring * 0.5, step01(0.84, 0.97, t) * 0.45)), PELT);
 			})
 		);
-		this.fur(crown, cap, 4600, 0.026, 0.1, [0, 0.05, -1], [0.05, 0.96], [[0.0945, 0.179, 0.32, 0.026]], -0.55, 1.1, 0.17);
+		this.fur(crown, cap, 3400, 0.03, 0.2, [0, 0.05, -1], [0.05, 0.96], [[0.0945, 0.179, 0.334, 0.04]], -1.1, 1.1, 0.2, 0.75);
 		body.ball([0, 0.13, 0.462], [0.014, 0.0095, 0.008], nose, () => tinted(ROSE, BARE, 0.75), 8);
 		yield;
 		const ears = [1, -1].map((side) => {
@@ -530,8 +540,8 @@ export class Critters {
 			const lobe: Paint = (t, a) => {
 				const open = inside(t, a);
 				const rim = Math.max(0, open - open * open) * 1.6;
-				const outside = mixed(mixed(HARE, DUSK, 0.18), SOOT, step01(0.86, 0.98, t) * 0.75);
-				return tinted(mixed(mixed(outside, mixed(ROSE, DUSK, 0.55), step01(0.35, 0.8, open)), SAND, Math.min(0.5, rim)), FUR);
+				const outside = mixed(mixed(HARE, SAND, 0.75), SOOT, step01(0.8, 0.97, t) * 0.85);
+				return tinted(mixed(mixed(outside, mixed(ROSE, DUSK, 0.55), step01(0.35, 0.8, open)), SAND, Math.min(0.5, rim)), PELT);
 			};
 			const out = (k: number, wide: number, up: number) => ({
 				at: [side * (0.034 + k * 0.052 + Math.sin(k * Math.PI) * 0.012), 0.222 + Math.sin(k * 2.4) * 0.05, 0.225 - k * 0.34] as [number, number, number],
@@ -546,13 +556,13 @@ export class Critters {
 				lobe,
 				(t, a) => 1 - inside(t, a) * 0.62
 			);
-			this.fur(shell, lobe, 1500, 0.017, 0.07, [side * 0.12, 0.1, -1], [0.02, 0.98], [], -0.7, 1.1, 0.12);
+			this.fur(shell, lobe, 1100, 0.019, 0.14, [side * 0.12, 0.1, -1], [0.02, 0.98], [], -0.9, 1.1, 0.18, 0.6);
 			return ear;
 		});
 		yield;
 		// (its scut, a white tuft)
 		const tail = body.joint(rump, [0, 0.05, -0.4]);
-		const tuft: Paint = (_t, a) => tinted(mixed(SNOW, HARE, step01(0.8, 1, Math.sin(a)) * 0.25), FUR);
+		const tuft: Paint = (_t, a) => tinted(mixed(SNOW, HARE, step01(0.8, 1, Math.sin(a)) * 0.25), PELT);
 		const scut = body.loft(
 			[
 				{ at: [0, 0.05, -0.385], wide: 0.02, up: 0.02, bone: tail },
@@ -564,14 +574,14 @@ export class Critters {
 			14,
 			tuft
 		);
-		this.fur(scut, tuft, 1100, 0.038, 0.42, [0, 0.3, -1], [0.05, 0.98]);
+		this.fur(scut, tuft, 900, 0.05, 0.5, [0, 0.3, -1], [0.05, 0.98], [], -1.1, 1.1, 0.12, 1);
 		// (its forelegs, from its chest to its toes : each bends at its elbow, then at its wrist)
 		const paws: number[] = [];
 		for (const x of [0.055, -0.055]) {
 			const paw = body.joint(root, [x, ...ARM.shoulder]);
 			const fore = body.joint(paw, [x, ...ARM.elbow]);
 			const hand = body.joint(fore, [x, ...ARM.wrist]);
-			const sleeve: Paint = (t, a) => tinted(mixed(back(Math.sin(a) * 0.6 + 0.1, 0.02), SNOW, 0.12 + step01(0.55, 0.95, t) * 0.3), FUR);
+			const sleeve: Paint = (t, a) => tinted(mixed(back(Math.sin(a) * 0.6 + 0.1, 0.02), SNOW, 0.12 + step01(0.55, 0.95, t) * 0.3), PELT);
 			const leg = body.loft(
 				[
 					{ at: [x, 0.02, 0.165], wide: 0.044, up: 0.044, bone: paw },
@@ -588,7 +598,7 @@ export class Critters {
 				sleeve,
 				toes
 			);
-			this.fur(leg, sleeve, 900, 0.024, 0.09, [0, -0.35, 0.8], [0.12, 0.96], [], -1.1, 1.1, 0.16);
+			this.fur(leg, sleeve, 900, 0.03, 0.22, [0, -0.35, 0.8], [0.12, 0.96], [], -1.1, 1.1, 0.18, 0.7);
 			paws.push(paw);
 		}
 		const hare: Hare = {
@@ -605,8 +615,11 @@ export class Critters {
 		return { kind: 'rabbit', hare, root, head, ears, paws, tail, seed: Math.random() * 100, phase: 0, gaze: 0, rolled: [0, 0, 0] };
 	}
 
-	/** Fine wisps over a skin, laid `way`, from `along[0]` to `along[1]` of it, but not over its eyes ([side, y, z, far]) */
-	private fur(skin: Skin, paint: Paint, many: number, long: number, lift: number, way: [number, number, number], along: [number, number], clear: [number, number, number, number][] = [], low = -0.55, high = 1.1, grain = 0.09) {
+	/**
+	 * Fine wisps over a skin, laid `way`, from `along[0]` to `along[1]` of it, but not over its eyes ([side, y, z, far]) ;
+	 * `tufted` (0..1) : in locks as wide as the eye can tell, each its own way, some sandy, some dark at their tips
+	 */
+	private fur(skin: Skin, paint: Paint, many: number, long: number, lift: number, way: [number, number, number], along: [number, number], clear: [number, number, number, number][] = [], low = -0.55, high = 1.1, grain = 0.09, tufted = 0) {
 		for (let i = 0; i < many; i++) {
 			const t = along[0] + (along[1] - along[0]) * ((i + 0.5) / many);
 			const turn = (i * 0.61803) % 1;
@@ -615,8 +628,15 @@ export class Critters {
 			const bone = skin(t, turn, _p, _n);
 			if (clear.some(([x, y, z, far]) => Math.hypot(Math.abs(_p.x) - x, _p.y - y, _p.z - z) < far)) continue;
 			_w.set(way[0] + _p.x * 0.5 + between(-0.09, 0.09), way[1] + between(-0.07, 0.07), way[2]);
+			// (neighbours lean together, then part from the next ones ; each finds the light its own way)
+			const parts = tufted * 0.34 * Math.sin(_p.z * 61 + _p.y * 37 + Math.sin(_p.x * 53) * 2);
+			_w.x += parts + tufted * between(-0.22, 0.22);
+			_w.y += parts * 0.6 + tufted * between(-0.16, 0.16);
+			ruffled(_n, tufted * 0.3);
 			const [r, g, b, mark] = paint(t, turn * Math.PI * 2);
-			this.body.feather(_p, _n, _w, { long: long * between(0.8, 1.2), wide: long * 0.055, lift: lift * between(0.7, 1.3), pointed: true, round: 0.1 }, bone, tinted([r, g, b], mark ?? FUR, 1 + between(-grain, grain) - (Math.random() < 0.16 ? grain * 1.6 : 0)));
+			const drawn = tufted * Math.random();
+			const own = drawn > 0.86 ? mixed([r, g, b], DUSK, 0.45) : drawn > 0.62 ? mixed([r, g, b], SAND, 0.4) : [r, g, b];
+			this.body.feather(_p, _n, _w, { long: long * between(0.8, 1.2 + tufted * 0.25), wide: Math.max(tufted * 0.0058, long * (0.055 + tufted * between(0.03, 0.09))), lift: lift * between(0.7, 1.3), pointed: true, round: 0.1 }, bone, tinted(own, mark ?? FUR, 1 + between(-grain, grain) - (Math.random() < 0.16 ? grain * 1.6 : 0)));
 		}
 	}
 
@@ -629,12 +649,14 @@ export class Critters {
 		const along = coat.y;
 		const own = saturate(coat.z.sub(2)).sub(0.5);
 		const told = float(1).sub(smoothstep(0.35, 1.5, fwidth(coat.x)));
-		const hair = tint.mul(mix(float(1), mix(float(0.7), float(1.24), along).add(own.mul(0.16)), told.mul(0.6).add(0.4)));
-		const pale = smoothstep(0.08, 0.5, along).sub(smoothstep(0.5, 0.64, along)).add(smoothstep(0.84, 0.95, along).mul(1.15));
+		// (a thick coat : deep between its locks)
+		const thick = smoothstep(0.1, 0.05, abs(mark.sub(PELT)));
+		const hair = tint.mul(mix(float(1), mix(mix(float(0.7), float(0.42), thick), mix(float(1.24), float(1.42), thick), along).add(own.mul(0.16)), told.mul(0.6).add(0.4)));
+		const pale = smoothstep(0.08, 0.3, along).mul(0.7).sub(smoothstep(0.34, 0.46, along).mul(0.7)).add(smoothstep(0.56, 0.72, along).mul(1.2));
 		const ringed = mix(vec3(0.052, 0.034, 0.022), tint.mul(1.2), saturate(pale.add(own.mul(0.2))));
 		const spine = mix(mix(vec3(0.07, 0.047, 0.031), tint.mul(0.72), smoothstep(0.1, 0.95, along)), ringed, told.mul(0.5).add(0.5));
 		const isSpine = smoothstep(0.2, 0.1, abs(mark.sub(SPINE)));
-		return mix(tint.mul(mix(float(1), float(0.9), step(0.3, mark))), mix(hair, spine, isSpine), wisp) as Vec3;
+		return mix(tint.mul(mix(mix(float(1), float(0.9), step(0.3, mark)), float(0.5), thick)), mix(hair, spine, isSpine), wisp) as Vec3;
 	}
 
 	/** A rabbit : its hop, what it does once stopped, its ears always a little late, its nose never still */

@@ -21,6 +21,8 @@ import {
 	Euler,
 	InstancedBufferAttribute,
 	InstancedBufferGeometry,
+	InterpolationSamplingMode,
+	InterpolationSamplingType,
 	Matrix4,
 	Mesh,
 	NodeMaterial,
@@ -62,6 +64,8 @@ const bell = (x: number, at: number, wide: number) => Math.exp(-(((x - at) / wid
 /** A feather's half width along it (0..1) : a broad vane, round at its end ; a wisp of down */
 const VANE_SHAPE = [[0, 0.5], [0.35, 0.95], [0.68, 1], [0.88, 0.72], [0.975, 0.34], [1, 0.06]] as const;
 const DOWN_SHAPE = [[0, 0.9], [1, 0.03]] as const;
+/** A fine one among thousands : hardly told from its neighbours, half the triangles */
+const FINE_SHAPE = [[0, 0.55], [0.5, 1], [0.86, 0.72], [1, 0.08]] as const;
 
 /** One section along a limb or a body : where, its half width, how far up and down, and the bone it follows (between two : both) */
 export type Section = { at: Point; wide: number; up: number; down?: number; bone: number };
@@ -234,7 +238,7 @@ export class Beast {
 		p: Vector3,
 		n: Vector3,
 		way: Vector3,
-		{ long, wide, lift, pointed = false, round = pointed ? 0.35 : 0.2 }: { long: number; wide: number; lift: number; pointed?: boolean; round?: number },
+		{ long, wide, lift, pointed = false, fine = false, round = pointed ? 0.35 : 0.2 }: { long: number; wide: number; lift: number; pointed?: boolean; fine?: boolean; round?: number },
 		bone: number,
 		tint: Tint
 	) {
@@ -243,7 +247,7 @@ export class Beast {
 		const along = _way.copy(way).addScaledVector(n, -way.dot(n)).normalize();
 		const side = _side.crossVectors(n, along);
 		const own = 2 + Math.random() * 0.98;
-		const shape = pointed ? DOWN_SHAPE : VANE_SHAPE;
+		const shape = pointed ? DOWN_SHAPE : fine ? FINE_SHAPE : VANE_SHAPE;
 		for (const [t, half] of shape)
 			for (const x of [-1, 0, 1]) {
 				// (its middle stands a little over its edges ; it leaves the skin, then bends back toward it)
@@ -766,9 +770,12 @@ export class Beast {
 		const material = new NodeMaterial();
 		material.side = DoubleSide;
 		material.positionNode = mix(first.mul(vec4(rest, 1)), second.mul(vec4(rest, 1)), follow.z).xyz;
-		const vNormal = varying(mix(first.mul(vec4(own, 0)), second.mul(vec4(own, 0)), follow.z).xyz as Vec3);
-		const vTint = varying(attribute('beastTint', 'vec4') as Vec4);
-		const vCoat = varying(attribute('beastCoat', 'vec3') as Vec3);
+		// (each read within its own feather, never past its edge : at the tip of the finest ones the light went astray)
+		const within = <T extends Vec3 | Vec4>(value: T) =>
+			varying(value).setInterpolation(InterpolationSamplingType.PERSPECTIVE, InterpolationSamplingMode.CENTROID) as unknown as T;
+		const vNormal = within(mix(first.mul(vec4(own, 0)), second.mul(vec4(own, 0)), follow.z).xyz as Vec3);
+		const vTint = within(attribute('beastTint', 'vec4') as Vec4);
+		const vCoat = within(attribute('beastCoat', 'vec3') as Vec3);
 		const vRest = varying(rest);
 		material.fragmentNode = Fn(() => light(skin(vTint.rgb as Vec3, vCoat, vRest, vTint.a as Float), normalize(vNormal) as Vec3))();
 		this.under = new Mesh(geometry, material);

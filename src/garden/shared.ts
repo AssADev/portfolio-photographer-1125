@@ -37,6 +37,7 @@ import {
 	type Node,
 	type NodeMaterial,
 	OneFactor,
+	SrcAlphaFactor,
 	SrcColorFactor,
 	type Texture,
 	Vector2,
@@ -419,6 +420,20 @@ export const multiplied = <T extends NodeMaterial>(material: T) => {
 	material.blendSrcAlpha = ZeroFactor;
 	material.blendDstAlpha = OneFactor;
 	return material;
+};
+
+/** A pane over what is drawn (an insect's glass wing) : its own light added, what is behind let through by its alpha */
+export const glazed = <T extends NodeMaterial>(material: T) => {
+	multiplied(material);
+	material.blendSrc = OneFactor;
+	material.blendDst = SrcAlphaFactor;
+	return material;
+};
+
+/** A glass wing as painted (its veins dark, its membrane clear), `lit` as a white sheet would be there */
+export const glassWing = (painted: Vec3, lit: Vec3) => {
+	const clear = painted.r.add(painted.g).add(painted.b).div(3);
+	return vec4(lit.mul(painted).mul(clear.mul(0.26).add(0.07)), clear.mul(0.6).add(0.34)) as Vec4;
 };
 
 /** What falls there would pass through a held sheet : the air keeps clear of it */

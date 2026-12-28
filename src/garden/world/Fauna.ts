@@ -2,11 +2,14 @@ import {
 	Discard,
 	Fn,
 	If,
+	abs,
 	attribute,
 	cameraPosition,
 	cos,
 	dot,
 	float,
+	length,
+	max,
 	mix,
 	modelWorldMatrix,
 	normalWorld,
@@ -54,6 +57,8 @@ import {
 	dapple,
 	fieldUV,
 	foliageLight,
+	glassWing,
+	glazed,
 	lawnAt,
 	multiplied,
 	output,
@@ -67,7 +72,7 @@ import type { Prints } from './Prints';
 import type { Wind } from './Wind';
 import { atlases, cellUV, insideCell } from './atlases';
 import { createFan } from './fan';
-import { sheet } from './insectSheet';
+import { bodySheet, wingSheet } from './insectSheet';
 import { partedAt, passed } from './passers';
 import { bending, createStem, stemAt, stemColor } from './stem';
 
@@ -350,11 +355,11 @@ class Insect {
 	) {
 		this.painted = this.wingMaterial();
 		this.glass = this.glassMaterial();
-		const wingGeometry = sheet(0, 0.5);
+		const wingGeometry = wingSheet(0.5);
 		this.right = new Mesh(wingGeometry, this.painted);
 		this.left = new Mesh(wingGeometry, this.painted);
 		this.left.scale.x = -1;
-		this.body = new Mesh(sheet(-0.5, 0.5), this.bodyMaterial());
+		this.body = new Mesh(bodySheet(), this.bodyMaterial());
 		const shadowGeometry = createFan(16, [0.5, 1]);
 		shadowGeometry.instanceCount = 1;
 		this.shadow = new Mesh(shadowGeometry, this.shadowMaterial());
@@ -385,7 +390,7 @@ class Insect {
 		// (the glass ones are laid over what is behind them : after it)
 		this.left.renderOrder = this.right.renderOrder = look.glass ? 4 : 3;
 		this.body.scale.set(look.bodySize[0], look.bodySize[1], 1);
-		this.body.position.set(0, look.bodySize[1] * 0 - look.joint, 0.012);
+		this.body.position.set(0, -look.joint, 0.012);
 	}
 
 	public arrive(spot: Spot, print: number, camera: PerspectiveCamera, onFlower = false) {
@@ -647,12 +652,15 @@ class Insect {
 		return material;
 	}
 
-	/** A glass wing : a faint tint over what is under it, its veins darker (multiplied) */
+	/** A glass wing : its veins over what is under it, its membrane catching the light */
 	private glassMaterial() {
 		const material = new NodeMaterial();
 		material.side = DoubleSide;
-		multiplied(material);
-		material.fragmentNode = Fn(() => vec4(this.cut(this.wingsCell).rgb, 1))();
+		glazed(material);
+		material.fragmentNode = Fn(() => {
+			const painted = this.cut(this.wingsCell).rgb as Vec3;
+			return glassWing(painted, output(this.lit(vec3(0.9) as Vec3, 1.2)).rgb as Vec3);
+		})();
 		return material;
 	}
 
@@ -1045,6 +1053,9 @@ class Beds {
 	}
 }
 
+/** How much of its cell a ladybird's shell takes (`SHELL` in scripts/garden/insects.mjs) : its legs reach out of it */
+const SHELL = 0.84;
+
 /** A ladybird lands on a print's chin, walks along it, then flies off. A seven-spot, or in winter a harlequin */
 class Ladybird {
 	public readonly group = new Group();
@@ -1065,64 +1076,75 @@ class Ladybird {
 	private reach = 1;
 	private readonly before = new Vector3();
 	private readonly way = new Vector3(1, 0, 0);
+	/** Its legs, three and three by turns : -1 to 1 */
+	private readonly stride = uniform(0);
 
 	constructor() {
-		const geometry = createFan(24, [0.45, 0.8, 1]);
+		const geometry = createFan(28, [0.35, 0.65, 0.88, 1, 1.24, 1.5]);
 		geometry.instanceCount = 1;
 		const material = new NodeMaterial();
 		material.side = DoubleSide;
 		const angle = attribute('angle', 'float') as Float;
 		const ring = attribute('ring', 'float') as Float;
-		const flat = vec2(sin(angle).mul(0.86), cos(angle).mul(0.96)).mul(ring) as Vec2;
-		const dome = float(1).sub(ring.mul(ring)).max(0).sqrt().mul(0.55);
+		// (its shell a dome ; its head, its legs and its antennae on the flat around it)
+		const flat = vec2(sin(angle).mul(0.84), cos(angle).mul(0.78)).mul(ring).add(vec2(0, -0.17)) as Vec2;
+		const dome = float(1).sub(ring.mul(ring)).max(0).sqrt().mul(0.6);
 		material.positionNode = vec3(flat.x, flat.y, dome);
 		const vFlat = varying(flat);
-		const vDome = varying(vec3(flat.x, flat.y, dome.add(0.35)));
 		material.fragmentNode = Fn(() => {
 			const p = vFlat as Vec2;
-			const painted = atlases.insects.sample(cellUV(this.cell, p.mul(0.497).add(0.5) as Vec2));
+			const onShell = p.sub(vec2(0, -0.17)).div(vec2(0.84, 0.78));
+			const out = length(onShell);
+			// (a leg swings from where it leaves the shell, the middle one against the two others)
+			const middle = abs(p.y).lessThan(0.3).select(-1, 1);
+			const swing = this.stride
+				.mul(middle)
+				.mul(p.x.sign())
+				.mul(max(abs(p.x).sub(0.72), 0).mul(0.45));
+			const inCell = vec2(p.x, p.y.add(swing)).mul(SHELL / 2).add(0.5) as Vec2;
+			const painted = atlases.insects.sample(cellUV(this.cell, inCell));
+			// (a low bar : its legs, finer than a pixel, would break into dots)
+			If(insideCell(inCell).not().or(painted.a.lessThan(0.22)), () => {
+				Discard();
+			});
 			const toEye = normalize(cameraPosition.sub(positionWorld));
-			const lit = foliageLight(
-				painted.rgb,
-				vec3(0, 1, 0),
-				toEye,
-				positionWorld,
-				float(1),
-				dapple(positionWorld),
-				float(0.1)
-			);
-			const round = normalize(vDome);
-			const gloss = smoothstep(0.28, 0, p.sub(vec2(0.2, 0.22)).length())
-				.mul(0.14)
-				.add(pow(float(1).sub(round.z), 2).mul(0.06));
-			return output(lit.add(u.skyColor.mul(gloss)) as Vec3);
+			const sunlit = dapple(positionWorld);
+			// (round where its shell is, then where its head and its pronotum are)
+			const ahead = p.sub(vec2(0, 0.6)).div(vec2(0.56, 0.3));
+			const leans = out.lessThan(1).select(onShell.mul(0.95), ahead.mul(0.8).mul(step(length(ahead), 1)));
+			const local = normalize(vec3(leans, float(1).sub(dot(leans, leans)).max(0.05).sqrt()));
+			const n = normalize(modelWorldMatrix.mul(vec4(local, 0)).xyz) as Vec3;
+			const lit = foliageLight(painted.rgb, n, toEye, positionWorld, float(1), sunlit, float(0.1));
+			// (varnished : the sky at its rim, the sun in one bright point)
+			const varnish = painted.r.max(0.12).min(0.6);
+			const rim = pow(float(1).sub(saturate(dot(n, toEye))), 3).mul(0.22).add(0.02);
+			const half = normalize(u.sunDirection.add(toEye));
+			const facing = saturate(dot(n, half));
+			const spark = pow(facing, 90).mul(0.75).add(pow(facing, 14).mul(0.07)).mul(sunlit);
+			return output(lit.add(u.skyColor.mul(rim).add(u.sunColor.mul(spark)).mul(varnish.add(0.4))) as Vec3);
 		})();
 		this.mesh = new Mesh(geometry, material);
 		this.mesh.frustumCulled = false;
 		this.mesh.renderOrder = 3;
+		// Its hind wings : a smoked glass, cut and veined as the moth's
 		const wingMaterial = new NodeMaterial();
 		wingMaterial.side = DoubleSide;
+		multiplied(wingMaterial);
 		wingMaterial.fragmentNode = Fn(() => {
-			const toEye = normalize(cameraPosition.sub(positionWorld));
-			return output(
-				foliageLight(
-					vec3(0.5, 0.46, 0.4),
-					vec3(0, 1, 0),
-					toEye,
-					positionWorld,
-					float(1),
-					dapple(positionWorld),
-					float(0.4)
-				) as Vec3
-			);
+			const inCell = uv() as Vec2;
+			const painted = atlases.insects.sample(cellUV(float(4), inCell));
+			If(insideCell(inCell).not().or(painted.a.lessThan(0.5)), () => {
+				Discard();
+			});
+			return vec4(mix(vec3(0.92, 0.88, 0.8), painted.rgb, 0.4), 1);
 		})();
-		const wingGeometry = sheet(0, 1.7);
+		const wingGeometry = wingSheet(1.9);
 		this.wings = [new Mesh(wingGeometry, wingMaterial), new Mesh(wingGeometry, wingMaterial)];
 		this.wings.forEach((wing, index) => {
-			wing.scale.set(index ? -1 : 1, 0.62, 1);
+			wing.scale.set(index ? -1 : 1, 2.4, 1);
 			wing.position.set(0, -0.15, 0.3);
 			wing.frustumCulled = false;
-			wing.renderOrder = 3;
+			wing.renderOrder = 4;
 			wing.visible = false;
 		});
 		this.group.add(this.mesh, ...this.wings);
@@ -1190,6 +1212,7 @@ class Ladybird {
 			this.walked += delta;
 			const pace = Math.max(0, Math.sin(time * 1.3 + this.seed)) * (0.6 + 0.4 * Math.sin(time * 9));
 			this.start.x += this.direction * pace * 0.022 * delta;
+			this.stride.value = Math.sin(time * 16) * Math.min(1, pace * 2);
 			this.group.position.copy(this.spot.mesh.localToWorld(_v.copy(this.start).setZ(0.018)));
 			this.group.quaternion.multiply(_q.setFromAxisAngle(_w.set(0, 0, 1), Math.sin(time * 11) * 0.09 * pace));
 			const edge = (this.spot.size?.x ?? 1) / 2 - 0.06;

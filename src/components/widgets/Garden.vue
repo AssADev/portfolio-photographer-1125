@@ -432,12 +432,17 @@ const onPointerMove = (event: PointerEvent) => {
 	instance.value?.setPointer(event.clientX, event.clientY);
 };
 const INTERACTIVE = 'a, button, input, textarea, select, [role="dialog"]';
+/** The papers laid over a project's lawn : pressed, nothing under them is */
+const PAPERS = '.project-stage-tilt, .project-stage-label, .project-stage-count';
+/** Where it was last pressed, on any page : a click let go farther off was a drag */
+let from = { x: 0, y: 0 };
 /** The pointer held down on the lawn (it sows flowers as it moves) : where it was pressed, whether it has moved since */
 let pressed: { x: number; y: number } | null = null;
 let dragged = false;
 const onPointerDown = (event: PointerEvent) => {
 	onPointerMove(event);
 	dragged = false;
+	from = { x: event.clientX, y: event.clientY };
 	if (
 		event.pointerType === 'touch' ||
 		panelOpen() ||
@@ -479,7 +484,13 @@ const onClick = (event: MouseEvent) => {
 	if (panelOpen() || !visible.value || (event.target as HTMLElement).closest(INTERACTIVE)) return;
 	// (the 404's round of lawn : no print on it, someone perhaps)
 	if (garden.value.meadow) return void instance.value?.click(event.clientX, event.clientY);
-	if (!garden.value.items?.length) return;
+	// (a project's own lawn, no print of the home on it : a rabbit, a hedgehog, perhaps)
+	if (!garden.value.items?.length) {
+		const still = Math.hypot(event.clientX - from.x, event.clientY - from.y) <= 6;
+		if (garden.value.backdrop && still && !(event.target as HTMLElement).closest(PAPERS))
+			instance.value?.click(event.clientX, event.clientY);
+		return;
+	}
 	const index = instance.value?.click(event.clientX, event.clientY) ?? null;
 	const item = index === null ? null : garden.value.items?.[index];
 	cue(item ? 'link' : garden.value.season === 'winter' ? 'snow' : 'grass', event.clientX);

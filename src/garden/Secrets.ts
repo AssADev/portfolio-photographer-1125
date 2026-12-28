@@ -431,7 +431,8 @@ class Butterflies {
 		};
 		add(0, 1, -0.5, 0.5, 1);
 		add(0, -1, -0.5, 0.5, -1);
-		add(-0.12, 0.12, -0.32, 0.32, 0);
+		// (its body as long to its wings as the others', a hair over them)
+		add(-0.24, 0.24, -0.74, 0.54, 0);
 		geometry.setAttribute('position', new BufferAttribute(new Float32Array(position), 3));
 		geometry.setAttribute('inCell', new BufferAttribute(new Float32Array(inCell), 2));
 		geometry.setAttribute('part', new BufferAttribute(new Float32Array(part), 1));

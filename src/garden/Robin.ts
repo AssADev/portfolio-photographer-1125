@@ -6,7 +6,7 @@ import { asked, isChristmas } from '#utils/secrets.ts';
 
 import { Beast, type Tint } from '../pond/life/Beast';
 import { cue } from '../sound/cues';
-import { GRASS, createShade, inTheGrass } from './Critters';
+import { GRASS, createShade, inTheGrass, ruffled } from './Critters';
 import type { Moment } from './Secrets';
 import type { Float, Vec3 } from './shared';
 import { clearSpot, reachAside } from './view';
@@ -42,13 +42,13 @@ const DOWN = 0.25;
 const SOFT = 0.5;
 const STIFF = 1;
 
-const OLIVE = [0.2, 0.148, 0.088];
-const RUSSET = [0.235, 0.16, 0.088];
-const UMBER = [0.075, 0.052, 0.034];
+const OLIVE = [0.21, 0.145, 0.074];
+const RUSSET = [0.27, 0.165, 0.078];
+const UMBER = [0.06, 0.04, 0.026];
 const BUFF = [0.46, 0.33, 0.18];
-const ORANGE = [0.76, 0.215, 0.03];
-const EMBER = [0.86, 0.33, 0.07];
-const ASH = [0.31, 0.275, 0.225];
+const ORANGE = [0.7, 0.16, 0.018];
+const EMBER = [0.88, 0.31, 0.055];
+const ASH = [0.32, 0.27, 0.2];
 const PEARL = [0.8, 0.77, 0.7];
 
 const mixed = (a: readonly number[], b: readonly number[], t: number) => a.map((v, i) => v + (b[i] - v) * t);
@@ -125,22 +125,23 @@ export class Robin {
 		const root = (bones.root = body.joint(-1, [0, 0, 0]));
 		const head = (bones.head = body.joint(root, [0, 0.1, 0.13]));
 		// (one skin from its tail to its bill : its back runs up into its nape, its breast into its chin, and all of it turns
-		// with its head, less and less down its neck)
+		// with its head, less and less down its neck : little by little, or it creases ;
+		// its spine rises as gently, or its back folds into itself)
 		const hull: [z: number, y: number, wide: number, up: number, down: number, turns: number][] = [
 			[-0.3, 0.05, 0.003, 0.003, 0.003, 0],
 			[-0.28, 0.048, 0.04, 0.03, 0.032, 0],
 			[-0.2, 0.036, 0.086, 0.072, 0.08, 0],
 			[-0.1, 0.018, 0.135, 0.118, 0.137, 0],
-			[-0.005, 0.012, 0.156, 0.142, 0.16, 0],
-			[0.075, 0.028, 0.154, 0.15, 0.163, 0.06],
-			[0.13, 0.064, 0.139, 0.144, 0.154, 0.25],
-			[0.168, 0.102, 0.122, 0.13, 0.13, 0.55],
-			[0.197, 0.134, 0.112, 0.113, 0.105, 0.85],
-			[0.226, 0.156, 0.103, 0.096, 0.086, 1],
-			[0.257, 0.166, 0.082, 0.076, 0.066, 1],
-			[0.287, 0.166, 0.049, 0.045, 0.043, 1],
-			[0.306, 0.162, 0.021, 0.02, 0.019, 1],
-			[0.311, 0.16, 0.003, 0.003, 0.003, 1]
+			[-0.005, 0.028, 0.156, 0.127, 0.176, 0.05],
+			[0.075, 0.052, 0.154, 0.127, 0.186, 0.18],
+			[0.13, 0.08, 0.139, 0.129, 0.169, 0.39],
+			[0.168, 0.107, 0.114, 0.12, 0.127, 0.63],
+			[0.197, 0.133, 0.106, 0.114, 0.1, 0.84],
+			[0.228, 0.155, 0.104, 0.102, 0.085, 1],
+			[0.263, 0.168, 0.09, 0.087, 0.07, 1],
+			[0.293, 0.17, 0.058, 0.055, 0.049, 1],
+			[0.31, 0.167, 0.025, 0.024, 0.024, 1],
+			[0.316, 0.165, 0.003, 0.003, 0.003, 1]
 		];
 		const last = hull.length - 1;
 		/** Read along the hull's sections, evenly between two of them */
@@ -173,7 +174,7 @@ export class Robin {
 					step01(3.7 - more, 4.5 - more, s + Math.min(0, up) * 0.5);
 				const breast = bib(0);
 				// (a blue-grey hem round it, hardly any over its brow)
-				const hem = bib(1) * (1 - breast) * 0.85 * step01(-0.75, -0.2, up) * (1 - 0.8 * step01(0.45, 0.85, up));
+				const hem = bib(1) * (1 - breast) * 0.6 * step01(-0.15, 0.3, up) * (1 - 0.8 * step01(0.45, 0.85, up));
 				const glow = mixed(ORANGE, EMBER, 0.42 + 0.2 * Math.sin(a * 3 + t * 21));
 				const back = mixed(OLIVE, RUSSET, step01(7, 9, s) * step01(0.3, 0.9, up) * 0.5);
 				return tinted(
@@ -183,31 +184,33 @@ export class Robin {
 			})
 		);
 		// (its eye, set in its cheek where its skin is)
-		skin(9.35 / last, 0.075, _p, _n);
-		const eye = { x: _p.x, y: _p.y, z: _p.z, r: 0.0215 };
+		skin(9.6 / last, 0.085, _p, _n);
+		const eye = { x: _p.x, y: _p.y, z: _p.z, r: 0.021 };
 		yield;
-		yield* this.plume(skin, coat, 19000, 0.046, [0.05, 0.965], {
+		yield* this.plume(skin, coat, 15000, 0.062, [0.05, 0.965], {
 			eye,
 			crown: (t) => step01(6.2, 8.6, t * last),
-			bare: ({ y, z }) => z < -0.17 && y < 0.07
+			// (none under its tail, nor under its folded wings, which they would pierce)
+			bare: ({ x, y, z }) =>
+				(z < -0.17 && y < 0.07) || (Math.abs(x) > 0.095 && y > -0.005 && y < 0.1 && z > -0.2 && z < 0.09)
 		});
 		yield;
 		for (const side of [1, -1]) {
-			// (its eye, large and black, a glint in it, a fine pale ring)
+			// (its eye, a black bead sunk in its feathers, a small glint in it, its lid dark round it)
 			body.ball(
 				[side * (eye.x - 0.009), eye.y, eye.z],
-				[0.009, eye.r * 1.1, eye.r * 1.1],
+				[0.0095, eye.r * 1.16, eye.r * 1.16],
 				head,
-				() => tinted(mixed(OLIVE, PEARL, 0.12), BARE),
+				() => tinted(mixed(UMBER, ORANGE, 0.22), BARE, 0.8),
 				14
 			);
 			body.ball(
-				[side * (eye.x - 0.005), eye.y, eye.z],
-				[eye.r * 0.7, eye.r, eye.r],
+				[side * (eye.x - 0.006), eye.y, eye.z],
+				[eye.r * 0.56, eye.r, eye.r],
 				head,
 				(n) => {
-					const glint = Math.exp(-(((n.y - 0.55) / 0.16) ** 2) - ((n.z - 0.3) / 0.16) ** 2) * 0.8;
-					return [0.006 + glint, 0.005 + glint, 0.005 + glint, BARE];
+					const glint = Math.exp(-(((n.y - 0.5) / 0.13) ** 2) - ((n.z - 0.25) / 0.13) ** 2) * 0.55;
+					return [0.012 + glint, 0.007 + glint, 0.005 + glint, BARE];
 				},
 				18
 			);
@@ -219,7 +222,7 @@ export class Robin {
 		])
 			body.loft(
 				[0, 0.35, 0.75, 1].map((k) => ({
-					at: [0, y - k * k * 0.005, 0.297 + k * 0.078],
+					at: [0, y - k * k * 0.006, 0.301 + k * 0.088],
 					wide: 0.0125 * (1 - k * 0.93),
 					up: thick * (1 - k * 0.93),
 					bone: head
@@ -230,14 +233,14 @@ export class Robin {
 			);
 		const tail = (bones.tail = body.joint(root, [0, 0.045, -0.22]));
 		for (let i = -3; i <= 3; i++) {
-			_p.set(i * 0.013, 0.05 - Math.abs(i) * 0.003, -0.2);
+			_p.set(i * 0.0125, 0.05 - Math.abs(i) * 0.004, -0.2);
 			_n.set(i * 0.05, 1, 0).normalize();
 			_w.set(i * 0.05, 0, -1);
 			body.feather(
 				_p,
 				_n,
 				_w,
-				{ long: 0.3 - Math.abs(i) * 0.008, wide: 0.021, lift: 0.01 },
+				{ long: 0.29 - (Math.abs(i) - 1.5) ** 2 * 0.006, wide: 0.024, lift: 0.012 },
 				tail,
 				tinted(mixed(OLIVE, UMBER, 0.62), STIFF)
 			);
@@ -250,20 +253,20 @@ export class Robin {
 			const wing = body.loft(
 				(
 					[
-						[0.115, 0.106, 0.07, 0.003, 0.003],
-						[0.1, 0.112, 0.07, 0.026, 0.046],
-						[0.02, 0.134, 0.066, 0.032, 0.078],
-						[-0.09, 0.122, 0.06, 0.028, 0.07],
-						[-0.2, 0.08, 0.057, 0.022, 0.042],
-						[-0.29, 0.048, 0.056, 0.01, 0.016],
-						[-0.31, 0.042, 0.056, 0.002, 0.002]
+						[0.115, 0.108, 0.066, 0.003, 0.003, 0.003],
+						[0.1, 0.122, 0.066, 0.026, 0.028, 0.046],
+						[0.02, 0.146, 0.068, 0.032, 0.04, 0.08],
+						[-0.09, 0.13, 0.07, 0.032, 0.038, 0.072],
+						[-0.2, 0.084, 0.07, 0.028, 0.026, 0.042],
+						[-0.29, 0.046, 0.068, 0.013, 0.011, 0.016],
+						[-0.31, 0.04, 0.066, 0.002, 0.002, 0.002]
 					] as const
-				).map(([z, x, y, wide, up]) => ({ at: [side * x, y, z], wide, up, bone: folded })),
+				).map(([z, x, y, wide, up, down]) => ({ at: [side * x, y, z], wide, up, down, bone: folded })),
 				20,
 				16,
-				(pinion = (t) => tinted(mixed(RUSSET, UMBER, step01(0.2, 0.75, t) * 0.8), SOFT))
+				(pinion = (t) => tinted(mixed(RUSSET, UMBER, 0.25 + step01(0.2, 0.75, t) * 0.6), SOFT))
 			);
-			yield* this.plume(wing, pinion, 1500, 0.04, [0.04, 0.5], { wing: side });
+			yield* this.plume(wing, pinion, 1200, 0.05, [0.04, 0.46], { wing: side });
 			// (its coverts, each tipped with a buff spot : a faint bar across its wing)
 			for (let i = 0; i < 10; i++) {
 				const k = i / 9;
@@ -274,16 +277,16 @@ export class Robin {
 					_p,
 					_n,
 					_w,
-					{ long: 0.08, wide: 0.015, lift: 0.02 },
+					{ long: 0.084, wide: 0.018, lift: 0.03 },
 					bone,
-					tinted(mixed(BUFF, RUSSET, 0.35), SOFT)
+					tinted(mixed(BUFF, RUSSET, 0.15), SOFT)
 				);
 				_p.addScaledVector(_n, 0.003);
 				body.feather(
 					_p,
 					_n,
 					_w,
-					{ long: 0.072, wide: 0.019, lift: 0.02 },
+					{ long: 0.068, wide: 0.021, lift: 0.03 },
 					bone,
 					tinted(mixed(OLIVE, UMBER, 0.5), SOFT)
 				);
@@ -296,7 +299,7 @@ export class Robin {
 					_p,
 					_n,
 					_w,
-					{ long: 0.19 + k * 0.03, wide: 0.021, lift: 0.02 },
+					{ long: 0.19 + k * 0.03, wide: 0.023, lift: 0.03 },
 					bone,
 					tinted(mixed(OLIVE, UMBER, 0.6 + k * 0.35), STIFF)
 				);
@@ -354,9 +357,9 @@ export class Robin {
 	}
 
 	/**
-	 * Its plumage : small soft feathers close together, and a fine down over them, laid the way they grow (back from its
-	 * bill over its face, down its breast, toward its tail elsewhere), but not over its eyes. Each is a little its own tint,
-	 * and takes its colour from a little aside : where two colours meet they mingle, never a line
+	 * Its plumage : fine silky feathers lying close, hardly told one from the next, and wisps of down between them, laid the
+	 * way they grow (back from its bill over its face, down its breast, toward its tail elsewhere), but not over its eyes.
+	 * Each is a little its own tint, and takes its colour from a little aside : where two colours meet they mingle
 	 */
 	private *plume(
 		skin: Skin,
@@ -381,12 +384,12 @@ export class Robin {
 		for (let i = 0; i < many; i++) {
 			// (a few at a time : never a frame late)
 			if (i % 1100 === 1099) yield;
-			const down = i % 5 > 1;
+			const down = i % 5 > 2;
 			const t = from + (to - from) * ((i + Math.random()) / many);
 			const turn = (i * 0.61803) % 1;
 			const bone = skin(t, turn, _p, _n);
 			const off = eye ? Math.hypot(Math.abs(_p.x) - eye.x, _p.y - eye.y, _p.z - eye.z) / eye.r : 9;
-			if (off < 1.35 || bare?.(_p)) continue;
+			if (off < 1.12 || bare?.(_p)) continue;
 			if (wing) _w.set(_n.z > 0.5 ? wing * 0.6 : -wing * 0.2, 0.02, -1);
 			else _w.set(_p.x * 0.4, -0.05 - Math.max(0, _n.z) * 2.4, -1 + Math.max(0, _n.z));
 			_w.normalize();
@@ -394,18 +397,41 @@ export class Robin {
 			if (high > 0) _w.lerp(_b.set(_p.x * 1.6, (_p.y - 0.16) * 1.6, _p.z - 0.33).normalize(), high).normalize();
 			_w.x += between(-0.2, 0.2);
 			_w.y += between(-0.2, 0.2);
+			// (short under its chin, in the shade of its bill : they would stick out in the sun)
+			const chin = high * step01(0.25, -0.35, _n.y);
+			const shaded = hollow(_p, _n) * (1 - 0.5 * chin);
+			ruffled(_n, (down ? 0.12 : 0.07) * (1 - (crown?.(t) ?? 0) * 0.5));
 			const [r, g, b] = paint(t + between(-0.025, 0.025), turn * Math.PI * 2 + between(-0.2, 0.2));
 			// (short and close round its eye, longer over its body)
-			const own = long * (1 - high * 0.34) * between(0.7, 1.25) * Math.min(1, off * 0.3) * (down ? 1.05 : 1);
+			// (silky over its breast)
+			const own =
+				long *
+				(1 - high * 0.42) *
+				(1 - 0.22 * step01(0.1, 0.6, _n.z)) *
+				(1 - 0.5 * chin) *
+				between(0.72, 1.2) *
+				Math.min(1, off * 0.3) *
+				(down ? 0.95 : 1);
 			this.body.feather(
 				_p,
 				_n,
 				_w,
 				down
-					? { long: own, wide: own * 0.075, lift: between(0.08, 0.2), pointed: true, round: 0.12 }
-					: { long: own, wide: own * between(0.2, 0.26), lift: between(0.03, 0.09), round: 0.16 },
+					? {
+							long: own,
+							wide: own * 0.085,
+							lift: between(0.05, 0.13) * (1 - high * 0.75),
+							pointed: true,
+							round: 0.14
+						}
+					: {
+							long: own,
+							wide: own * between(0.11, 0.16),
+							lift: between(0.02, 0.06) * (1 - high * 0.75),
+							round: 0.14
+						},
 				bone,
-				tinted([r, g, b], down ? DOWN : SOFT, between(0.88, 1.12) * hollow(_p, _n))
+				tinted([r, g, b], down ? DOWN : SOFT, between(0.91, 1.09) * shaded)
 			);
 		}
 	}
@@ -416,19 +442,22 @@ export class Robin {
 	 */
 	private paint(tint: Vec3, at: Vec3, mark: Float) {
 		const isFeather = step(1.5, at.z);
-		const [aside, along] = [at.x, at.y];
+		// (kept within the feather : at its very tip it would run past, a bright dot)
+		const [aside, along] = [at.x.clamp(-1, 1), saturate(at.y)];
 		const own = saturate(at.z.sub(2));
-		const told = smoothstep(1.2, 0.3, fwidth(aside)) as Float;
+		const told = smoothstep(3, 1.1, fwidth(aside)) as Float;
 		const barbs = sin(along.mul(34).sub(aside.abs().mul(9)).add(own.mul(40))).mul(0.05);
-		const lit = mix(0.9, 1.05, smoothstep(0.1, 0.95, along))
+		const lit = mix(0.74, 1.05, smoothstep(0.1, 0.8, along))
 			.add(barbs)
-			.add(smoothstep(0.5, 1, aside.abs()).mul(0.08));
-		const soft = tint.mul(mix(0.96, lit, told)).mul(own.sub(0.5).mul(0.12).add(1));
-		const fluff = tint.mul(mix(0.98, mix(0.84, 1.16, along), told)).mul(own.sub(0.5).mul(0.2).add(1));
+			.add(smoothstep(0.5, 1, aside.abs()).mul(0.03));
+		const soft = tint.mul(mix(0.92, lit, told)).mul(own.sub(0.5).mul(0.12).add(1));
+		const fluff = tint.mul(mix(0.78, 0.94, along)).mul(own.sub(0.5).mul(0.16).add(1));
 		const edge = smoothstep(0.62, 0.92, aside.abs()).max(smoothstep(0.93, 0.99, along));
-		const web = tint.mul(mix(0.6, 1, smoothstep(0, 0.1, aside.abs()))).mul(barbs.mul(1.4).add(1));
-		const stiff = mix(web, vec3(0.27, 0.19, 0.1), edge.mul(0.62)).mul(own.sub(0.5).mul(0.2).add(1));
-		return mix(tint, mix(mix(fluff, soft, step(0.4, mark)), stiff, smoothstep(0.7, 0.8, mark)), isFeather) as Vec3;
+		const web = tint.mul(mix(0.4, 0.95, smoothstep(0, 0.1, aside.abs()))).mul(barbs.mul(1.4).add(1));
+		const stiff = mix(web, vec3(0.46, 0.31, 0.15), edge.mul(0.62)).mul(own.sub(0.5).mul(0.2).add(1));
+		// (its skin, where it shows between them : in their shade)
+		const skin = tint.mul(mix(1, 0.72, step(0.4, mark)));
+		return mix(skin, mix(mix(fluff, soft, step(0.4, mark)), stiff, smoothstep(0.7, 0.8, mark)), isFeather) as Vec3;
 	}
 
 	/** (there once shaped) */
@@ -787,7 +816,8 @@ export class Robin {
 			const joint = joints[bone];
 			joint.scale.set(
 				Math.max(1e-4, spread < 0.22 ? 0 : (0.32 + spread * 0.68) * (1 - up * 0.22)),
-				1,
+				// (folded, nothing of it left : it showed as a slit in its back)
+				spread < 0.22 ? 1e-4 : 1,
 				Math.max(1e-4, spread < 0.22 ? 0 : 0.8 + spread * 0.2)
 			);
 			joint.turn.set(

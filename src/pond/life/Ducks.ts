@@ -81,13 +81,13 @@ const mixed = (a: readonly number[], b: readonly number[], t: number) => a.map((
 const step01 = (from: number, to: number, x: number) => ease((x - from) / (to - from));
 
 /** Their colours */
-const GREEN = [0.012, 0.1, 0.05];
+const GREEN = [0.012, 0.074, 0.042];
 const CHESTNUT = [0.13, 0.045, 0.022];
 const GREY = [0.46, 0.44, 0.41];
 const MANTLE = [0.2, 0.165, 0.135];
 const BLACK = [0.012, 0.014, 0.013];
 const WHITE = [0.78, 0.76, 0.72];
-const BLUE = [0.014, 0.035, 0.15];
+const BLUE = [0.02, 0.036, 0.1];
 const FAWN = [0.27, 0.165, 0.08];
 const UMBER = [0.1, 0.06, 0.032];
 const YOLK = [0.9, 0.64, 0.17];
@@ -215,7 +215,7 @@ export class Ducks {
 			if (small) return tinted(mixed(YOLK, DUSKY, step01(0.45, 0.95, Math.sin(a)) * 0.6), DOWN);
 			if (!drake) return tinted(mixed(FAWN, UMBER, 0.15 + step01(0.2, 0.9, Math.sin(a)) * 0.45), SCALED);
 			// (green, its white collar open behind, chestnut)
-			const collar = t > 0.44 && t < 0.505 && Math.sin(a) < 0.88;
+			const collar = t > 0.445 && t < 0.505 && Math.sin(a) < 0.965;
 			return collar ? tinted(WHITE, SLEEK) : tinted(t > 0.47 ? GREEN : CHESTNUT, SLEEK);
 		}));
 		// (its head : a full nape, a rounded brow running down to its bill)
@@ -252,11 +252,11 @@ export class Ducks {
 			this.down(scruff, mane, 320, [0, -0.7, -0.5], 0.042);
 			this.down(crown, cap, 760, [0, 0.05, -1], 0.03, 0.88, eyes);
 		} else {
-			this.fledge(hide, trunk, { rows: 34, from: 0.05, to: 0.93, apart: 0.025, long: [0.044, 0.066], wide: [0.0165, 0.021], lift: 0.06, low: -0.3 });
+			this.fledge(hide, trunk, { rows: 42, from: 0.05, to: 0.93, apart: 0.0175, long: [0.042, 0.06], wide: [0.0085, 0.0115], lift: 0.032, low: -0.3 });
 			yield;
-			this.fledge(scruff, mane, { rows: 22, from: 0.93, to: 0.08, apart: 0.0115, long: [0.024, 0.042], wide: [0.006, 0.013], lift: 0.06, low: -1, way: [0, -0.8, -0.5] });
+			this.fledge(scruff, mane, { rows: 30, from: 0.93, to: 0.08, loose: 0.3, apart: 0.0095, long: [0.024, 0.04], wide: [0.0042, 0.0085], lift: 0.035, low: -1, way: [0, -0.8, -0.5] });
 			yield;
-			this.fledge(crown, cap, { rows: 30, from: 0.88, to: 0.05, apart: 0.0072, long: [0.016, 0.024], wide: [0.0034, 0.0044], lift: 0.05, low: -1, clear: eyes });
+			this.fledge(crown, cap, { rows: 30, from: 0.88, to: 0.05, apart: 0.0072, long: [0.016, 0.024], wide: [0.0028, 0.0036], lift: 0.03, low: -1, clear: eyes });
 		}
 		yield;
 		// (its bill : broad and flat, dished behind its tip, its nail darker ; under it the lower one, on its own bone)
@@ -316,7 +316,7 @@ export class Ducks {
 					const outer = Math.cos(a) * side;
 					// (its mirror : a blue band edged white, low on its flank)
 					const band = Math.abs(z + 0.115);
-					if (outer > 0.25 && Math.sin(a) > -0.6 && band < 0.052) return band < 0.036 ? tinted(BLUE, SLEEK) : tinted(WHITE, SLEEK);
+					if (outer > 0.42 && Math.sin(a) > -0.6 && band < 0.043) return band < 0.034 ? tinted(BLUE, SLEEK) : tinted(mixed(WHITE, FAWN, 0.45), SLEEK);
 					const tips = step01(-0.2, -0.28, z);
 					if (drake) return tinted(mixed(mixed(GREY, MANTLE, 0.55 + step01(-0.2, 0.7, Math.sin(a)) * 0.35), UMBER, tips * 0.7), tips > 0.5 ? SLEEK : LONG);
 					return tinted(mixed(FAWN, UMBER, 0.3 + tips * 0.5), LONG);
@@ -327,7 +327,7 @@ export class Ducks {
 				yield;
 				// (the short ones over its shoulder, then longer and longer, its long quills last, one beside the other to
 				// their tips crossed over its tail)
-				this.fledge(vane, pinion, { rows: 17, from: 0.05, to: 0.62, apart: 0.025, long: [0.046, 0.1], wide: [0.0165, 0.021], lift: 0.055, low: -0.45 });
+				this.fledge(vane, pinion, { rows: 24, from: 0.05, to: 0.62, apart: 0.0175, long: [0.044, 0.09], wide: [0.01, 0.0145], lift: 0.032, low: -0.45 });
 				for (let i = 0; i < 7; i++) {
 					const k = i / 6;
 					const bone = vane(0.5 + k * 0.16, side > 0 ? 0.03 + k * 0.17 : 0.47 - k * 0.17, _p, _n);
@@ -352,7 +352,7 @@ export class Ducks {
 					body.loft(
 						[0, 0.2, 0.4, 0.6, 0.8, 1].map((k) => {
 							const turn = k * 4.2;
-							return { at: [side * (0.014 + k * 0.006), 0.092 + Math.sin(turn) * 0.024 + k * 0.014, -0.315 - k * 0.035 - (1 - Math.cos(turn)) * 0.012], wide: 0.009 * (1 - k * 0.5), up: 0.004, bone: tail };
+							return { at: [side * (0.014 + k * 0.006), 0.112 + Math.sin(turn) * 0.02 + k * 0.012, -0.315 - k * 0.035 - (1 - Math.cos(turn)) * 0.012], wide: 0.009 * (1 - k * 0.5), up: 0.004, bone: tail };
 						}),
 						30,
 						8,
@@ -369,11 +369,11 @@ export class Ducks {
 		return { kind, root, neck, head, jaw, tail, wings, legs, scarf, out: false, behind: 0, back: 0, pace: 0, alarm: 0, flap: 0, beat: 0, seed: Math.random() * 100, phase: Math.random() * 6, stroke: 1, turn: 0, gaze: 0, tipping: 0, tip: between(...TIP.every), call: 0, x: 0, z: 0 };
 	}
 
-	/** Feathers laid over a skin in rows, `apart` from one another, each row over the next : from one end's size to the other's */
+	/** Fine feathers laid close over a skin, `apart` from one another, their rows lost in one another (`loose` : how far, in rows) : from one end's size to the other's */
 	private fledge(
 		skin: Skin,
 		paint: Paint,
-		{ rows, from, to, apart, long, wide, lift, low, way = [0, 0, -1], clear }: { rows: number; from: number; to: number; apart: number; long: [number, number]; wide: [number, number]; lift: number; low: number; way?: [number, number, number]; clear?: Clear }
+		{ rows, from, to, loose = 0.7, apart, long, wide, lift, low, way = [0, 0, -1], clear }: { rows: number; from: number; to: number; loose?: number; apart: number; long: [number, number]; wide: [number, number]; lift: number; low: number; way?: [number, number, number]; clear?: Clear }
 	) {
 		for (let i = 0; i < rows; i++) {
 			const k = i / (rows - 1);
@@ -388,16 +388,16 @@ export class Ducks {
 			}
 			const many = Math.max(5, Math.round(round / apart));
 			for (let j = 0; j < many; j++) {
-				const turn = (j + (i % 2) * 0.5 + between(-0.16, 0.16)) / many;
+				const turn = (j + (i % 2) * 0.5 + between(-0.4, 0.4)) / many;
 				const angle = turn * Math.PI * 2;
 				// (none under it, in the water)
 				if (Math.sin(angle) < low) continue;
-				const at = t + between(-0.25, 0.25) * ((to - from) / rows);
+				const at = t + between(-loose, loose) * ((to - from) / rows);
 				const bone = skin(at, turn, _p, _n);
 				if (clear && Math.hypot(Math.abs(_p.x) - clear.side, _p.y - clear.y, _p.z - clear.z) < clear.far) continue;
 				_w.set(way[0] + between(-0.13, 0.13), way[1], way[2]);
 				const own = between(0.9, 1.12);
-				this.body.feather(_p, _n, _w, { long: (long[0] + (long[1] - long[0]) * k) * own, wide: (wide[0] + (wide[1] - wide[0]) * k) * own, lift: lift * between(0.7, 1.4) }, bone, paint(at, angle));
+				this.body.feather(_p, _n, _w, { long: (long[0] + (long[1] - long[0]) * k) * own, wide: (wide[0] + (wide[1] - wide[0]) * k) * own, lift: lift * between(0.7, 1.4), round: 0.13, fine: true }, bone, paint(at, angle));
 			}
 		}
 	}
@@ -440,23 +440,25 @@ export class Ducks {
 		const quill = smoothstep(0.1, 0.03, side).mul(smoothstep(0.95, 0.5, along));
 		const edge = smoothstep(0.5, 0.95, length(vec2(side.mul(0.93), along.mul(1.02).sub(0.1).max(0))));
 		// (covered by the one before, it is in its shade)
-		const open = mix(float(0.74), float(1.02), smoothstep(0.2, 0.7, along));
-		const hearted = mix(tint.mul(0.6), tint.mul(1.6).add(vec3(0.02, 0.013, 0.004)), edge.mul(0.8));
-		const vaned = mix(tint.mul(0.92), tint.mul(1.28), edge.mul(0.7)).add(tint.mul(quill.mul(0.2)));
+		const open = mix(float(0.88), float(1.02), smoothstep(0.1, 0.8, along));
+		// (a duck is mottled : here and there one with a dark heart)
+		const mottled = smoothstep(0.35, 0.85, sin(own.mul(61)).mul(0.5).add(0.5)).mul(float(1).sub(edge.mul(0.8)));
+		const hearted = mix(tint.mul(0.8), tint.mul(1.3).add(vec3(0.008, 0.005, 0.002)), edge.mul(0.7)).mul(mottled.mul(-0.42).add(1));
+		const vaned = mix(tint.mul(0.96), tint.mul(1.12), edge.mul(0.7)).add(tint.mul(quill.mul(0.08))).mul(mottled.mul(-0.2).add(1));
 		const wave = along.mul(44).add(sin(x.mul(4).add(own.mul(9))).mul(1.1)).toVar();
-		const barred = tint.mul(sin(wave).mul(float(1).sub(smoothstep(0.8, 2.4, fwidth(wave)))).mul(0.22).add(1)).mul(edge.mul(0.16).add(0.96));
+		const barred = tint.mul(sin(wave).mul(float(1).sub(smoothstep(0.8, 2.4, fwidth(wave)))).mul(0.22).add(1)).mul(edge.mul(0.06).add(0.98));
 		/** How squarely it faces the eye */
 		const facing = saturate(dot(normalize(cross(dFdx(positionWorld), dFdy(positionWorld))), normalize(cameraPosition.sub(positionWorld))).abs()) as Float;
-		const shimmer = mix(vec3(1.8, 0.7, 3), vec3(0.85, 1.35, 1), smoothstep(0.35, 0.85, facing.add(own.sub(0.5).mul(0.35))));
-		const vivid = smoothstep(0.02, 0.05, tint.g.sub(tint.r)).max(smoothstep(0.08, 0.2, tint.b.sub(tint.r)).mul(0.6));
-		const sleek = mix(tint, tint.mul(shimmer).mul(1.3), vivid).mul(edge.mul(0.45).add(0.85));
+		const shimmer = mix(vec3(1.25, 0.82, 1.55), vec3(0.95, 1.25, 1), smoothstep(0.2, 0.9, facing.add(own.sub(0.5).mul(0.12))));
+		const vivid = smoothstep(0.02, 0.05, tint.g.sub(tint.r)).max(smoothstep(0.05, 0.1, tint.b.sub(tint.r)).mul(0.22));
+		const sleek = mix(tint, tint.mul(shimmer).mul(1.15), vivid).mul(edge.mul(0.12).add(0.95));
 		const vane = sleek
 			.mul(isSleek)
 			.add(barred.mul(isBarred))
 			.add(hearted.mul(isScaled))
 			.add(vaned.mul(isLong))
 			.mul(barbs.mul(0.09).add(1))
-			.mul(own.sub(0.5).mul(0.2).add(1))
+			.mul(own.sub(0.5).mul(0.14).add(1))
 			.mul(open);
 		// (down : its roots deep in shade, its tips light)
 		const downy = tint.mul(mix(float(0.82), float(1.3), along)).mul(own.sub(0.5).mul(0.2).add(1));

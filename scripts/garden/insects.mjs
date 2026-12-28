@@ -12,8 +12,9 @@
  * Usage : node scripts/garden/insects.mjs [--preview out.png]
  */
 
-import { sharp, OUT, hash2, smooth, clamp, mix, smoothstep, PREVIEW, hex, RADIANS } from './lib.mjs';
-const SIZE = 2048;
+import { sharp, OUT, hash2, smooth, clamp, mix, smoothstep, PREVIEW, hex } from './lib.mjs';
+// (a preview at half size : four times as fast)
+const SIZE = PREVIEW ? 1024 : 2048;
 const CELL = SIZE / 4;
 const noise = (x, y, seed) => {
 	const ix = Math.floor(x);
@@ -48,226 +49,380 @@ const PIXEL = 2.5 / CELL;
 
 // ---- Wings ----
 
-/** A wing's reach by the angle around its root (degrees : 0 straight out from the body, 90 ahead), 0 outside it */
-const outline = (points) => (degrees) => {
-	if (degrees <= points[0][0] || degrees >= points[points.length - 1][0]) return 0;
-	for (let i = 0; i < points.length - 1; i++) {
-		if (degrees <= points[i + 1][0]) return mix(points[i][1], points[i + 1][1], smooth((degrees - points[i][0]) / (points[i + 1][0] - points[i][0])));
+const PATH_STEPS = 10;
+/** A smooth line through its points (`closed` : back to the first) ; each of its points told where it lies between them */
+const curve = (points, closed = false) => {
+	const at = (i) => points[closed ? (i + points.length) % points.length : clamp(i, 0, points.length - 1)];
+	const line = [];
+	const spans = closed ? points.length : points.length - 1;
+	for (let i = 0; i < spans; i++) {
+		const [p, q, r, s] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
+		for (let k = 0; k < PATH_STEPS; k++) {
+			const t = k / PATH_STEPS;
+			const by = (n) =>
+				0.5 * (2 * q[n] + (r[n] - p[n]) * t + (2 * p[n] - 5 * q[n] + 4 * r[n] - s[n]) * t * t + (3 * q[n] - p[n] - 3 * r[n] + s[n]) * t ** 3);
+			line.push([by(0), by(1), i + t]);
+		}
 	}
-	return 0;
+	line.push(closed ? [points[0][0], points[0][1], points.length] : [...points[points.length - 1], points.length - 1]);
+	return line;
 };
-/** A spot : 1 inside it, around a point of the wing given by its angle and its distance from the root */
-const spot = (w, degrees, reach, radius, soft = 0.012) =>
-	smoothstep(radius + soft, radius - soft, Math.hypot(w.x - Math.cos(degrees * RADIANS) * reach, w.y - Math.sin(degrees * RADIANS) * reach));
+/** The nearest point of a line : how far, and where along it */
+const nearest = (line, x, y, from = -1, to = 1e3) => {
+	let best = 9;
+	let where = from;
+	for (let i = 0; i < line.length - 1; i++) {
+		const [ax, ay, a] = line[i];
+		const [bx, by, b] = line[i + 1];
+		if (b < from || a > to) continue;
+		const [dx, dy] = [bx - ax, by - ay];
+		const t = clamp(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1));
+		const d = Math.hypot(x - ax - dx * t, y - ay - dy * t);
+		if (d < best) [best, where] = [d, a + (b - a) * t];
+	}
+	return [best, where];
+};
+const within = (line, x, y) => {
+	let odd = false;
+	for (let i = 0; i < line.length - 1; i++) {
+		const [ax, ay] = line[i];
+		const [bx, by] = line[i + 1];
+		if (ay > y !== by > y && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) odd = !odd;
+	}
+	return odd;
+};
+/** A round mark : 1 inside it, soft at its edge ; `flat` : how much wider than high */
+const spot = (w, x, y, radius, soft = 0.012, flat = 1) => smoothstep(radius + soft, radius - soft, Math.hypot((w.x - x) / flat, w.y - y) + (w.dust - 0.5) * radius * 0.3);
+
+/**
+ * A wing, its root at 0, 0 (x out from the body, y ahead) : its outline through `points`, from the root along its leading
+ * edge ; `outer` : from which of them to which its outer margin goes. Its veins, as a butterfly's : a long cell from the
+ * root (its two corners), others from the cell to the margin, one or two along the body
+ */
+const wing = ({ points, outer, cell: [front, rear], scallop = 0, waves = 7 }) => {
+	const line = curve(points, true);
+	const [tip, corner] = outer;
+	const on = (s) => {
+		const at = tip + (corner - tip) * s;
+		const k = clamp(Math.round(at * PATH_STEPS), 0, line.length - 1);
+		return line[k];
+	};
+	const bent = (a, b, by) => curve([a, [(a[0] + b[0]) / 2 - (b[1] - a[1]) * by, (a[1] + b[1]) / 2 + (b[0] - a[0]) * by], b]);
+	const root = [0.02, points[0][1]];
+	const veins = [bent(root, front, 0.05), bent(root, rear, -0.06), bent(front, rear, 0)];
+	const count = 7;
+	for (let i = 0; i < count; i++) {
+		const s = (i + 0.5) / count;
+		const start = [mix(front[0], rear[0], s), mix(front[1], rear[1], s)];
+		// (the last ones leave the cell's rear side, before its end)
+		const back = clamp((s - 0.62) / 0.38) * 0.5;
+		veins.push(bent([mix(start[0], rear[0] * 0.5, back), mix(start[1], rear[1] * 0.5, back)], on(s), 0.04 * (0.5 - s)));
+	}
+	const spread = [0, 1].flatMap((n) => [Math.min(...line.map((p) => p[n])), Math.max(...line.map((p) => p[n]))]);
+	return { line, outer, scallop, waves, veins, spread };
+};
+
+/** Where a point is in a wing, or null out of it : its margin's distance and place, its veins, how far out it lies */
+const inWing = (shape, x, y, seed) => {
+	const [left, right, low, high] = shape.spread;
+	const away = Math.max(left - x, x - right, low - y, y - high);
+	if (away > 0.12) return { inside: -away };
+	const [d, near] = nearest(shape.line, x, y);
+	const [tip, corner] = shape.outer;
+	const [margin, at] = nearest(shape.line, x, y, tip, corner);
+	const along = clamp((at - tip) / (corner - tip));
+	const notch = shape.scallop * (0.5 - 0.5 * Math.cos(along * shape.waves * Math.PI * 2)) * smoothstep(0.1, 0, margin);
+	const inside = (within(shape.line, x, y) ? d : -d) - (near >= tip && near <= corner ? notch : 0);
+	if (inside < -PIXEL * 2) return { inside };
+	let vein = 9;
+	for (const line of shape.veins) vein = Math.min(vein, nearest(line, x, y)[0]);
+	const rho = Math.hypot(x, y);
+	return { x, y, inside, margin: Math.max(margin - notch, 0), along, vein, rho, dust: fbm(x * 9, y * 9, seed) };
+};
 
 /**
  * The right pair of wings at a point of its cell (x 0..1.25 from the body out, y -1.25..1.25, ahead up) : the fore
- * wing over the hind one, each its outline ; painted by `look` from where the point is in its wing
+ * wing over the hind one, its shade on it ; painted by `look`
  */
 function wings(spec, seed, x, y) {
-	const rho = Math.hypot(x, y);
-	const degrees = Math.atan2(y, x) / RADIANS;
-	const scallop = (count) => 1 - (spec.scallop ?? 0) * Math.abs(Math.sin(degrees * RADIANS * count)) ** 0.7;
-	const foreReach = spec.fore(degrees) * scallop(13);
-	const hindReach = spec.hind(degrees) * scallop(11);
-	const foreIn = foreReach - rho;
-	const hindIn = hindReach - rho;
-	const fore = foreIn > 0;
-	const reach = fore ? foreReach : hindReach;
-	const inside = fore ? foreIn : hindIn;
-	const alpha = smoothstep(0, PIXEL * 2, Math.max(foreIn, hindIn));
+	const fore = inWing(spec.fore, x, y, seed);
+	const over = smoothstep(-PIXEL, PIXEL, fore.inside);
+	const hind = over < 1 ? inWing(spec.hind, x, y, seed + 9) : { inside: -1 };
+	const alpha = Math.max(over, smoothstep(-PIXEL, PIXEL, hind.inside));
 	if (alpha <= 0) return [0, 0, 0, 0];
-	const vein = smoothstep(0.86, 1, Math.cos(degrees * RADIANS * (fore ? 30 : 24))) * smoothstep(0.1, 0.4, rho / reach) * smoothstep(0, 0.06, inside);
-	const dust = fbm(x * 9, y * 9, seed);
-	const color = spec.look({ x, y, rho, degrees, fore, reach, inside, rel: rho / Math.max(reach, 1e-3), vein, dust });
-	// (the hind wing lies under the fore one : a little shade along its edge)
-	const shade = !fore && foreIn > -0.07 ? mix(0.8, 1, smoothstep(0, -0.07, foreIn)) : 1;
-	// (scales : a fine grain)
-	const grain = 0.94 + noise(x * 90, y * 90, seed + 5) * 0.1;
-	return [...color.map((v) => clamp(v * shade * grain)), alpha];
+	const paint = (w, isFore) => {
+		let c = spec.look({ ...w, fore: isFore });
+		// (its scales in rows across it, finer than the eye tells ; ribs standing a little, lit on one side)
+		const angle = Math.atan2(w.y, w.x);
+		const rows = noise(w.rho * 120, angle * 70, seed + 5) * 0.16 + noise(angle * 110, w.rho * 9, seed + 6) * 0.16;
+		const rib = smoothstep(0.012, 0.003, w.vein);
+		const slope = smoothstep(0.03, 0.008, w.vein) * (1 - rib);
+		c = mix3(c, spec.vein ?? c.map((v) => v * 0.45), rib * (spec.ribs ?? 0.55) * smoothstep(0.02, 0.12, w.rho));
+		// (long hairs at its root ; a fringe along its margin)
+		const hairs = smoothstep(0.34, 0.04, w.rho + (noise(angle * 40, w.rho * 7, seed + 8) - 0.5) * 0.2);
+		c = mix3(c, spec.hair, hairs * 0.75 * (0.7 + noise(angle * 60, w.rho * 12, seed + 11) * 0.5));
+		c = mix3(c, mix3(spec.fringe, c, 0.35 + 0.4 * Math.round(noise(w.along * 46, 1, seed + 12))), smoothstep(0.016, 0.006, w.margin) * 0.8);
+		// (each cell between two ribs swells a little)
+		return c.map((v) => v * (0.8 + rows) * (1 - slope * 0.14) * mix(0.86, 1.08, smoothstep(0, 0.05, w.vein)) * mix(0.78, 1, smoothstep(0, 0.06, w.inside)));
+	};
+	let color = hind.inside > -PIXEL ? paint(hind, false) : null;
+	if (color && fore.inside > -0.2) color = color.map((v) => v * mix(0.5, 1, smoothstep(0, 0.09, -fore.inside)));
+	if (over > 0) color = color ? mix3(color, paint(fore, true), over) : paint(fore, true);
+	return [...color.map((v) => clamp(v)), alpha];
 }
 
 const WINGS = {
-	// Brimstone : lemon, its fore wing hooked at its tip, a point on its hind wing, an orange dot on each
+	// Brimstone : lemon, green beneath it, its fore wing hooked at its tip, a point on its hind wing, an orange dot on each
 	brimstone: {
-		fore: outline([[-4, 0], [0, 0.72], [12, 0.86], [28, 1.0], [39, 1.2], [43, 1.06], [48, 0.9], [52, 0]]),
-		hind: outline([[-86, 0], [-78, 0.5], [-62, 0.78], [-47, 0.9], [-40, 0.99], [-33, 0.9], [-15, 0.84], [4, 0.72], [12, 0.5], [16, 0]]),
+		fore: wing({
+			points: [[0, 0.03], [0.24, 0.3], [0.5, 0.55], [0.74, 0.74], [0.97, 0.82], [0.93, 0.64], [0.86, 0.44], [0.8, 0.22], [0.68, 0.06], [0.36, -0.02]],
+			outer: [4, 8],
+			cell: [[0.52, 0.42], [0.42, 0.14]]
+		}),
+		hind: wing({
+			points: [[0, 0.02], [0.32, 0.12], [0.62, 0.1], [0.78, -0.06], [0.8, -0.28], [0.8, -0.5], [0.58, -0.64], [0.38, -0.78], [0.18, -0.74], [0.05, -0.42]],
+			outer: [3, 8],
+			cell: [[0.44, -0.12], [0.26, -0.36]]
+		}),
+		hair: hex('#d8d6a8'),
+		fringe: hex('#a8683a'),
+		ribs: 0.28,
 		look: (w) => {
-			let c = mix3(hex('#e3df3e'), hex('#d5e05a'), w.fore ? w.dust * 0.5 : 0.5 + w.dust * 0.5);
-			c = mix3(c, hex('#c5d34a'), smoothstep(0.4, 0.05, w.rel) * 0.6);
-			c = mix3(c, hex('#f3ee7a'), smoothstep(0.5, 0.95, w.rel) * 0.35);
-			c = mix3(c, hex('#e07a1c'), w.fore ? spot(w, 27, 0.55, 0.032) : spot(w, -38, 0.5, 0.03));
-			c = mix3(c, hex('#9a8a3a'), smoothstep(0.02, 0.0, w.inside) * 0.5);
-			return mix3(c, hex('#f4f0a0'), w.vein * 0.3);
+			let c = mix3(hex('#d9c81e'), hex('#c3c62c'), w.fore ? w.dust * 0.7 : 0.4 + w.dust * 0.6);
+			c = mix3(c, hex('#a9b434'), smoothstep(0.55, 0.1, w.rho) * 0.6);
+			c = mix3(c, hex('#e9da4a'), smoothstep(0.32, 0.05, w.margin) * 0.45);
+			c = mix3(c, hex('#d2661a'), w.fore ? spot(w, 0.5, 0.3, 0.03) : spot(w, 0.4, -0.24, 0.034));
+			return c;
 		}
 	},
-	// Blue morpho : a metallic blue, lighter in bands as the light slides, a black border with white dots
+	// Blue morpho : a metallic blue, darker at its root, a black border with white dots
 	morpho: {
-		scallop: 0.02,
-		fore: outline([[-6, 0], [-2, 0.8], [10, 0.98], [25, 1.1], [38, 1.24], [44, 1.16], [50, 0.9], [54, 0]]),
-		hind: outline([[-88, 0], [-80, 0.55], [-65, 0.84], [-45, 0.98], [-25, 0.98], [-8, 0.9], [6, 0.74], [14, 0.5], [18, 0]]),
+		fore: wing({
+			points: [[0, 0.03], [0.24, 0.32], [0.52, 0.6], [0.8, 0.8], [0.98, 0.8], [0.99, 0.62], [0.92, 0.42], [0.88, 0.22], [0.76, 0.05], [0.38, -0.02]],
+			outer: [3.6, 8],
+			cell: [[0.5, 0.44], [0.4, 0.14]],
+			scallop: 0.012
+		}),
+		hind: wing({
+			points: [[0, 0.02], [0.34, 0.13], [0.68, 0.1], [0.86, -0.08], [0.88, -0.32], [0.76, -0.56], [0.56, -0.76], [0.34, -0.88], [0.14, -0.8], [0.03, -0.42]],
+			outer: [3, 8.4],
+			cell: [[0.46, -0.12], [0.28, -0.38]],
+			scallop: 0.022
+		}),
+		hair: hex('#1c2a4e'),
+		fringe: hex('#c9ccd4'),
+		vein: hex('#08143c'),
+		ribs: 0.6,
 		look: (w) => {
-			let c = mix3(hex('#0f3fd2'), hex('#1e8dff'), smoothstep(0.1, 0.7, w.rel + (w.dust - 0.5) * 0.2));
-			c = mix3(c, hex('#58c0ff'), smoothstep(0.5, 1, Math.cos(w.degrees * RADIANS * 5 + w.rel * 3)) * 0.45 * smoothstep(0.2, 0.6, w.rel));
-			c = mix3(c, hex('#0a2a8a'), smoothstep(0.3, 0.02, w.rel) * 0.6);
-			const border = 0.1 + (w.fore ? 0.12 * smoothstep(22, 44, w.degrees) : 0.02);
-			const edge = smoothstep(border + 0.03, border - 0.02, w.inside + (w.dust - 0.5) * 0.03);
-			c = mix3(c, hex('#0b0b16'), edge);
-			// (white dots in the border, toward the tip of the fore wing and along the hind one)
-			const along = w.degrees * (w.fore ? 0.19 : 0.13);
-			const dot = smoothstep(0.3, 0.12, Math.hypot((along - Math.round(along)) * 1.6, (w.inside - border * 0.42) / 0.05));
-			c = mix3(c, hex('#f2f4fa'), dot * edge * (w.fore ? smoothstep(8, 22, w.degrees) : 0.8));
-			return mix3(c, hex('#0a1a5a'), w.vein * 0.4 * (1 - edge));
+			// (its shine lies in broad soft bands, never one flat blue)
+			const shine = 0.5 + 0.5 * Math.sin(w.rho * 7 + w.x * 3 - w.y * 4 + w.dust * 1.6);
+			let c = mix3(hex('#0b3fae'), hex('#1b7fe0'), smoothstep(0.1, 0.7, w.rho));
+			c = mix3(c, hex('#4fb4f0'), shine * 0.5 * smoothstep(0.25, 0.6, w.rho));
+			c = mix3(c, hex('#071a4c'), smoothstep(0.42, 0.06, w.rho) * 0.75);
+			const wide = w.fore ? 0.1 + 0.14 * smoothstep(0.45, 0, w.along) : 0.09;
+			const edge = smoothstep(wide + 0.035, wide - 0.015, w.margin + (w.dust - 0.5) * 0.05 - smoothstep(0.03, 0, w.vein) * 0.03);
+			c = mix3(c, hex('#0a0a12'), edge);
+			const row = w.along * 7;
+			const across = Math.abs(row - Math.floor(row) - 0.5);
+			c = mix3(c, hex('#e8ebf2'), smoothstep(0.17, 0.08, Math.hypot(across, (w.margin - 0.042) * 7)) * edge * 0.95);
+			if (w.fore) c = mix3(c, hex('#e8ebf2'), smoothstep(0.16, 0.07, Math.hypot(across, (w.margin - 0.13) * 6)) * edge * smoothstep(0.4, 0.2, w.along));
+			return c;
 		}
 	},
-	// Peacock : rust red, a great eye at the tip of each wing, dark scalloped borders, bars on its leading edge
+	// Peacock : rust red, a great eye at the tip of each wing, smoky borders, black and cream bars on its leading edge
 	peacock: {
-		scallop: 0.035,
-		fore: outline([[-5, 0], [0, 0.74], [12, 0.86], [28, 0.98], [40, 1.16], [46, 1.04], [51, 0.84], [55, 0]]),
-		hind: outline([[-86, 0], [-76, 0.52], [-60, 0.8], [-42, 0.9], [-24, 0.9], [-8, 0.84], [6, 0.7], [13, 0.48], [17, 0]]),
+		fore: wing({
+			points: [[0, 0.03], [0.22, 0.29], [0.5, 0.55], [0.76, 0.75], [0.94, 0.79], [0.97, 0.66], [0.86, 0.48], [0.85, 0.3], [0.84, 0.16], [0.7, 0.03], [0.34, -0.03]],
+			outer: [4, 9],
+			cell: [[0.5, 0.42], [0.4, 0.13]],
+			scallop: 0.016
+		}),
+		hind: wing({
+			points: [[0, 0.02], [0.34, 0.12], [0.66, 0.08], [0.8, -0.06], [0.82, -0.26], [0.82, -0.46], [0.64, -0.6], [0.46, -0.76], [0.22, -0.8], [0.08, -0.62], [0.03, -0.3]],
+			outer: [3, 8],
+			cell: [[0.42, -0.1], [0.26, -0.34]],
+			scallop: 0.026
+		}),
+		hair: hex('#6a4630'),
+		fringe: hex('#2a1c16'),
+		vein: hex('#4a140e'),
+		ribs: 0.5,
 		look: (w) => {
-			let c = mix3(hex('#a8301c'), hex('#8e2618'), w.dust);
-			c = mix3(c, hex('#5a1c14'), smoothstep(0.35, 0.05, w.rel) * 0.7);
-			c = mix3(c, hex('#3a2a26'), smoothstep(0.11, 0.06, w.inside + (w.dust - 0.5) * 0.03));
+			let c = mix3(hex('#9c2f16'), hex('#7c1f12'), w.dust);
+			c = mix3(c, hex('#b8481e'), smoothstep(0.2, 0.5, w.rho) * (1 - w.dust) * 0.5);
+			c = mix3(c, hex('#3c2c26'), smoothstep(0.12, 0.05, w.margin + (w.dust - 0.5) * 0.06) * 0.92);
 			if (w.fore) {
-				// (bars on the leading edge : black, cream, black)
-				const lead = smoothstep(36, 44, w.degrees);
-				c = mix3(c, hex('#141014'), lead * smoothstep(0.3, 0.36, w.rel) * smoothstep(0.52, 0.46, w.rel));
-				c = mix3(c, hex('#e6c878'), lead * smoothstep(0.5, 0.54, w.rel) * smoothstep(0.64, 0.6, w.rel));
-				// Its eye : a cream ring, a violet and blue crescent, a dark heart
-				c = mix3(c, hex('#e9d08a'), spot(w, 37, 0.9, 0.2));
-				c = mix3(c, hex('#1c1420'), spot(w, 37.5, 0.91, 0.155));
-				c = mix3(c, hex('#8f9cf0'), spot(w, 34, 0.95, 0.11) * (1 - spot(w, 40, 0.84, 0.1)));
-				c = mix3(c, hex('#7a2a24'), spot(w, 39.5, 0.86, 0.07));
+				const lead = smoothstep(0.1, 0.06, w.y < w.x * 0.7 ? 1 : Math.abs(w.y - w.x * 1.02 - 0.05));
+				c = mix3(c, hex('#120c0c'), lead * smoothstep(0.34, 0.37, w.rho) * smoothstep(0.56, 0.52, w.rho));
+				c = mix3(c, hex('#d8b46a'), lead * smoothstep(0.54, 0.58, w.rho) * smoothstep(0.74, 0.7, w.rho));
+				c = mix3(c, hex('#120c0c'), lead * smoothstep(0.71, 0.75, w.rho) * smoothstep(0.92, 0.86, w.rho));
+				// Its eye : a cream crescent outside, a smoky violet heart, blue scales round it
+				c = mix3(c, hex('#dcc07c'), spot(w, 0.79, 0.62, 0.165, 0.014));
+				c = mix3(c, hex('#1a1016'), spot(w, 0.795, 0.625, 0.128, 0.02));
+				c = mix3(c, hex('#6c7cc4'), spot(w, 0.84, 0.61, 0.085, 0.03) * (0.45 + noise(w.x * 90, w.y * 90, 3) * 0.6));
+				c = mix3(c, hex('#6a1f18'), spot(w, 0.755, 0.64, 0.07, 0.025));
+				for (const [x, y] of [[0.76, 0.38], [0.74, 0.25]]) c = mix3(c, hex('#d8d2de'), spot(w, x, y, 0.016, 0.008));
 			} else {
-				c = mix3(c, hex('#d9c9a0'), spot(w, -27, 0.64, 0.155));
-				c = mix3(c, hex('#141018'), spot(w, -27, 0.64, 0.125));
-				c = mix3(c, hex('#8aa0f0'), spot(w, -24, 0.66, 0.05) + spot(w, -31, 0.61, 0.04));
+				c = mix3(c, hex('#4a3a34'), smoothstep(0.42, 0.18, w.rho) * 0.5);
+				c = mix3(c, hex('#b8a486'), spot(w, 0.6, -0.27, 0.165, 0.016));
+				c = mix3(c, hex('#120c12'), spot(w, 0.6, -0.27, 0.13, 0.018));
+				c = mix3(c, hex('#6f86d8'), clamp(spot(w, 0.62, -0.22, 0.055, 0.024) + spot(w, 0.59, -0.33, 0.045, 0.022)) * (0.55 + noise(w.x * 90, w.y * 90, 4) * 0.5));
 			}
-			return mix3(c, hex('#5a2018'), w.vein * 0.3);
+			return c;
 		}
 	},
-	// Comma : bright orange, its wings deeply jagged, dark brown spots and borders
+	// Comma : a tawny orange, its margins ragged, dark brown spots and borders
 	comma: {
-		scallop: 0.03,
-		fore: outline([[-6, 0], [-2, 0.7], [6, 0.8], [14, 0.68], [24, 0.96], [32, 0.84], [40, 1.16], [46, 1.0], [51, 0.84], [55, 0]]),
-		hind: outline([[-88, 0], [-80, 0.5], [-68, 0.72], [-58, 0.64], [-48, 0.96], [-40, 0.72], [-28, 0.84], [-16, 0.72], [-4, 0.8], [6, 0.68], [13, 0.46], [17, 0]]),
+		fore: wing({
+			points: [[0, 0.03], [0.22, 0.28], [0.5, 0.54], [0.74, 0.72], [0.88, 0.74], [0.91, 0.61], [0.82, 0.49], [0.77, 0.36], [0.82, 0.24], [0.78, 0.11], [0.62, 0.02], [0.32, -0.03]],
+			outer: [4, 10],
+			cell: [[0.48, 0.41], [0.38, 0.13]],
+			scallop: 0.022,
+			waves: 6
+		}),
+		hind: wing({
+			points: [[0, 0.02], [0.32, 0.12], [0.62, 0.08], [0.78, -0.04], [0.74, -0.18], [0.72, -0.3], [0.8, -0.46], [0.7, -0.52], [0.56, -0.54], [0.5, -0.7], [0.32, -0.74], [0.12, -0.66], [0.03, -0.32]],
+			outer: [3, 10],
+			cell: [[0.4, -0.1], [0.25, -0.32]],
+			scallop: 0.026,
+			waves: 7
+		}),
+		hair: hex('#8a5a2c'),
+		fringe: hex('#c8a878'),
+		vein: hex('#7a3c12'),
+		ribs: 0.5,
 		look: (w) => {
-			let c = mix3(hex('#f08a1e'), hex('#e56e14'), w.dust);
-			c = mix3(c, hex('#f6aa3a'), smoothstep(0.45, 0.1, w.rel) * 0.5);
-			const brown = hex('#3c2414');
+			let c = mix3(hex('#d8701a'), hex('#b9500e'), w.dust);
+			c = mix3(c, hex('#e2923a'), smoothstep(0.4, 0.1, Math.abs(w.margin - 0.26)) * 0.45);
+			c = mix3(c, hex('#8a4a1c'), smoothstep(0.4, 0.1, w.rho) * (w.fore ? 0.35 : 0.65));
 			const spots = w.fore
-				? spot(w, 30, 0.44, 0.06) + spot(w, 20, 0.6, 0.055) + spot(w, 36, 0.66, 0.06) + spot(w, 9, 0.56, 0.05) + spot(w, 45, 0.5, 0.05) + spot(w, 46, 0.76, 0.055)
-				: spot(w, -30, 0.38, 0.06) + spot(w, -47, 0.5, 0.055) + spot(w, -14, 0.44, 0.05);
-			c = mix3(c, brown, clamp(spots));
-			// Its border : dark, a row of pale lunules inside it
-			const edge = smoothstep(0.17, 0.05, w.inside + (w.dust - 0.5) * 0.05);
-			c = mix3(c, hex('#6a3a18'), edge * 0.9);
-			const along = w.degrees * 0.14;
-			c = mix3(c, hex('#f2b04a'), smoothstep(0.4, 0.15, Math.hypot((along - Math.round(along)) * 1.5, (w.inside - 0.1) / 0.035)) * edge * 0.8);
-			if (!w.fore) c = mix3(c, hex('#5a3418'), smoothstep(0.5, 0.95, w.rel) * 0.45);
-			return mix3(c, hex('#8a4a14'), w.vein * 0.35);
+				? [[0.36, 0.33, 0.045], [0.55, 0.5, 0.065], [0.5, 0.26, 0.04], [0.6, 0.14, 0.045], [0.4, 0.1, 0.042], [0.68, 0.6, 0.05]]
+				: [[0.36, -0.04, 0.045], [0.5, -0.2, 0.05], [0.34, -0.3, 0.045]];
+			for (const [x, y, r] of spots) c = mix3(c, hex('#2e1a10'), spot(w, x, y, r, 0.016, 1.15) * 0.94);
+			c = mix3(c, hex('#5a2f16'), smoothstep(0.14, 0.03, w.margin + (w.dust - 0.5) * 0.08) * 0.92);
+			const row = w.along * 6;
+			c = mix3(c, hex('#dc9a48'), smoothstep(0.3, 0.14, Math.hypot(row - Math.floor(row) - 0.5, (w.margin - 0.115) * 9)) * 0.75);
+			return c;
 		}
 	},
 	// Camberwell beauty : a deep velvet maroon, a cream border flecked with dark, a row of blue spots inside it
 	morio: {
-		scallop: 0.035,
-		fore: outline([[-5, 0], [0, 0.74], [12, 0.86], [26, 0.98], [38, 1.16], [44, 1.08], [50, 0.86], [55, 0]]),
-		hind: outline([[-86, 0], [-76, 0.52], [-60, 0.82], [-42, 0.92], [-24, 0.92], [-8, 0.86], [6, 0.7], [13, 0.48], [17, 0]]),
+		fore: wing({
+			points: [[0, 0.03], [0.23, 0.3], [0.52, 0.57], [0.78, 0.76], [0.96, 0.79], [0.97, 0.66], [0.88, 0.48], [0.87, 0.3], [0.85, 0.15], [0.7, 0.03], [0.34, -0.03]],
+			outer: [4, 9],
+			cell: [[0.5, 0.43], [0.4, 0.13]],
+			scallop: 0.018
+		}),
+		hind: wing({
+			points: [[0, 0.02], [0.34, 0.12], [0.68, 0.08], [0.84, -0.06], [0.85, -0.28], [0.84, -0.48], [0.66, -0.62], [0.46, -0.8], [0.22, -0.84], [0.08, -0.64], [0.03, -0.3]],
+			outer: [3, 8.4],
+			cell: [[0.43, -0.1], [0.26, -0.35]],
+			scallop: 0.026
+		}),
+		hair: hex('#4a2a22'),
+		fringe: hex('#8a7a58'),
+		vein: hex('#180a0a'),
+		ribs: 0.5,
 		look: (w) => {
-			let c = mix3(hex('#4a1d1e'), hex('#3a1517'), w.dust);
-			c = mix3(c, hex('#2a1214'), smoothstep(0.35, 0.05, w.rel) * 0.6);
-			c = mix3(c, hex('#5e2a24'), smoothstep(0.4, 0.75, w.rel) * 0.3 * (1 - w.dust));
-			const wobble = (w.dust - 0.5) * 0.025;
-			// (along its outer edge only, not by the body where the wing narrows)
-			const outer = smoothstep(0.3, 0.5, w.rel);
-			// A black band, its blue spots, then the cream border
-			const band = smoothstep(0.26, 0.22, w.inside + wobble) * outer;
-			c = mix3(c, hex('#140d0e'), band);
-			const along = w.degrees * (w.fore ? 0.2 : 0.15);
-			const blue = smoothstep(0.4, 0.22, Math.hypot(along - Math.round(along), (w.inside - 0.19) / 0.05));
-			c = mix3(c, hex('#5a7ee0'), blue * band * (w.fore ? smoothstep(4, 16, w.degrees) * smoothstep(48, 40, w.degrees) : 1));
-			const border = smoothstep(0.14, 0.12, w.inside + wobble) * outer;
-			const flecks = smoothstep(0.74, 0.84, noise(w.x * 120, w.y * 120, 13)) * 0.55;
-			c = mix3(c, mix3(hex('#efe2b0'), hex('#6a5038'), flecks), border);
-			c = mix3(c, hex('#d8c48e'), smoothstep(0.02, 0, w.inside) * 0.5);
-			// (two pale marks on the fore wing's leading edge)
-			if (w.fore) c = mix3(c, hex('#e6d6a4'), (spot(w, 41.5, 0.62, 0.035) + spot(w, 41, 0.8, 0.03)) * (1 - border));
-			return mix3(c, hex('#24100f'), w.vein * 0.3 * (1 - border));
+			let c = mix3(hex('#4a1518'), hex('#2e0c10'), w.dust);
+			c = mix3(c, hex('#662420'), smoothstep(0.3, 0.6, w.rho) * 0.45 * (1 - w.dust));
+			const uneven = (w.dust - 0.5) * 0.05;
+			c = mix3(c, hex('#0e0809'), smoothstep(0.23, 0.19, w.margin + uneven));
+			const row = w.along * 8;
+			c = mix3(c, hex('#4f74d6'), smoothstep(0.34, 0.16, Math.hypot(row - Math.floor(row) - 0.5, (w.margin - 0.155) * 9)) * smoothstep(0.02, 0.08, w.along));
+			const border = smoothstep(0.115, 0.1, w.margin + uneven);
+			const flecks = smoothstep(0.55, 0.8, noise(w.x * 70, w.y * 70, 13)) * 0.6;
+			c = mix3(c, mix3(hex('#dccb92'), hex('#6e5838'), flecks), border);
+			if (w.fore) for (const [x, y, r] of [[0.56, 0.56, 0.036], [0.75, 0.69, 0.034]]) c = mix3(c, hex('#d8c690'), spot(w, x, y, r, 0.014, 1.3) * (1 - border));
+			return c;
 		}
 	},
-	// A pale moth : fawn and grey, waved bands across its fore wing, a paler hind one
+	// A pale moth : fawn and grey, waved lines across its fore wing, a paler hind one
 	moth: {
-		fore: outline([[-32, 0], [-26, 0.7], [-8, 0.9], [10, 1.0], [27, 1.14], [35, 1.0], [41, 0.7], [45, 0]]),
-		hind: outline([[-86, 0], [-76, 0.5], [-60, 0.74], [-42, 0.8], [-27, 0.72], [-21, 0]]),
+		fore: wing({
+			points: [[0, 0.05], [0.24, 0.22], [0.54, 0.4], [0.86, 0.54], [1.04, 0.52], [1.02, 0.36], [0.94, 0.14], [0.8, -0.06], [0.6, -0.16], [0.26, -0.1]],
+			outer: [4, 8],
+			cell: [[0.54, 0.28], [0.44, 0.02]]
+		}),
+		hind: wing({
+			points: [[0, 0], [0.32, -0.02], [0.6, -0.08], [0.72, -0.24], [0.68, -0.44], [0.52, -0.62], [0.32, -0.7], [0.14, -0.6], [0.03, -0.28]],
+			outer: [2.6, 7],
+			cell: [[0.36, -0.18], [0.24, -0.34]]
+		}),
+		hair: hex('#b8a688'),
+		fringe: hex('#8a7858'),
+		vein: hex('#7a684c'),
+		ribs: 0.35,
 		look: (w) => {
-			if (!w.fore) return mix3(mix3(hex('#d9cdb4'), hex('#b9a98a'), smoothstep(0.5, 1, w.rel)), hex('#8f7f64'), w.vein * 0.3);
-			const bands = 0.5 + 0.5 * Math.sin(w.rel * 17 + fbm(w.x * 5, w.y * 5, 3) * 5);
-			let c = mix3(hex('#cfc3aa'), hex('#8a7a5e'), smoothstep(0.35, 0.8, bands) * 0.75 + w.dust * 0.25);
-			c = mix3(c, hex('#5a4c3a'), smoothstep(0.86, 0.98, bands) * 0.7);
-			c = mix3(c, hex('#efe6d2'), spot(w, 12, 0.62, 0.06) * 0.9);
-			c = mix3(c, hex('#4f4334'), spot(w, 12, 0.62, 0.025));
-			c = mix3(c, hex('#6f6250'), smoothstep(0.04, 0, w.inside) * 0.6);
-			return mix3(c, hex('#6f6250'), w.vein * 0.25);
+			if (!w.fore) return mix3(mix3(hex('#c4b494'), hex('#a08c6a'), smoothstep(0.4, 0.05, w.margin)), hex('#7a6648'), smoothstep(0.02, 0.008, Math.abs(w.margin - 0.17)) * 0.5);
+			let c = mix3(hex('#b8a684'), hex('#8c7858'), w.dust * 0.8);
+			// (two dark lines, zigzag, a pale one beside each ; a shaded band between them)
+			const wave = Math.abs(((w.along * 9) % 1) - 0.5) * 0.05 + (w.dust - 0.5) * 0.05;
+			const band = w.margin + wave;
+			c = mix3(c, hex('#6e5a40'), smoothstep(0.24, 0.3, band) * smoothstep(0.56, 0.48, band) * 0.55);
+			for (const at of [0.24, 0.56]) {
+				c = mix3(c, hex('#382a1c'), smoothstep(0.022, 0.008, Math.abs(band - at)) * 0.85);
+				c = mix3(c, hex('#dccfb2'), smoothstep(0.02, 0.008, Math.abs(band - at + 0.03)) * 0.6);
+			}
+			c = mix3(c, hex('#d8caa8'), spot(w, 0.56, 0.18, 0.05));
+			c = mix3(c, hex('#4a3a28'), spot(w, 0.56, 0.18, 0.028));
+			return mix3(c, hex('#5a4830'), smoothstep(0.05, 0.02, w.margin) * 0.5);
 		}
 	}
 };
 
-/** A long glass wing : from the root out along a direction, as the tint it lays over what is under it */
+/** Glass wings : each its outline, its net of cells, as the tint it lays over what is under it */
 function glassWings(spec, seed, x, y) {
 	let alpha = 0;
 	let color = [1, 1, 1];
-	for (const wing of spec.wings) {
-		const a = wing.angle * RADIANS;
-		const along = (x * Math.cos(a) + y * Math.sin(a)) / wing.length;
-		const across = -x * Math.sin(a) + y * Math.cos(a);
-		if (along <= 0 || along >= 1) continue;
-		// (narrow at its root, widest past its middle ; its leading edge straighter than its trailing one)
-		const half = wing.width * Math.sin(Math.PI * along ** wing.bulge) ** 0.6 * (across > 0 ? 0.62 : 1.38);
-		const inside = half - Math.abs(across);
-		const cover = smoothstep(0, PIXEL * 2, inside);
+	for (const shape of spec.wings) {
+		const w = inWing(shape, x, y, seed);
+		const cover = smoothstep(-PIXEL, PIXEL, w.inside);
 		if (cover <= alpha) continue;
 		alpha = cover;
-		const v = across / Math.max(half, 1e-3);
-		// Its veins : the leading edge, the long ones fanning from the root, the net of cells between them
-		const lead = across > 0 ? smoothstep(0.03, 0.012, inside) : smoothstep(0.012, 0.004, inside);
-		const long = smoothstep(0.9, 1, Math.cos(v * Math.PI * spec.longVeins + along * 2)) * smoothstep(0.02, 0.12, along);
-		const net = smoothstep(0.1, 0.03, voronoi(along * wing.length * spec.cells * 1.7, across * spec.cells * 2.6, seed));
-		const veins = clamp(Math.max(lead, long * 0.8, net * spec.net));
-		color = mix3(spec.membrane, spec.vein, veins);
-		// (a faint play of colours on the membrane)
-		color = color.map((c, i) => c * (0.97 + 0.05 * Math.sin(along * 9 + v * 4 + i * 2.1)));
+		// (long cells near its leading edge and its root, small ones toward its margin)
+		const fine = mix(0.75, 1.25, smoothstep(0.2, 0, w.margin));
+		const net = smoothstep(0.085, 0.02, voronoi(x * spec.cells * fine, y * spec.cells * 2 * fine, seed));
+		const long = smoothstep(0.0075, 0.002, w.vein);
+		const lead = y > shape.middle * x ? smoothstep(0.018, 0.007, w.inside) : smoothstep(0.008, 0.002, w.inside);
+		const veins = clamp(Math.max(lead, long * 0.85, net * spec.net));
+		// (a play of colours on the membrane, amber at its root)
+		const play = spec.membrane.map((c, i) => c * (0.95 + 0.06 * Math.sin(x * 8 + y * 13 + w.dust * 4 + i * 2.1)));
+		color = mix3(play, [0.9, 0.72, 0.4], smoothstep(0.24, 0.04, w.rho) * spec.amber);
+		color = mix3(color, spec.vein, veins);
 		// (the dark mark by the tip of its leading edge)
-		if (spec.stigma) color = mix3(color, spec.vein, smoothstep(0.035, 0.02, Math.hypot((along - 0.86) * wing.length, across - half * 0.42) * 0.6));
+		const [sx, sy] = shape.stigma;
+		const lean = Math.atan2(sy, sx);
+		const [u, v] = [(x - sx) * Math.cos(lean) + (y - sy) * Math.sin(lean), (y - sy) * Math.cos(lean) - (x - sx) * Math.sin(lean)];
+		color = mix3(color, [0.16, 0.12, 0.1], smoothstep(1.15, 0.9, Math.max(Math.abs(u) / 0.05, Math.abs(v) / 0.017)));
 	}
 	return [...color, alpha];
 }
+const glassWing = (spec, middle, stigma) => ({ ...wing({ outer: [3, 6], cell: [[0.42, 0.06], [0.36, 0.0]], ...spec }), middle, stigma });
 
 const GLASS = {
 	dragonfly: {
 		wings: [
-			{ angle: 9, length: 1.22, width: 0.115, bulge: 0.8 },
-			{ angle: -13, length: 1.15, width: 0.14, bulge: 0.62 }
+			glassWing({ points: [[0, 0.05], [0.3, 0.125], [0.62, 0.2], [0.98, 0.262], [1.18, 0.262], [1.2, 0.205], [1, 0.115], [0.6, 0.03], [0.24, 0.0]], cell: [[0.6, 0.155], [0.5, 0.075]] }, 0.17, [1.04, 0.245]),
+			glassWing({ points: [[0, 0.0], [0.3, 0.0], [0.62, -0.02], [0.94, -0.075], [1.12, -0.14], [1.1, -0.2], [0.86, -0.25], [0.5, -0.275], [0.22, -0.23], [0.05, -0.1]], outer: [3, 7], cell: [[0.55, -0.06], [0.42, -0.15]] }, -0.12, [0.98, -0.11])
 		],
-		membrane: [0.84, 0.9, 0.93],
-		vein: [0.3, 0.3, 0.3],
-		longVeins: 3.5,
-		cells: 15,
-		net: 0.75,
-		stigma: true
+		membrane: [0.93, 0.96, 0.97],
+		vein: [0.3, 0.28, 0.25],
+		cells: 19,
+		net: 0.55,
+		amber: 0.55
 	},
 	// A damselfly's : narrow, stalked at the root, both pairs alike
 	damselfly: {
 		wings: [
-			{ angle: 14, length: 1.12, width: 0.068, bulge: 1.15 },
-			{ angle: -6, length: 1.06, width: 0.07, bulge: 1.15 }
+			glassWing({ points: [[0, 0.02], [0.26, 0.09], [0.6, 0.2], [0.92, 0.29], [1.08, 0.31], [1.09, 0.262], [0.9, 0.17], [0.56, 0.075], [0.26, 0.04]], cell: [[0.5, 0.14], [0.46, 0.09]] }, 0.24, [0.95, 0.28]),
+			glassWing({ points: [[0, -0.01], [0.26, -0.01], [0.6, -0.02], [0.9, -0.05], [1.05, -0.09], [1.03, -0.135], [0.82, -0.17], [0.52, -0.14], [0.26, -0.06]], cell: [[0.5, -0.045], [0.45, -0.09]] }, -0.09, [0.93, -0.075])
 		],
-		membrane: [0.9, 0.92, 0.95],
-		vein: [0.24, 0.24, 0.26],
-		longVeins: 2.5,
-		cells: 18,
-		net: 0.6,
-		stigma: true
+		membrane: [0.95, 0.965, 0.98],
+		vein: [0.26, 0.25, 0.26],
+		cells: 22,
+		net: 0.3,
+		amber: 0.1
 	}
 };
 
@@ -275,230 +430,268 @@ const GLASS = {
 
 /** An ellipse : how far inside it (1 at its middle, 0 on its edge) */
 const ellipse = (x, y, cx, cy, rx, ry) => 1 - Math.hypot((x - cx) / rx, (y - cy) / ry);
-/** A thread from a point to another, bent aside ; 1 on it */
-const thread = (x, y, [ax, ay], [bx, by], bend, width) => {
-	let nearest = 9;
-	for (let i = 0; i < 12; i++) {
-		const t0 = i / 12;
-		const t1 = (i + 1) / 12;
-		const p = (t) => [mix(ax, bx, t) + bend * Math.sin(t * Math.PI) * (by - ay), mix(ay, by, t) - bend * Math.sin(t * Math.PI) * (bx - ax)];
-		const [x0, y0] = p(t0);
-		const [x1, y1] = p(t1);
-		const dx = x1 - x0;
-		const dy = y1 - y0;
-		const t = clamp(((x - x0) * dx + (y - y0) * dy) / (dx * dx + dy * dy));
-		nearest = Math.min(nearest, Math.hypot(x - x0 - dx * t, y - y0 - dy * t));
-	}
-	return smoothstep(width + 0.003, width - 0.002, nearest);
+/** A thread through its points, narrowing from `wide` to `thin` ; 1 on it */
+const thread = (x, y, line, wide, thin = wide) => {
+	const [d, at] = nearest(line, x, y);
+	const width = mix(wide, thin, at / line[line.length - 1][2]);
+	return smoothstep(width + 0.0025, width - 0.0015, d);
 };
-/** Round : lit along its middle, dark at its sides ; furred */
-const rounded = (color, inside, fur, x, y, seed) => {
-	const hairs = 0.8 + noise(x * 260, y * 40, seed) * 0.4 * fur;
-	return color.map((v) => v * mix(0.5, 1.25, smoothstep(0, 0.75, inside)) * hairs);
+/** Round : lit along its middle, dark at its sides, a soft gleam ; furred */
+const rounded = (color, inside, fur, x, y, seed, gleam = 0) => {
+	const hairs = 1 + (noise(x * 420, y * 60, seed) - 0.5) * 0.9 * fur;
+	const high = smoothstep(0.55, 1, inside) * gleam;
+	return color.map((v) => v * mix(0.32, 1.2, smoothstep(0, 0.8, inside)) * hairs + high);
+};
+/** Its hairs stand out of its edge : how much farther it reaches there */
+const shaggy = (x, y, cx, cy, much, seed) => {
+	const angle = Math.atan2(y - cy, x - cx);
+	return (noise(angle * 44 + 90, Math.hypot(x - cx, y - cy) * 30, seed) - 0.45) * much;
+};
+/** What is laid one thing over another */
+const layers = () => {
+	let c = [0, 0, 0];
+	let alpha = 0;
+	return {
+		over: (color, cover) => {
+			const k = clamp(cover);
+			c = alpha ? mix3(c, color, k) : color;
+			alpha = Math.max(alpha, k);
+		},
+		done: () => [...c, alpha]
+	};
+};
+/** Along an abdomen from its front (`from`) to its end, `count` segments : where in it, which one, its joints */
+const segments = (y, from, to, count) => {
+	const t = clamp((from - y) / (from - to));
+	const s = t * count;
+	return { t, local: s - Math.floor(s), joint: smoothstep(0.1, 0.02, Math.abs(s - Math.round(s))) };
+};
+/** An insect's great eye : its facets' depth, a dark false pupil, a window of sky in it */
+const faceted = (over, x, y, cx, cy, rx, ry, low, high) => {
+	const eye = ellipse(x, y, cx, cy, rx, ry);
+	const c = mix3(low, high, smoothstep(cy - ry, cy + ry * 0.7, y));
+	over(rounded(mix3(c, c.map((v) => v * 0.25), smoothstep(0.55, 0.2, Math.hypot((x - cx) / rx, (y - cy + ry * 0.25) / ry)) * 0.7), eye, 0, x, y, 7), smoothstep(0, 0.14, eye));
+	over([0.88, 0.95, 0.98], smoothstep(0.3, 0.12, Math.hypot((x - cx + Math.sign(cx) * rx * -0.25) / rx, (y - cy - ry * 0.42) / ry)) * 0.75);
 };
 
+const FEELERS = [-1, 1].map((side) => curve([[side * 0.006, 0.13], [side * 0.022, 0.18], [side * 0.052, 0.25], [side * 0.078, 0.302]]));
+const COMBS = [-1, 1].map((side) => curve([[side * 0.012, 0.165], [side * 0.05, 0.195], [side * 0.08, 0.235], [side * 0.095, 0.27]]));
+
 const BODIES = {
-	// A butterfly's : a small head, its clubbed antennae, a furred thorax, a slender abdomen in rings
+	// A butterfly's : a small head, its long clubbed antennae, a shaggy thorax, a slender abdomen in rings
 	butterfly: {
 		size: [0.24, 0.64],
 		paint: (x, y) => {
-			let c = [0, 0, 0];
-			let alpha = 0;
-			const over = (color, cover) => {
-				c = mix3(c, color, clamp(cover));
-				alpha = Math.max(alpha, clamp(cover));
-			};
+			const { over, done } = layers();
+			FEELERS.forEach((line, k) => {
+				over(hex('#211913'), thread(x, y, line, 0.0036, 0.0026));
+				over(hex('#17100c'), smoothstep(0, 0.4, ellipse(x, y, (k * 2 - 1) * 0.0775, 0.3, 0.0072, 0.0135)));
+				over(hex('#b98a4a'), smoothstep(0.2, 0.6, ellipse(x, y, (k * 2 - 1) * 0.079, 0.309, 0.005, 0.004)));
+			});
+			const { t, joint } = segments(y, 0.02, -0.235, 7);
+			const abdomen = ellipse(x, y, 0, -0.1, 0.026 * (1.06 - t * 0.25), 0.135) + shaggy(x, y, 0, -0.1, 0.1, 2);
+			let brown = mix3(hex('#4a3726'), hex('#2c2018'), smoothstep(0.1, 0.9, t));
+			brown = mix3(brown, hex('#a08660'), joint * 0.55);
+			over(rounded(brown, abdomen, 0.9, x, y, 3), smoothstep(0, 0.14, abdomen));
+			const thorax = ellipse(x, y, 0, 0.048, 0.044, 0.078) + shaggy(x, y, 0, 0.048, 0.17, 5);
+			// (long fawn hairs, parted along its back)
+			const fawn = mix3(hex('#7a6040'), hex('#4a3826'), smoothstep(0.012, 0, Math.abs(x)) * 0.8 + noise(x * 300, y * 40, 6) * 0.4);
+			over(rounded(fawn, thorax, 1.3, x, y, 5), smoothstep(0, 0.16, thorax));
+			const head = ellipse(x, y, 0, 0.128, 0.022, 0.021) + shaggy(x, y, 0, 0.128, 0.2, 7);
+			over(rounded(hex('#5a4630'), head, 1, x, y, 7), smoothstep(0, 0.18, head));
 			for (const side of [-1, 1]) {
-				over(hex('#2a221c'), thread(x, y, [side * 0.008, 0.13], [side * 0.075, 0.295], side * 0.16, 0.0035));
-				over(hex('#1c1612'), smoothstep(0.012, 0.007, Math.hypot(x - side * 0.075, (y - 0.293) * 0.7)));
+				const eye = ellipse(x, y, side * 0.0185, 0.133, 0.0095, 0.012);
+				over(rounded(hex('#1c1210'), eye, 0, x, y, 9, 0.16), smoothstep(0, 0.25, eye));
 			}
-			const abdomen = ellipse(x, y, 0, -0.085, 0.022 * (1 + clamp((y + 0.085) / 0.11) * 0.25), 0.115);
-			const rings = 0.82 + 0.18 * smoothstep(0.3, 0.7, Math.abs(Math.sin(y * 150)));
-			over(rounded(hex('#3a2e24'), abdomen, 0.6, x, y, 3).map((v) => v * rings), smoothstep(0, 0.12, abdomen));
-			const thorax = ellipse(x, y, 0, 0.05, 0.034, 0.062);
-			over(rounded(hex('#4a3c2e'), thorax, 1, x, y, 5), smoothstep(0, 0.14, thorax));
-			const head = ellipse(x, y, 0, 0.123, 0.021, 0.02);
-			over(rounded(hex('#2e261e'), head, 0.5, x, y, 7), smoothstep(0, 0.16, head));
-			for (const side of [-1, 1]) over(hex('#0e0c0a'), smoothstep(0, 0.3, ellipse(x, y, side * 0.017, 0.128, 0.009, 0.011)));
-			return [...c, alpha];
+			return done();
 		}
 	},
-	// A dragonfly's : two great eyes, a green thorax, a long blue abdomen ringed with black
+	// A dragonfly's (an emperor) : two great eyes that meet, a green thorax, a long sky-blue abdomen, its dark uneven keel
 	dragonfly: {
 		size: [0.2, 0.98],
 		paint: (x, y) => {
-			let c = [0, 0, 0];
-			let alpha = 0;
-			const over = (color, cover) => {
-				c = mix3(c, color, clamp(cover));
-				alpha = Math.max(alpha, clamp(cover));
-			};
-			const t = clamp((0.27 - y) / 0.73);
-			const width = mix(0.021, 0.013, smoothstep(0, 0.25, t)) + 0.006 * smoothstep(0.78, 0.95, t);
-			const abdomen = y < 0.28 && y > -0.46 ? 1 - Math.abs(x) / width : -1;
-			const segment = (0.27 - y) / 0.077;
-			const ring = smoothstep(0.12, 0.04, Math.abs(segment - Math.round(segment)));
-			let blue = mix3(hex('#2f8ae0'), hex('#1f5aa8'), smoothstep(0.7, 1, t));
-			blue = mix3(blue, hex('#0c1420'), Math.max(ring, smoothstep(0.25, 0.1, Math.abs(x) / width) * 0.8));
-			over(rounded(blue, abdomen, 0, x, y, 3), smoothstep(0, 0.2, abdomen) * smoothstep(-0.47, -0.45, y));
-			for (const side of [-1, 1]) over(hex('#141a22'), thread(x, y, [side * 0.006, -0.45], [side * 0.012, -0.482], 0, 0.004));
-			const thorax = ellipse(x, y, 0, 0.33, 0.043, 0.082);
-			let green = mix3(hex('#5f9c3a'), hex('#2a3a1c'), smoothstep(0.55, 0.9, Math.abs(Math.sin(x * 130))) * 0.7);
-			green = mix3(green, hex('#3a7ac0'), smoothstep(0.3, 0.24, y) * 0.6);
-			over(rounded(green, thorax, 0.4, x, y, 5), smoothstep(0, 0.14, thorax));
-			for (const side of [-1, 1]) {
-				const eye = ellipse(x, y, side * 0.024, 0.437, 0.027, 0.026);
-				over(rounded(mix3(hex('#2f9aa8'), hex('#4a6ad0'), smoothstep(0.42, 0.46, y)), eye, 0, x, y, 7), smoothstep(0, 0.16, eye));
-				over(hex('#d8f0f4'), smoothstep(0.006, 0.003, Math.hypot(x - side * 0.03, y - 0.447)) * 0.8);
-			}
-			over(hex('#c9d24a'), smoothstep(0, 0.3, ellipse(x, y, 0, 0.462, 0.016, 0.011)));
-			return [...c, alpha];
+			const { over, done } = layers();
+			for (const side of [-1, 1]) over(hex('#1a1c20'), smoothstep(0, 0.3, ellipse(x, y, side * 0.0085, -0.468, 0.0055, 0.02)));
+			const { t, local, joint } = segments(y, 0.27, -0.455, 9);
+			// (swollen at its start, waisted, then even, a little wider to its end)
+			const width = 0.0165 + 0.009 * smoothstep(0.13, 0, t) - 0.004 * Math.exp(-(((t - 0.2) / 0.07) ** 2)) + 0.0035 * smoothstep(0.6, 0.85, t) - 0.004 * smoothstep(0.93, 1, t);
+			const abdomen = y < 0.285 && y > -0.458 ? 1 - Math.abs(x) / width : -1;
+			let blue = mix3(hex('#3f97d6'), hex('#2b6fb4'), smoothstep(0.55, 1, t) + (noise(x * 200, y * 30, 8) - 0.5) * 0.3);
+			const keel = (0.16 + 0.3 * smoothstep(0.5, 1, local) + 0.12 * smoothstep(0.18, 0, local)) * width;
+			blue = mix3(blue, hex('#101418'), smoothstep(keel + 0.002, keel - 0.0015, Math.abs(x)) * 0.92);
+			blue = mix3(blue, hex('#121a22'), joint * 0.75);
+			over(rounded(blue, abdomen, 0, x, y, 3, 0.07), smoothstep(0, 0.22, abdomen) * smoothstep(-0.462, -0.45, y));
+			const thorax = ellipse(x, y, 0, 0.33, 0.045, 0.085) + shaggy(x, y, 0, 0.33, 0.08, 4);
+			let green = mix3(hex('#6f9a3c'), hex('#4c7a34'), noise(x * 60, y * 60, 6));
+			// (its sutures : dark seams aslant from the middle)
+			const seam = Math.abs(Math.abs(x) - 0.018 - (y - 0.33) * 0.12);
+			green = mix3(green, hex('#26331a'), Math.max(smoothstep(0.004, 0.001, seam) * 0.75, smoothstep(0.0045, 0.0015, Math.abs(x)) * 0.8));
+			green = mix3(green, hex('#3b86b8'), smoothstep(0.285, 0.262, y) * 0.8);
+			over(rounded(green, thorax, 0.35, x, y, 5, 0.05), smoothstep(0, 0.14, thorax));
+			over(hex('#b9b04a'), smoothstep(0, 0.35, ellipse(x, y, 0, 0.462, 0.019, 0.013)));
+			for (const side of [-1, 1]) faceted(over, x, y, side * 0.0235, 0.435, 0.0275, 0.03, hex('#6f9a4a'), hex('#2f6fae'));
+			return done();
 		}
 	},
-	// A darter's (pale, tinted by its kind) : great eyes, a stout thorax, a broad flat abdomen, its segments and its
-	// dark keel
+	// A darter's (pale, tinted by its kind) : great eyes, a furred stout thorax, a broad flat abdomen, its segments and
+	// its dark keel
 	darter: {
 		size: [0.26, 0.9],
 		paint: (x, y) => {
-			let c = [0, 0, 0];
-			let alpha = 0;
-			const over = (color, cover) => {
-				c = mix3(c, color, clamp(cover));
-				alpha = Math.max(alpha, clamp(cover));
-			};
-			const t = clamp((0.2 - y) / 0.62);
-			const width = 0.024 + 0.02 * Math.sin(Math.PI * Math.min(1, t * 1.1)) ** 0.7 - 0.016 * smoothstep(0.75, 1, t);
+			const { over, done } = layers();
+			const { t, local, joint } = segments(y, 0.2, -0.42, 8);
+			const width = 0.024 + 0.021 * Math.sin(Math.PI * Math.min(1, t * 1.1)) ** 0.7 - 0.016 * smoothstep(0.72, 1, t);
 			const abdomen = y < 0.21 && y > -0.42 ? 1 - Math.abs(x) / width : -1;
-			const segment = (0.2 - y) / 0.075;
-			const ring = smoothstep(0.1, 0.03, Math.abs(segment - Math.round(segment)));
-			let pale = mix3([0.86, 0.86, 0.86], [0.7, 0.7, 0.7], ring);
-			pale = mix3(pale, [0.08, 0.07, 0.06], smoothstep(0.18, 0.06, Math.abs(x) / width) * 0.85);
-			pale = mix3(pale, [0.1, 0.08, 0.06], smoothstep(0.8, 0.95, t));
-			over(rounded(pale, abdomen, 0, x, y, 3), smoothstep(0, 0.2, abdomen) * smoothstep(-0.43, -0.41, y));
-			const thorax = ellipse(x, y, 0, 0.27, 0.05, 0.08);
-			over(rounded(mix3([0.42, 0.36, 0.26], [0.75, 0.75, 0.75], smoothstep(0.24, 0.32, y)), thorax, 0.5, x, y, 5), smoothstep(0, 0.14, thorax));
-			for (const side of [-1, 1]) {
-				const eye = ellipse(x, y, side * 0.026, 0.375, 0.031, 0.03);
-				over(rounded([0.36, 0.28, 0.2], eye, 0, x, y, 7), smoothstep(0, 0.16, eye));
-				over([0.85, 0.82, 0.74], smoothstep(0.006, 0.003, Math.hypot(x - side * 0.032, y - 0.388)) * 0.8);
-			}
-			return [...c, alpha];
+			let pale = mix3([0.9, 0.9, 0.9], [0.66, 0.66, 0.66], (noise(x * 120, y * 50, 8) - 0.3) * 0.8);
+			pale = mix3(pale, [0.32, 0.32, 0.32], joint * 0.7);
+			const keel = (0.05 + 0.13 * local) * width * 2;
+			pale = mix3(pale, [0.08, 0.07, 0.06], smoothstep(keel + 0.003, keel - 0.002, Math.abs(x)) * 0.8);
+			pale = mix3(pale, [0.1, 0.08, 0.06], smoothstep(0.86, 0.97, t));
+			over(rounded(pale, abdomen, 0, x, y, 3, 0.06), smoothstep(0, 0.18, abdomen) * smoothstep(-0.425, -0.41, y));
+			const thorax = ellipse(x, y, 0, 0.27, 0.052, 0.084) + shaggy(x, y, 0, 0.27, 0.12, 4);
+			const olive = mix3([0.4, 0.33, 0.22], [0.56, 0.5, 0.38], smoothstep(0.012, 0.03, Math.abs(x)));
+			over(rounded(olive, thorax, 1, x, y, 5), smoothstep(0, 0.14, thorax));
+			for (const side of [-1, 1]) faceted(over, x, y, side * 0.0265, 0.374, 0.031, 0.031, [0.34, 0.26, 0.16], [0.26, 0.13, 0.08]);
+			return done();
 		}
 	},
 	// A damselfly's (pale, tinted by its kind) : eyes set apart, a slender thorax, a thread of an abdomen ringed black
 	damsel: {
 		size: [0.14, 1],
 		paint: (x, y) => {
-			let c = [0, 0, 0];
-			let alpha = 0;
-			const over = (color, cover) => {
-				c = mix3(c, color, clamp(cover));
-				alpha = Math.max(alpha, clamp(cover));
-			};
-			const width = 0.0085 + 0.002 * smoothstep(-0.38, -0.46, y);
-			const abdomen = y < 0.3 && y > -0.48 ? 1 - Math.abs(x) / width : -1;
-			const segment = (0.3 - y) / 0.078;
-			const local = segment - Math.floor(segment);
-			let pale = mix3([0.88, 0.88, 0.88], [0.06, 0.06, 0.07], smoothstep(0.55, 0.62, local) * smoothstep(0.98, 0.9, local));
-			pale = mix3(pale, [0.06, 0.06, 0.07], smoothstep(0.35, 0.1, Math.abs(x) / width) * smoothstep(0.2, 0.3, local) * 0.6);
-			over(rounded(pale, abdomen, 0, x, y, 3), smoothstep(0, 0.25, abdomen));
-			const thorax = ellipse(x, y, 0, 0.35, 0.022, 0.055);
-			let chest = [0.82, 0.82, 0.82];
-			chest = mix3(chest, [0.06, 0.06, 0.07], smoothstep(0.3, 0.05, Math.abs(x) / 0.022));
-			over(rounded(chest, thorax, 0.3, x, y, 5), smoothstep(0, 0.14, thorax));
-			const head = ellipse(x, y, 0, 0.415, 0.03, 0.014);
-			over(rounded([0.1, 0.1, 0.1], head, 0, x, y, 7), smoothstep(0, 0.2, head));
+			const { over, done } = layers();
+			const { t, local } = segments(y, 0.31, -0.48, 10);
+			const width = 0.0082 + 0.0016 * smoothstep(0.88, 0.97, t) + 0.0012 * smoothstep(0.86, 1, Math.abs(local * 2 - 1));
+			const abdomen = y < 0.31 && y > -0.48 ? 1 - Math.abs(x) / width : -1;
+			let pale = mix3([0.9, 0.9, 0.9], [0.05, 0.05, 0.06], smoothstep(0.56, 0.62, local) * smoothstep(1, 0.93, local));
+			pale = mix3(pale, [0.05, 0.05, 0.06], smoothstep(0.4, 0.15, Math.abs(x) / width) * smoothstep(0.25, 0.6, local) * 0.9);
+			over(rounded(pale, abdomen, 0, x, y, 3, 0.06), smoothstep(0, 0.25, abdomen));
+			const thorax = ellipse(x, y, 0, 0.352, 0.0235, 0.058);
+			let chest = [0.84, 0.84, 0.84];
+			chest = mix3(chest, [0.05, 0.05, 0.06], Math.max(smoothstep(0.0075, 0.005, Math.abs(x)), smoothstep(0.0028, 0.001, Math.abs(Math.abs(x) - 0.0165)) * 0.85));
+			over(rounded(chest, thorax, 0.3, x, y, 5, 0.06), smoothstep(0, 0.14, thorax));
+			const head = ellipse(x, y, 0, 0.418, 0.031, 0.0145);
+			over(rounded([0.12, 0.12, 0.13], head, 0, x, y, 7), smoothstep(0, 0.2, head));
 			for (const side of [-1, 1]) {
-				const eye = ellipse(x, y, side * 0.03, 0.418, 0.014, 0.015);
-				over(rounded([0.8, 0.8, 0.8], eye, 0, x, y, 9), smoothstep(0, 0.2, eye));
+				over([0.86, 0.86, 0.86], smoothstep(0, 0.4, ellipse(x, y, side * 0.013, 0.415, 0.005, 0.005)));
+				faceted(over, x, y, side * 0.031, 0.421, 0.0145, 0.0165, [0.82, 0.82, 0.82], [0.4, 0.4, 0.42]);
 			}
-			return [...c, alpha];
+			return done();
 		}
 	},
-	// A moth's : stout, furred, fawn ; short feathered antennae
+	// A moth's : stout, woolly, fawn ; feathered antennae
 	moth: {
 		size: [0.28, 0.56],
 		paint: (x, y) => {
-			let c = [0, 0, 0];
-			let alpha = 0;
-			const over = (color, cover) => {
-				c = mix3(c, color, clamp(cover));
-				alpha = Math.max(alpha, clamp(cover));
-			};
-			for (const side of [-1, 1]) {
-				over(hex('#7a6a52'), thread(x, y, [side * 0.01, 0.15], [side * 0.085, 0.25], side * 0.2, 0.008 * (1 - clamp((y - 0.15) / 0.1) * 0.6)));
+			const { over, done } = layers();
+			for (const line of COMBS) {
+				const [d, at] = nearest(line, x, y);
+				const teeth = 0.5 + 0.5 * Math.cos(at * 40);
+				over(hex('#6a5438'), smoothstep(0.003, 0, d - 0.013 * teeth * (1 - at / 3.4)));
+				over(hex('#4a3a26'), thread(x, y, line, 0.004, 0.0025));
 			}
-			const ruffle = (noise(x * 130, y * 130, 4) - 0.5) * 0.14;
-			const abdomen = ellipse(x, y, 0, -0.08, 0.045 * (1 + clamp((y + 0.08) / 0.15) * 0.25), 0.16) + ruffle;
-			const rings = 0.85 + 0.15 * smoothstep(0.3, 0.7, Math.abs(Math.sin(y * 110)));
-			over(rounded(hex('#b9a888'), abdomen, 1.2, x, y, 3).map((v) => v * rings), smoothstep(0, 0.14, abdomen));
-			const thorax = ellipse(x, y, 0, 0.08, 0.062, 0.075) + ruffle;
-			over(rounded(hex('#cdbfa2'), thorax, 1.4, x, y, 5), smoothstep(0, 0.14, thorax));
-			const head = ellipse(x, y, 0, 0.158, 0.034, 0.028) + ruffle * 0.5;
-			over(rounded(hex('#a89878'), head, 1, x, y, 7), smoothstep(0, 0.16, head));
-			return [...c, alpha];
+			const { joint } = segments(y, 0.04, -0.24, 7);
+			const abdomen = ellipse(x, y, 0, -0.085, 0.048 * (1 + clamp((y + 0.08) / 0.15) * 0.2), 0.165) + shaggy(x, y, 0, -0.085, 0.14, 3);
+			over(rounded(mix3(hex('#a8946e'), hex('#75603f'), joint * 0.8), abdomen, 1.2, x, y, 3), smoothstep(0, 0.14, abdomen));
+			const thorax = ellipse(x, y, 0, 0.075, 0.066, 0.085) + shaggy(x, y, 0, 0.075, 0.18, 5);
+			const collar = smoothstep(0.012, 0.004, Math.abs(y - 0.118 + Math.abs(x) * 0.35));
+			over(rounded(mix3(hex('#bfac86'), hex('#5e4a30'), collar * 0.7 + smoothstep(0.012, 0, Math.abs(x)) * 0.35), thorax, 1.5, x, y, 5), smoothstep(0, 0.14, thorax));
+			const head = ellipse(x, y, 0, 0.158, 0.034, 0.028) + shaggy(x, y, 0, 0.158, 0.12, 7);
+			over(rounded(hex('#a08a64'), head, 1.2, x, y, 7), smoothstep(0, 0.16, head));
+			for (const side of [-1, 1]) {
+				const eye = ellipse(x, y, side * 0.027, 0.166, 0.0085, 0.01);
+				over(rounded(hex('#1c140f'), eye, 0, x, y, 9, 0.12), smoothstep(0, 0.3, eye));
+			}
+			return done();
 		}
 	}
 };
 
-// ---- Ladybirds (the whole cell : its shell an oval, its head up) ----
+// ---- Ladybirds (its shell an oval, its head up ; its legs and its antennae out of it, to the edge of the cell) ----
 
-function ladybird(look, x, y) {
-	// (its shell : a little longer than wide ; its pronotum and its head ahead of it)
-	const body = 1 - Math.hypot(x / 0.86, y / 0.96);
-	const alpha = smoothstep(0, PIXEL * 3, body);
-	if (alpha <= 0) return [0, 0, 0, 0];
-	const dot = (cx, cy, r) => smoothstep(r + 0.02, r - 0.02, Math.hypot(Math.abs(x) - cx, y - cy));
-	let c = look.shell;
+/** How much of its cell its shell takes : the ladybird's mesh in Fauna.ts is as much larger */
+const SHELL = 0.84;
+const LEGS = [
+	[[0.6, 0.42], [0.82, 0.56], [0.94, 0.74]],
+	[[0.78, 0.02], [1.0, 0.02], [1.13, -0.12]],
+	[[0.62, -0.5], [0.84, -0.64], [0.92, -0.84]]
+].map((points) => curve(points));
+const HORNS = curve([[0.1, 0.92], [0.19, 1.03], [0.31, 1.06]]);
+
+function ladybird(look, u, v) {
+	const [x, y] = [u / SHELL, v / SHELL];
+	const ax = Math.abs(x);
+	const { over, done } = layers();
+	const dark = hex('#0d0a0a');
+	for (const line of LEGS) over(dark, thread(ax, y, line, 0.038, 0.019) * smoothstep(0, 0.02, ax));
+	over(hex('#4a3018'), thread(ax, y, HORNS, 0.022, 0.03));
+	const uneven = (noise(x * 9, y * 9, 21) - 0.5) * 0.05;
+	const dot = (cx, cy, r) => smoothstep(r + 0.018, r - 0.018, Math.hypot(ax - cx, y - cy) + uneven * 0.7);
+	// Its head, its eyes, two pale marks between them
+	const head = ellipse(x, y, 0, 0.84, 0.25, 0.15);
+	over(rounded(dark, head, 0, x, y, 1, 0.05), smoothstep(0, 0.12, head));
+	over(hex('#d9cfb8'), smoothstep(0, 0.4, ellipse(ax, y, 0.1, 0.88, 0.045, 0.035)) * 0.9);
+	// Its pronotum, narrower than its shell
+	const shield = ellipse(x, y, 0, 0.6, 0.56, 0.26);
+	let plate = look.pronotum;
+	for (const [cx, cy, r] of look.marks) plate = mix3(plate, look.mark, dot(cx, cy, r));
+	over(rounded(plate, shield, 0, x, y, 2).map((c, i) => c + [0.1, 0.12, 0.15][i] * smoothstep(0.2, 0, Math.hypot((x + 0.16) / 1.6, y - 0.68)) * 0.8), smoothstep(0, 0.05, shield));
+	// Its wing cases : round, deeper toward their rim, their colour glowing where the light goes through
+	const shell = 1 - Math.hypot(x / 0.84, (y + 0.17) / (y > -0.17 ? 0.76 : 0.79));
+	const deep = look.shell.map((c, i) => c * [0.42, 0.26, 0.24][i]);
+	let c = mix3(deep, look.shell, smoothstep(0, 0.42, shell));
+	c = mix3(c, look.glow, smoothstep(0.75, 0.15, Math.hypot(x - 0.25, y + 0.5)) * 0.4);
+	c = c.map((value) => value * (0.93 + noise(x * 60, y * 60, 23) * 0.14));
 	if (look.patches) for (const [cx, cy, r] of look.patches) c = mix3(c, look.patch, dot(cx, cy, r));
 	let ink = 0;
 	for (const [cx, cy, r] of look.spots) ink = Math.max(ink, dot(cx, cy, r));
-	c = mix3(c, look.ink, ink);
-	// The seam between its wing cases
-	c = mix3(c, look.ink, smoothstep(0.022, 0.008, Math.abs(x)) * 0.8);
-	// Its pronotum (dark or pale, its marks), its small head
-	const fore = smoothstep(0.5, 0.55, y - x * x * 0.3);
-	let shield = look.pronotum;
-	for (const [cx, cy, r] of look.marks) shield = mix3(shield, look.mark, dot(cx, cy, r));
-	c = mix3(c, shield, fore);
-	const head = smoothstep(0.82, 0.86, y - x * x * 0.4);
-	let face = hex('#121010');
-	face = mix3(face, hex('#f2ead8'), dot(0.12, 0.91, 0.04));
-	c = mix3(c, face, head);
-	// (domed : darker toward its rim)
-	c = c.map((v) => v * mix(0.62, 1.08, smoothstep(0, 0.5, body)));
-	return [...c, alpha];
+	c = mix3(c, look.ink, ink * 0.96);
+	// (the pale marks on each side of the small plate its seam starts from)
+	if (look.nape) c = mix3(c, hex('#e6d2b4'), smoothstep(0.02, -0.02, Math.hypot((ax - 0.13) / 1.5, y - 0.47) - 0.06) * 0.85);
+	const seam = 0.012 + 0.05 * smoothstep(0.38, 0.56, y);
+	c = mix3(c, look.ink, smoothstep(seam + 0.012, seam - 0.006, ax) * 0.85);
+	c = c.map((value) => value * mix(0.5, 1, smoothstep(0, 0.2, shell)));
+	// (varnished : the sky in it as a soft window, a rim of light on the far side)
+	const window = smoothstep(1, 0.35, Math.hypot((x + 0.3) / 0.27, (y - 0.12 - x * 0.35) / 0.2)) * 0.16;
+	const rim = smoothstep(0.05, 0.1, shell) * smoothstep(0.24, 0.12, shell) * smoothstep(-0.1, 0.7, x * 0.7 - y * 0.7) * 0.16;
+	c = c.map((value, i) => value + (window + rim) * [0.82, 0.92, 1][i]);
+	over(c, smoothstep(0, 0.035, shell));
+	return done();
 }
 
 const LADYBIRDS = {
 	// The seven-spot : red, three spots a side and one across the seam
 	seven: {
-		shell: hex('#cf2418'),
-		ink: hex('#131010'),
-		spots: [[0, 0.36, 0.115], [0.4, 0.16, 0.125], [0.52, -0.28, 0.125], [0.22, -0.56, 0.115]],
-		pronotum: hex('#131010'),
-		mark: hex('#f2ead8'),
-		marks: [[0.4, 0.7, 0.12]]
+		shell: hex('#b81a0e'),
+		glow: hex('#e2431a'),
+		ink: hex('#0f0b0b'),
+		spots: [[0, 0.33, 0.115], [0.36, 0.1, 0.12], [0.55, -0.26, 0.115], [0.25, -0.52, 0.12]],
+		nape: true,
+		pronotum: hex('#0f0b0b'),
+		mark: hex('#e6dcc6'),
+		marks: [[0.42, 0.68, 0.115]]
 	},
 	// The harlequin, its common form : orange, nineteen spots, a pale pronotum with a black M
 	harlequin: {
-		shell: hex('#ea8a26'),
-		ink: hex('#151110'),
-		spots: [[0, 0.38, 0.07], [0.22, 0.32, 0.07], [0.5, 0.24, 0.07], [0.3, 0.06, 0.075], [0.62, -0.04, 0.07], [0.16, -0.2, 0.075], [0.46, -0.28, 0.075], [0.68, -0.36, 0.06], [0.28, -0.52, 0.07], [0.5, -0.64, 0.06]],
-		pronotum: hex('#f2ead8'),
-		mark: hex('#151110'),
-		marks: [[0, 0.62, 0.09], [0.12, 0.7, 0.09], [0.25, 0.63, 0.075], [0.12, 0.82, 0.06]]
+		shell: hex('#cf6212'),
+		glow: hex('#ee9a34'),
+		ink: hex('#120d0c'),
+		spots: [[0, 0.35, 0.065], [0.2, 0.26, 0.065], [0.47, 0.2, 0.068], [0.29, 0.02, 0.075], [0.62, -0.06, 0.066], [0.15, -0.23, 0.072], [0.45, -0.3, 0.078], [0.67, -0.38, 0.05], [0.26, -0.56, 0.068], [0.49, -0.64, 0.056]],
+		pronotum: hex('#ddd2ba'),
+		mark: hex('#120d0c'),
+		marks: [[0, 0.56, 0.08], [0.12, 0.66, 0.075], [0.24, 0.58, 0.07], [0.14, 0.76, 0.05]]
 	},
 	// The harlequin, its dark form : black, two red spots a side
 	dark: {
-		shell: hex('#141110'),
-		ink: hex('#141110'),
-		patch: hex('#d8321c'),
-		patches: [[0.4, 0.1, 0.22], [0.3, -0.46, 0.13]],
+		shell: hex('#1a1210'),
+		glow: hex('#3a2018'),
+		ink: hex('#0e0a0a'),
+		patch: hex('#c62c12'),
+		patches: [[0.4, 0.06, 0.2], [0.29, -0.48, 0.125]],
 		spots: [],
-		pronotum: hex('#141110'),
-		mark: hex('#f2ead8'),
-		marks: [[0.44, 0.7, 0.13]]
+		pronotum: hex('#120d0c'),
+		mark: hex('#ddd2ba'),
+		marks: [[0.44, 0.66, 0.12]]
 	}
 };
 

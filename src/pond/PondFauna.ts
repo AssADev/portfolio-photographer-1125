@@ -55,10 +55,10 @@ import { between, ease } from '#utils/math.ts';
 import { isDense } from '../garden/config';
 import { fireflyGlow, restingGlow } from '../garden/dusk';
 import type { Season } from '../garden/seasons';
-import { type Float, type Vec2, type Vec3, multiplied } from '../garden/shared';
+import { type Float, type Vec2, type Vec3, glassWing, glazed } from '../garden/shared';
 import { gardenImage, loadAtlas, standIn } from '../garden/textures';
 import { cellUV, insideCell } from '../garden/world/atlases';
-import { sheet } from '../garden/world/insectSheet';
+import { bodySheet, wingSheet } from '../garden/world/insectSheet';
 import { isHandheld } from '../utils/device';
 import type { Flora } from './Flora';
 import type { Ripples } from './Ripples';
@@ -764,11 +764,11 @@ class Flier {
 	) {
 		this.painted = this.wingMaterial(false);
 		this.glass = this.wingMaterial(true);
-		const wing = sheet(0, 0.5);
+		const wing = wingSheet(0.5);
 		this.right = new Mesh(wing, this.glass);
 		this.left = new Mesh(wing, this.glass);
 		this.left.scale.x = -1;
-		this.body = new Mesh(sheet(-0.5, 0.5), this.bodyMaterial());
+		this.body = new Mesh(bodySheet(), this.bodyMaterial());
 		[this.right, this.left, this.body].forEach((mesh) => {
 			mesh.frustumCulled = false;
 			mesh.renderOrder = 3;
@@ -940,16 +940,19 @@ class Flier {
 		const glint = pow(saturate(dot(n, half)), 14)
 			.mul(sheen)
 			.mul(sunlit);
-		return albedo.mul(sky.add(sun)).add(pu.sunColor.mul(glint).mul(0.25)) as Vec3;
+		// (the glint in its own colour, hardly white : an arched wing caught it whole)
+		return albedo.mul(sky.add(sun)).add(albedo.mul(0.8).add(0.06).mul(pu.sunColor).mul(glint).mul(0.3)) as Vec3;
 	}
 
 	private wingMaterial(glass: boolean) {
 		const material = new NodeMaterial();
 		material.side = DoubleSide;
 		if (glass) {
-			// (a tint over what is under it : its veins darker, a sheen where the sun catches it)
-			multiplied(material);
-			material.fragmentNode = Fn(() => vec4(this.cut(this.wingsCell).rgb.mul(0.92).add(0.08), 1))();
+			glazed(material);
+			material.fragmentNode = Fn(() => {
+				const painted = this.cut(this.wingsCell).rgb as Vec3;
+				return glassWing(painted, grade(this.lit(vec3(0.9) as Vec3, 1.2)) as Vec3);
+			})();
 		} else material.fragmentNode = Fn(() => vec4(grade(this.lit(this.cut(this.wingsCell).rgb as Vec3, 0.9)), 1))();
 		return material;
 	}
@@ -961,7 +964,7 @@ class Flier {
 			const painted = this.cut(this.bodyCell).rgb;
 			// (its colour deep, the grading lifts and pales it ; the painted blacks kept)
 			const light = max(painted.r, max(painted.g, painted.b));
-			const deep = this.tint.mul(this.tint).mul(light.mul(0.5)) as unknown as Vec3;
+			const deep = this.tint.mul(this.tint).mul(light.mul(0.72)) as unknown as Vec3;
 			const albedo = mix(painted, deep, smoothstep(0.02, 0.1, light).mul(this.tinted));
 			return vec4(grade(this.lit(albedo as Vec3, 0.07)), 1);
 		})();
