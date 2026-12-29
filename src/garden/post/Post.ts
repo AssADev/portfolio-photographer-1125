@@ -38,6 +38,7 @@ import {
 } from 'three/tsl';
 import {
 	type Camera,
+	Color,
 	RenderPipeline,
 	type RenderTarget,
 	type Scene,
@@ -51,7 +52,15 @@ import { FIREFLY } from '../dusk';
 import { type Float, MAX_GLOWS, type Vec2, type Vec3, sampleNoise, u } from '../shared';
 import { FROST, Frost } from './Frost';
 
-type PostSettings = { taps: number; occlusionTaps: number; samples: number };
+/** sRGB's curve by square roots, within a hundredth of it : a power, for each colour of each pixel, is slow on a processor */
+const quickSRGB = (color: Vec3) => {
+	const root = sqrt(color).toVar();
+	const fourth = sqrt(root).toVar();
+	return max(root.mul(0.585122).add(fourth.mul(0.78314)).sub(sqrt(fourth).mul(0.368263)), vec3(0)) as Vec3;
+};
+
+/** `plain` : no blur nor shade of its own, nothing read more than once per pixel (the processor draws : half its time went there) */
+type PostSettings = { taps: number; occlusionTaps: number; samples: number; plain?: boolean };
 
 /** After the scene : depth of field (the scene's alpha is its view distance), firefly halos, vignette, frost, grain, dither */
 export class Post {
@@ -81,6 +90,8 @@ export class Post {
 	/** Screen px a unit spans one unit from the eye */
 	private readonly unitPixels = uniform(1000);
 	private readonly frame = uniform(0);
+	/** The site's own paper, as the screen shows it */
+	private readonly paper = uniform(new Color());
 	public stages?: Record<string, unknown>;
 
 	/** What the scene is drawn into */
@@ -90,7 +101,7 @@ export class Post {
 		renderer: WebGPURenderer,
 		scene: Scene,
 		camera: Camera,
-		{ taps, occlusionTaps, samples }: PostSettings
+		{ taps, occlusionTaps, samples, plain = false }: PostSettings
 	) {
 		const scenePass = pass(scene, camera, { samples });
 		this.target = scenePass.renderTarget;
@@ -263,51 +274,61 @@ export class Post {
 				// As wide as on a wide screen, it met in the middle and cut the prints to pieces)
 				const narrow = min(aspect, 1);
 				const reach = this.frostAmount.mul(this.reveal).mul(FROST.reach).mul(narrow);
-				const { uv, veil, scratches } = this.frost.look(
-					screen,
-					p,
-					size,
-					reach,
-					sampleNoise(p.div(FROST.waverTile)).r,
-					narrow.mul(narrow)
-				);
+				const ice = plain
+					? null
+					: this.frost.look(
+							screen,
+							p,
+							size,
+							reach,
+							sampleNoise(p.div(FROST.waverTile)).r,
+							narrow.mul(narrow)
+						);
+				const uv = ice?.uv ?? screen;
 
 				const sharp = source.sample(uv);
-				const cocHere = coc(sharp.a);
-				const contact = occludedAt(uv, sharp.a);
-
-				const t = this.texel.mul(1);
-				const blurred = gather
-					.sample(uv.add(vec2(t.x, t.y)))
-					.add(gather.sample(uv.add(vec2(t.x.negate(), t.y))))
-					.add(gather.sample(uv.add(vec2(t.x, t.y.negate()))))
-					.add(gather.sample(uv.add(vec2(t.x.negate(), t.y.negate()))))
-					.mul(0.25);
-				const amount = max(smoothstep(0.6, 2.2, abs(cocHere)), blurred.a);
-				const focused = mix(sharp.rgb.mul(contact), blurred.rgb, amount) as Vec3;
+				const focus = () => {
+					const cocHere = coc(sharp.a);
+					const contact = occludedAt(uv, sharp.a);
+					const t = this.texel.mul(1);
+					const blurred = gather
+						.sample(uv.add(vec2(t.x, t.y)))
+						.add(gather.sample(uv.add(vec2(t.x.negate(), t.y))))
+						.add(gather.sample(uv.add(vec2(t.x, t.y.negate()))))
+						.add(gather.sample(uv.add(vec2(t.x.negate(), t.y.negate()))))
+						.mul(0.25);
+					const amount = max(smoothstep(0.6, 2.2, abs(cocHere)), blurred.a);
+					return mix(sharp.rgb.mul(contact), blurred.rgb, amount) as Vec3;
+				};
+				const focused = plain ? (sharp.rgb as Vec3) : focus();
 
 				let halo: Vec3 = vec3(0);
 				for (let i = 0; i < MAX_GLOWS; i++) {
 					const glow = this.glows.element(i);
 					const d = uv.sub(glow.xy).mul(vec2(aspect, 1));
-					const fall = exp(dot(d, d).div(glow.z.mul(glow.z).max(1e-6)).negate());
+					const away = dot(d, d).div(glow.z.mul(glow.z).max(1e-6));
+					const near = saturate(float(1).sub(away.mul(0.3)));
+					const fall = plain ? near.mul(near).mul(near) : exp(away.negate());
 					halo = halo.add(vec3(...FIREFLY.halo).mul(fall.mul(glow.w)));
 				}
 				// (their halos one over another : never much more than one)
 				const gathered = halo.div(sqrt(halo.r.mul(halo.r).add(1)));
 				const lit = focused.add(gathered.mul(FIREFLY.haze)).min(vec3(4)) as Vec3;
 
-				const frosted = this.frost.over(lit, u.skyColor, veil, scratches);
+				const frosted = ice ? this.frost.over(lit, u.skyColor, ice.veil, ice.scratches) : lit;
 
 				const centered = uv.sub(0.5).mul(vec2(aspect, 1).mul(0.85));
 				const vignette = float(1).sub(smoothstep(0.25, 0.95, length(centered)).mul(this.vignette));
-				const o = this.texel.mul(9);
-				const wide = gather
-					.sample(uv.add(o))
-					.add(gather.sample(uv.sub(o)))
-					.add(gather.sample(uv.add(vec2(o.x, o.y.negate()))))
-					.add(gather.sample(uv.add(vec2(o.x.negate(), o.y))))
-					.rgb.mul(0.25);
+				const around = () => {
+					const o = this.texel.mul(9);
+					return gather
+						.sample(uv.add(o))
+						.add(gather.sample(uv.sub(o)))
+						.add(gather.sample(uv.add(vec2(o.x, o.y.negate()))))
+						.add(gather.sample(uv.add(vec2(o.x.negate(), o.y))))
+						.rgb.mul(0.25);
+				};
+				const wide = plain ? (sharp.rgb as Vec3) : around();
 				const bloom = max(wide.sub(0.88), vec3(0)).mul(0.18);
 				// (a warm tint rather than a veil : it never pales the lawn)
 				const fromSun = uv.sub(vec2(0.02, -0.12)).mul(vec2(aspect, 1));
@@ -326,10 +347,13 @@ export class Post {
 				const bare = float(1)
 					.sub(smoothstep(0.004, 0.03, length(sharp.rgb.sub(sitePaper))))
 					.mul(this.papered);
-				const paper = sRGBTransferOETF(sitePaper) as Vec3;
-				const encoded = mix(sRGBTransferOETF(shown) as Vec3, paper, bare) as Vec3;
+				const encode = plain ? quickSRGB : (color: Vec3) => sRGBTransferOETF(color) as Vec3;
+				const paper = this.paper as unknown as Vec3;
+				const encoded = mix(encode(shown as Vec3), paper, bare) as Vec3;
 				const ragged = interleavedGradientNoise(screenCoordinate.xy.mul(0.25)).mul(0.12);
 				const revealed = mix(paper, encoded, smoothstep(0, 1, this.reveal.mul(1.12).sub(ragged)));
+
+				if (plain) return vec4(revealed, 1);
 
 				const lum = dot(revealed, vec3(0.299, 0.587, 0.114));
 				const grainNoise = interleavedGradientNoise(
@@ -353,6 +377,7 @@ export class Post {
 	}
 
 	public render() {
+		this.paper.value.copy(u.paper.value).convertLinearToSRGB();
 		this.frame.value = (this.frame.value + 1) % 1000;
 		this.pipeline.render();
 	}

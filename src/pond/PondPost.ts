@@ -18,6 +18,7 @@ import {
 } from 'three/tsl';
 import { type Camera, RenderPipeline, type RenderTarget, type Scene, Vector2, type WebGPURenderer } from 'three/webgpu';
 
+import { drawnBySoftware } from '../garden/gpu';
 import { FROST, Frost } from '../garden/post/Frost';
 import { pu } from './looks';
 import { SHORE } from './shore';
@@ -96,6 +97,8 @@ export class PondPost {
 
 	/** A frame : the frost's reach, the pointer wiping it (screen uv, y down ; null when away) */
 	public update(delta: number, amount: number, pointer: { x: number; y: number } | null) {
+		// (none where the processor draws, as on the garden : the whole image read twice more for it)
+		if (drawnBySoftware()) amount = 0;
 		this.amount.value = amount;
 		// (only with some frost on the lens : in other seasons, it was sent to the GPU fifteen times a second, unseen)
 		this.frost.update(delta, pointer, amount > 0.001);

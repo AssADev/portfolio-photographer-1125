@@ -3,6 +3,7 @@ import { MathUtils, TimestampQuery } from 'three/webgpu';
 import { isHandheld } from '#utils/device.ts';
 
 import type { Renderer } from './Renderer';
+import { drawnBySoftware } from './gpu';
 import { pacesHeld } from './paceHold';
 
 /**
@@ -153,7 +154,7 @@ export class Pace {
 
 	/** The least that share may ever be */
 	public get lowest() {
-		return this.handheld ? 1 : STRAINED;
+		return this.handheld || drawnBySoftware() ? 1 : STRAINED;
 	}
 
 	/** A phone its least was too much for : thirty frames a second, evenly */
@@ -229,6 +230,7 @@ export class Pace {
 
 	/** How long a frame should take (s) */
 	private get aim() {
+		if (drawnBySoftware()) return 1 / 24;
 		return this.capped || this.halved ? 1 / 30 : Math.max(this.vsync, 1 / 60);
 	}
 

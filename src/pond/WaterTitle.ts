@@ -3,6 +3,7 @@ import {
 	float,
 	mix,
 	saturate,
+	max,
 	screenSize,
 	screenUV,
 	sin,
@@ -191,6 +192,12 @@ export class WaterTitle {
 		made.anisotropy = 4;
 		this.textures.set(ink, made);
 		return made;
+	}
+
+	/** About the title on screen, as far as its letters are ever moved and their shade falls */
+	public about() {
+		const away = screenUV.sub(this.box.xy).abs().sub(this.box.zw.mul(0.5)).mul(vec2(screenSize.x.div(screenSize.y), 1));
+		return max(away.x, away.y).lessThan(0.08);
 	}
 
 	/** How much of a title is there at `p`, as it comes or goes : in wide soft patches, its letters never in crumbs */

@@ -37,7 +37,8 @@ import {
 import { NodeMaterial, type Texture } from 'three/webgpu';
 
 import { glowsOf, graded } from '../garden/dusk';
-import type { Float, Vec2, Vec3, Vec4 } from '../garden/shared';
+import { drawnBySoftware } from '../garden/gpu';
+import { type Float, type Vec2, type Vec3, type Vec4, atCorners } from '../garden/shared';
 import type { Ripples } from './Ripples';
 import { sunlightAt } from './Shadows';
 import type { WaterTitle } from './WaterTitle';
@@ -96,11 +97,16 @@ export const shadeAt = (maps: PondMaps, ground: Vec2, modest = false) => {
 	return mix(float(1), mix(pu.canopyShade, float(1), light), masses) as Float;
 };
 
+/** The finest of the ice's fraying */
+const frayAt = (maps: PondMaps, p: Vec2) =>
+	texture(maps.noise, p.mul(3.3).add(0.71)).level(float(0)).g.sub(0.5).mul(0.035) as Float;
+
 /** The ice's field, its edge frayed : lobed, never a clean curve (`noise` sampled at level 0 : in a vertex too) */
 export const frayedIceField = (maps: PondMaps, p: Vec2, depth: Float, frayed = true) => {
 	const broad = texture(maps.noise, p.mul(0.7).add(0.13)).level(float(0)).r.sub(0.5).mul(0.11);
-	const fine = texture(maps.noise, p.mul(3.3).add(0.71)).level(float(0)).g.sub(0.5).mul(0.035);
-	return (frayed ? iceFieldNode(p, depth).add(broad).add(fine) : iceFieldNode(p, depth).add(broad)) as Float;
+	return (
+		frayed ? iceFieldNode(p, depth).add(broad).add(frayAt(maps, p)) : iceFieldNode(p, depth).add(broad)
+	) as Float;
 };
 
 /**
@@ -221,10 +227,20 @@ const skyAt = (maps: PondMaps, dir: Vec3, from: Vec2) => {
 /** Fine ripples raised by the wind : slopes (x, z), stronger where a gust passes */
 const windSlope = (maps: PondMaps, p: Vec2, modest: boolean) => {
 	const drift = pu.windDirection.mul(pu.time.mul(0.045));
-	const gust = smoothstep(0.38, 0.78, texture(maps.noise, p.mul(0.09).sub(drift.mul(0.6))).g)
-		.mul(0.85)
-		.add(0.15)
-		.mul(pu.wind);
+	const passing = p.mul(0.09).sub(drift.mul(0.6));
+	const software = drawnBySoftware();
+	const gust = atCorners(
+		smoothstep(
+			0.38,
+			0.78,
+			(software ? texture(maps.noise, passing).level(float(0)) : texture(maps.noise, passing)).g
+		)
+			.mul(0.85)
+			.add(0.15)
+			.mul(pu.wind) as Float
+	);
+	// (where the processor draws, one look at the noise for all the waves, each its own channel)
+	const bends = software ? texture(maps.noise, p.mul(1.7)) : null;
 	let slope = vec2(0) as Vec2;
 	// (capillary waves : the short ones run faster than the long)
 	const waves: [number, number, number][] = [
@@ -246,16 +262,20 @@ const windSlope = (maps: PondMaps, p: Vec2, modest: boolean) => {
 			pu.windDirection.x.mul(s).add(pu.windDirection.y.mul(c))
 		);
 		// (slowed : true to life they flicker, too quick for the eye at this scale)
-		const phase = dot(dir, p)
-			.mul(k)
-			.sub(pu.time.mul(omega * 0.3))
-			.add(i * 1.7);
-		const warp = texture(maps.noise, p.mul(1.3 + i * 0.4).add(i * 0.17))
-			.b.sub(0.5)
-			.mul(2.5);
+		const phase = atCorners(
+			dot(dir, p)
+				.mul(k)
+				.sub(pu.time.mul(omega * 0.3))
+				.add(i * 1.7) as Float
+		);
+		const bend = bends
+			? [bends.b, bends.r, bends.g][i % 3]!
+			: texture(maps.noise, p.mul(1.3 + i * 0.4).add(i * 0.17)).b;
+		const warp = bend.sub(0.5).mul(2.5);
 		// (faded where a wave would span too few pixels : finer than the screen shows, it turns to a moiré, a grain)
+		// (the three longest, all the processor draws, never are)
 		const perPixel = fwidth(dot(dir, p).mul(k)).div(Math.PI * 2);
-		const seen = smoothstep(0.22, 0.08, perPixel);
+		const seen = software ? float(1) : smoothstep(0.22, 0.08, perPixel);
 		slope = slope.add(
 			dir.mul(
 				cos(phase.add(warp))
@@ -492,8 +512,10 @@ const whirlSlope = (p: Vec2) => {
 const faceOf = (ripples: Ripples, maps: PondMaps, modest: boolean) => {
 	const world = positionWorld;
 	const p = world.xz as Vec2;
-	const depth = depthNode(p);
-	const field = frayedIceField(maps, p, depth);
+	const depth = atCorners(depthNode(p));
+	const field = drawnBySoftware()
+		? (atCorners(frayedIceField(maps, p, depthNode(p), false)).add(frayAt(maps, p)) as Float)
+		: frayedIceField(maps, p, depth);
 	const ice = iceNode(field, pu.iceThreshold);
 	const open = float(1).sub(ice);
 	const surface = vec3(p.x, 0, p.y) as Vec3;
@@ -562,7 +584,9 @@ const depthsOf = (
 		pu.litterColor.mul(leaves.tone.mul(0.7).add(0.55)),
 		leaves.cover.mul(smoothstep(1.15, 0.35, depth)).mul(0.72)
 	) as Vec3;
-	const fireflies = glowsAt(vec3(bottom.x, depth.negate(), bottom.y) as Vec3);
+	const fireflies = drawnBySoftware()
+		? atCorners(glowsAt(vec3(p.x, depth.negate(), p.y) as Vec3))
+		: glowsAt(vec3(bottom.x, depth.negate(), bottom.y) as Vec3);
 	const onBottom = pu.sunColor
 		.mul(pu.sunDirection.y.mul(sunlit).mul(float(1).add(glow)))
 		.add(pu.skyZenith.mul(0.62).add(pu.skyHorizon.mul(0.18)))
@@ -652,7 +676,7 @@ export function createWaterMaterial(
 		const { p, field, ice, open, surface, windy, slope, rings, n, toEye, fresnel } = face;
 		const { clearBody, sunOnSurface, sky, clear } = depthsFrom(depths);
 		// (the fireflies' light on the surface, once : on the water and on the snow)
-		const glowHere = glowsAt(surface);
+		const glowHere = atCorners(glowsAt(surface));
 
 		// (the page's title, written a little under the face : lit as what lies there is, its soft shade under it, the
 		// stems and all that swims over it)
@@ -668,7 +692,9 @@ export function createWaterMaterial(
 			.div(taps.length);
 		const letter = float(0).toVar();
 		const letterShade = float(0).toVar();
-		If(title.amount.greaterThan(0.002), () => {
+		const called = title.amount.greaterThan(0.002);
+		// (where the processor draws, only about its words)
+		If(drawnBySoftware() ? called.and(title.about()) : called, () => {
 			const { cover, shade } = title.at(maps, p, ripples.slopeAt(p, false, TITLE_REACH), windy);
 			letter.assign(cover);
 			letterShade.assign(shade);
@@ -738,8 +764,9 @@ export function createWaterMaterial(
 			.add(rock(0.19, -0.5, 0.87, -1.25).mul(0.55))
 			.add(rock(0.47, 0.96, 0.28, 0.6).mul(0.6))
 			.mul(pu.wind.mul(0.0006).add(0.0009))
-			.add(rings.clamp(-0.06, 0.06).mul(0.3));
-		const moonMirror = reflect(toEye.negate(), normalize(vec3(swell.x.negate(), 1, swell.y.negate())));
+			.add(rings.clamp(-0.06, 0.06).mul(0.3))
+			.toVar();
+		const moonMirror = reflect(toEye.negate(), normalize(vec3(swell.x.negate(), 1, swell.y.negate()))).toVar();
 		const aside = moonMirror.sub(pu.moon);
 		const off = length(aside);
 		const seas = texture(maps.noise, aside.xz.mul(9).add(0.31)).level(float(2)).r;
@@ -813,9 +840,15 @@ export function createWaterMaterial(
 			copper.assign(mix(vec3(1), vec3(0.74, 0.23, 0.1), shadow.mul(pu.eclipse.w)));
 			dimmed.assign(mix(vec3(1), vec3(0.62, 0.26, 0.16), pu.eclipse.z));
 		});
-		const moonlight = vec3(0.86, 0.93, 1)
-			.mul(disc.mul(0.92).mul(copper).add(moonHalo.mul(dimmed)))
-			.mul(moonSeen);
+		const moonlight = vec3(0).toVar();
+		// (by day there is none : not worked out for nothing)
+		If(pu.moonlit.greaterThan(0.001), () => {
+			moonlight.assign(
+				vec3(0.86, 0.93, 1)
+					.mul(disc.mul(0.92).mul(copper).add(moonHalo.mul(dimmed)))
+					.mul(moonSeen)
+			);
+		});
 		// (now and then a shooting star, or a whole shower : a thin line of light, brightest at its head. A reflection : pale,
 		// no glare round it, its line rocked and frayed by the same swell)
 		const falling = float(0).toVar();

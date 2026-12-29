@@ -25,11 +25,13 @@ import { DoubleSide, Mesh, NodeMaterial, PlaneGeometry } from 'three/webgpu';
 import {
 	type Vec2,
 	type Vec3,
+	atCorners,
 	cellRandom,
 	dapple,
 	fieldInside,
 	foliageLight,
 	lawnAt,
+	lightAtCorners,
 	output,
 	sampleNoise,
 	seasonShare,
@@ -37,6 +39,7 @@ import {
 	u
 } from '../shared';
 import { FIELD } from '../config';
+import { drawnBySoftware } from '../gpu';
 import type { GroundInputs } from './Grass';
 
 /** The blanket's grid over the fields' window (a vertex every two texels of the fields) */
@@ -139,10 +142,11 @@ export class Snow {
 				const offset = vec2(x, y).mul(texels / FIELD.resolution) as Vec2;
 				return at(offset).sub(at(offset.negate() as Vec2)).div(texels * 2);
 			};
-			const slope = vec2(
-				across(2.5, 1, 0).add(across(5.5, 1, 0)).mul(0.5),
-				across(2.5, 0, 1).add(across(5.5, 0, 1)).mul(0.5)
-			)
+			const both = (x: number, y: number) => across(2.5, x, y).add(across(5.5, x, y)).mul(0.5);
+			// (where the processor draws : from here to there only, two looks at it instead of eight)
+			const ahead = (x: number, y: number) =>
+				at(vec2(x, y).mul(2 / FIELD.resolution) as Vec2).sub(track).div(2);
+			const slope = (drawnBySoftware() ? vec2(ahead(1, 0), ahead(0, 1)) : vec2(both(1, 0), both(0, 1)))
 				.div(u.fieldSize.div(FIELD.resolution))
 				.mul(vDepth.mul(TRACK_DEPTH).add(0.03).mul(4.4));
 			// (its sides : where the track's depth changes)
@@ -157,8 +161,15 @@ export class Snow {
 			// (the track's sides shade its floor a little)
 			// (the sheets' shadows read here, at each pixel : at the blanket's vertices they came out in steps)
 			const shade = texture(this.inputs.press.texture, vCoord as Vec2).g;
-			const sunlit = shade.mul(dapple(positionWorld)).mul(float(1).sub(side.mul(0.12)));
-			const lit = foliageLight(albedo, n, view, positionWorld, float(1), sunlit, float(0.25));
+			const sunlit = shade.mul(atCorners(dapple(positionWorld))).mul(float(1).sub(side.mul(0.12)));
+			const eased = () => {
+				const light = lightAtCorners(vNormal, view, positionWorld, float(1), float(1), float(0.25));
+				const facing = (normal: Vec3) => dot(normal, u.sunDirection).add(0.14).max(0.02);
+				return albedo.mul(light.sky.add(light.sun.mul(sunlit).mul(facing(n).div(facing(vNormal))))) as Vec3;
+			};
+			const lit = drawnBySoftware()
+				? eased()
+				: foliageLight(albedo, n, view, positionWorld, float(1), sunlit, float(0.25));
 			// Glints where the sun catches its crystals
 			const half = normalize(u.sunDirection.add(view));
 			// (each a round point, one crystal in a hundred, turning on and off as the eye moves : never a line)

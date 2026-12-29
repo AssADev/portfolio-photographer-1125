@@ -19,6 +19,7 @@ import {
 	Vector3
 } from 'three/webgpu';
 
+import { drawnBySoftware } from '../garden/gpu';
 import type { Float, Vec3 } from '../garden/shared';
 
 /** The sun's shadow map : its side (texels) */
@@ -62,7 +63,9 @@ export const sunlightAt = (world: Vec3, soft: number | Float = 0.012, bias: numb
 	const depth = clip.z.mul(FAR).sub(bias);
 	const reach = (typeof soft === 'number' ? float(soft) : soft).div(sunExtent).mul(SIZE);
 	let lit = float(0) as Float;
-	TAPS.forEach(([x, y]) => {
+	// (where the processor draws, the nearest only)
+	const taps = drawnBySoftware() ? TAPS.slice(0, 5) : TAPS;
+	taps.forEach(([x, y]) => {
 		const texel = clamp(floor(at.add(vec2(x, y).mul(reach))), 0, SIZE - 1);
 		const stored = textureLoad(shadowMap, ivec2(texel)).r;
 		lit = lit.add(stored.greaterThan(depth).select(float(1), float(0))) as Float;
@@ -70,7 +73,7 @@ export const sunlightAt = (world: Vec3, soft: number | Float = 0.012, bias: numb
 	// (past the map's edge, nothing known : full light, reached smoothly ; never its last texels streaked on, nor a line)
 	const centred = clip.xy.abs();
 	const known = smoothstep(1, 0.8, max(centred.x, centred.y));
-	return mix(float(1), lit.div(TAPS.length), known) as Float;
+	return mix(float(1), lit.div(taps.length), known) as Float;
 };
 
 /** A caster's material : its own shape (`position`, world ; none : its geometry's), drawn as its distance from the sun */

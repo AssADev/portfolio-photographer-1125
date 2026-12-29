@@ -85,8 +85,8 @@ export const QUALITY_SETTINGS = {
  */
 export const MODEST_SETTINGS = { dofTaps: 10, occlusionTaps: 6, density: 650, wider: 1.3, litter: 0.6 } as const;
 
-/** Pixels drawn per CSS px where no GPU draws : blurred, but it moves */
-const SOFTWARE_RATIO = 0.5;
+/** Pixels drawn per CSS px where no GPU draws, at the least and the finest : a few images a second, but never a smear */
+const SOFTWARE_RATIO = { least: 0.75, finest: 1 };
 
 /**
  * A scene made ahead, behind another : its shaders are the same whatever its size, so it is made small, and takes its
@@ -96,7 +96,7 @@ export const AHEAD_RATIO = 0.25;
 
 /** The most pixels drawn per CSS px, on this screen, up to `most` */
 export const finestRatio = (most: number) =>
-	drawnBySoftware() ? SOFTWARE_RATIO : Math.min(window.devicePixelRatio || 1, most);
+	drawnBySoftware() ? SOFTWARE_RATIO.finest : Math.min(window.devicePixelRatio || 1, most);
 
 /** Drawn finely enough for the larger pictures to show */
 export const isDense = () => finestRatio(2) >= 1.5;
@@ -105,7 +105,8 @@ export const isDense = () => finestRatio(2) >= 1.5;
 const LEAST_ON_PHONE = 1.5;
 
 /** The fewest pixels drawn per CSS px, out of `finest` : the screen's own, or on a dense screen 0.6 of its finest */
-const leastRatio = (finest: number) => Math.min(finest, Math.max(1, finest * 0.6));
+const leastRatio = (finest: number) =>
+	drawnBySoftware() ? SOFTWARE_RATIO.least : Math.min(finest, Math.max(1, finest * 0.6));
 
 /**
  * The finest and the least a scene of this size is drawn at (pixels per CSS px, up to `most`), within `pixels` in all. (On
@@ -251,7 +252,10 @@ export const OCCLUSION = {
 } as const;
 
 export const FIELD = {
-	resolution: 448,
+	/** (drawn again at every frame : half as fine where the processor draws) */
+	get resolution() {
+		return drawnBySoftware() ? 224 : 448;
+	},
 	/** Radius (units), spring (Hz), damping ratio */
 	radius: 0.42,
 	frequency: 2.1,

@@ -25,6 +25,7 @@ import {
 	uint,
 	uniform,
 	uniformArray,
+	varying,
 	vec2,
 	vec3,
 	vec4
@@ -51,6 +52,7 @@ import { SITE_PAPER } from '#utils/sitePaper.ts';
 
 import { GRASS } from './config';
 import { FIREFLY, RESTING_RHYTHM, glowsOf, graded } from './dusk';
+import { drawnBySoftware } from './gpu';
 import { SEASON_LOOKS, type SeasonLook } from './seasons';
 
 export type Float = Node<'float'>;
@@ -382,6 +384,20 @@ export const foliageLight = Fn(
 		return diffuse.add(transmitted);
 	}
 );
+
+/**
+ * What changes slowly over a surface : worked out at its corners where the processor draws, at each pixel elsewhere (a
+ * million of them, each looking at the fireflies, the boughs, the lamp : half its frame)
+ */
+export const atCorners = <T extends Float | Vec2 | Vec3>(node: T) =>
+	(drawnBySoftware() ? varying(node as unknown as Vec3) : node) as unknown as T;
+
+/** `foliageLight` for any colour, at a surface's corners : what the sky and the lamps give it, what the sun does */
+export const lightAtCorners = (n: Vec3, toEye: Vec3, world: Vec3, occlusion: Float, sunlit: Float, through: Float) => {
+	const under = (sun: Float) => foliageLight(vec3(0.5), n, toEye, world, occlusion, sun, through).mul(2) as Vec3;
+	const sky = under(float(0));
+	return { sky: varying(sky) as unknown as Vec3, sun: varying(under(sunlit).sub(sky)) as unknown as Vec3 };
+};
 
 const lampAt = (world: Vec3, n: Vec3) => {
 	const offset = u.lamp.xyz.sub(world);

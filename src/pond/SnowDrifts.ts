@@ -33,7 +33,8 @@ import { DoubleSide, Mesh, NodeMaterial, PlaneGeometry, QuadMesh, RenderTarget, 
 
 import type { Renderer } from '../garden/Renderer';
 import { drawnInBackground } from '../garden/background';
-import type { Float, Vec2, Vec3, Vec4 } from '../garden/shared';
+import { drawnBySoftware } from '../garden/gpu';
+import { type Float, type Vec2, type Vec3, type Vec4, atCorners } from '../garden/shared';
 import { trackTargets } from '../garden/targets';
 import { type Shadows, sunlightAt } from './Shadows';
 import type { WaterTitle } from './WaterTitle';
@@ -42,6 +43,8 @@ import { pu } from './looks';
 import { type PondMaps, frayedIceField, glint, glowsAt, grade, holesAt, shadeAt } from './water';
 
 const SEGMENTS = 224;
+/** Where the processor draws : a quarter of the corners, each of them long to work out (its edge and its tracks are drawn at each pixel) */
+const SOFTWARE_SEGMENTS = 112;
 const TRACK_SIZE = 512;
 const MAX_STROKES = 6;
 /** A drift's height (m), the track's width (m), how long a track takes to fill in again (s) */
@@ -60,6 +63,7 @@ const HOLE_SLOPE = 0.055;
  */
 export class SnowDrifts {
 	public readonly mesh: Mesh;
+	private readonly segments: number;
 	/** Where its shadow is cast from : the drifts only */
 	private readonly origin = uniform(new Vector2());
 	private readonly extent = uniform(4);
@@ -97,7 +101,8 @@ export class SnowDrifts {
 		tracks.depthTest = tracks.depthWrite = false;
 		tracks.fragmentNode = this.stepped();
 		this.quad = new QuadMesh(tracks);
-		this.mesh = new Mesh(new PlaneGeometry(1, 1, SEGMENTS, SEGMENTS), this.material());
+		this.segments = drawnBySoftware() ? SOFTWARE_SEGMENTS : SEGMENTS;
+		this.mesh = new Mesh(new PlaneGeometry(1, 1, this.segments, this.segments), this.material());
 		this.mesh.frustumCulled = false;
 		this.mesh.name = 'Drifts';
 		this.mesh.renderOrder = 1;
@@ -122,7 +127,7 @@ export class SnowDrifts {
 		}
 		// (its span by steps of 1.5 m : the camera's sway never stretches the grid, nor the tracks under it)
 		extent = Math.ceil(extent / 1.5) * 1.5;
-		const spacing = extent / SEGMENTS;
+		const spacing = extent / this.segments;
 		this.extent.value = extent;
 		// (moved by whole steps of its grid : its vertices keep their places, the drifts never swim)
 		this.origin.value.set(
@@ -179,6 +184,13 @@ export class SnowDrifts {
 				.sub(this.trackAt(p.sub(offset) as Vec2))
 				.div(this.cell.mul(texels * 2));
 		};
+		// (where the processor draws : from here to there only, two looks at it instead of eight)
+		if (drawnBySoftware()) {
+			const here = this.trackAt(p);
+			const ahead = (x: number, y: number) =>
+				this.trackAt(p.add(vec2(x, y).mul(this.cell.mul(2.5))) as Vec2).sub(here).div(this.cell.mul(2.5));
+			return vec2(ahead(1, 0), ahead(0, 1)) as Vec2;
+		}
 		// (a near difference and a wide one : a single one shows the texels in the slope)
 		return vec2(
 			across(1.5, 1, 0)
@@ -271,6 +283,12 @@ export class SnowDrifts {
 		const vNormal = varying(normalize(vec3(slopes.x.negate(), 1, slopes.y.negate())));
 		const vOutside = varying(dug.x);
 		const vHeight = varying(height);
+		const software = drawnBySoftware();
+		const glow = atCorners(
+			Fn(() =>
+				glowsAt(software ? (vec3(ground.x, height, ground.y) as Vec3) : (positionWorld as unknown as Vec3))
+			)() as unknown as Vec3
+		);
 
 		material.fragmentNode = Fn(() => {
 			const world = positionWorld as unknown as Vec3;
@@ -310,7 +328,7 @@ export class SnowDrifts {
 			// (kept off its own shade the more the light grazes it : by the low moon, never striped nor stepped by the map's
 			// texels, only a drift standing in the light shading the snow behind it)
 			const grazing = float(1).sub(saturate(dot(vNormal as unknown as Vec3, pu.sunDirection)));
-			const sunlit = shadeAt(this.maps, world.xz as Vec2).mul(
+			const sunlit = shadeAt(this.maps, world.xz as Vec2, software).mul(
 				sunlightAt(world, 0.02, grazing.mul(0.06).add(0.008))
 			);
 			// (as the garden's : the sun models it, its drifts and its tracks in relief ; the sky fills the shade, bluer)
@@ -322,7 +340,7 @@ export class SnowDrifts {
 				.add(vec3(0.1, 0.13, 0.21).mul(pu.night))
 				.mul(n.y.mul(0.4).add(0.6))
 				.mul(float(1).sub(track.mul(0.18)));
-			const lit = albedo.mul(sun.add(sky).add(glowsAt(world).mul(0.3)));
+			const lit = albedo.mul(sun.add(sky).add(glow.mul(0.3)));
 			// (glints where the sun catches its crystals)
 			const half = normalize(pu.sunDirection.add(view));
 			const sparkle = glint(world.xz as Vec2, view as Vec3, 37)

@@ -20,6 +20,7 @@ import { type Spring, spring } from '#utils/spring.ts';
 import { resized } from '#utils/storyblokImage.ts';
 
 import { PATH, PRINT, frameOf } from '../config';
+import { drawnBySoftware } from '../gpu';
 import {
 	type ExtraPlacement,
 	type GardenItem,
@@ -141,6 +142,8 @@ export type ScreenQuad = {
 };
 
 const ARRIVAL = 4.2;
+/** Over the lawn ; before it where the processor draws : the grass they hide is then never coloured */
+const sheetOrder = () => (drawnBySoftware() ? 0.5 : 2);
 /** Back from a project : how much quicker its print's note and pictures come out, and the prints around come in */
 const RETURN_PACE = { taken: 2, around: 1.35 };
 /** Back from a project : where its print's arrival takes up (its note and its pictures still under it) */
@@ -264,7 +267,7 @@ class Extra {
 		this.mesh = new Mesh(geometry);
 		wear(this.mesh, this.paper);
 		this.mesh.visible = false;
-		this.mesh.renderOrder = 2;
+		this.mesh.renderOrder = sheetOrder();
 		this.paper.uniforms.seed.value = random(seed) * 10;
 		// (barely curled : stacked under the print and one another, they must never cross)
 		this.paper.uniforms.curl.value = 0.04 + random(seed + 1) * 0.08;
@@ -426,17 +429,17 @@ class Print {
 		wear(this.tag, this.printPaper);
 		this.tag.name = `Tag ${item.number}`;
 		this.tag.visible = false;
-		this.tag.renderOrder = 2;
+		this.tag.renderOrder = sheetOrder();
 		this.line = new Mesh(geometry);
 		wear(this.line, this.printPaper);
 		this.line.name = `Line ${item.number}`;
 		this.line.visible = false;
-		this.line.renderOrder = 2;
+		this.line.renderOrder = sheetOrder();
 		this.print.name = `Print ${item.number}`;
 		this.note.name = `Note ${item.number}`;
 		this.print.visible = this.note.visible = false;
-		this.print.renderOrder = 2;
-		this.note.renderOrder = 2;
+		this.print.renderOrder = sheetOrder();
+		this.note.renderOrder = sheetOrder();
 		this.printPaper.uniforms.seed.value = random(index) * 10;
 		this.extras = (item.extras ?? []).map((picture, k) => new Extra(picture, index * 13 + k * 5, press));
 	}
@@ -499,9 +502,9 @@ class Print {
 		// (its label as wide as its name, measured now its font is there)
 		if (!this.notePaper && !this.bare) this.place(...this.placed);
 		const { noteSize, noteLines, tagSize, lineSize, photo } = this.placement;
-		// (its words sharp are the page's, once it lies still : drawn here for it moving, a little blurred anyway — a
-		// smaller canvas, far quicker to draw and to send to the GPU)
-		const scale = MathUtils.clamp(this.detail, 420, this.inked ? 1000 : 1600);
+		// (its words sharp are the page's, once it lies still : drawn here for it moving — a smaller canvas, quicker to draw
+		// and to send to the GPU, though finer than the screen, or they read blurred as it scrolls)
+		const scale = MathUtils.clamp(this.detail * 1.7, 700, this.inked ? 1000 : 1600);
 		if (!this.notePaper && !this.bare) {
 			this.noteMap = drawNote(this.item, noteLines, noteSize.x, noteSize.y, scale);
 			this.notePaper = createPaper(this.noteMap, 'note');
@@ -1112,7 +1115,8 @@ export class Prints {
 									this.calm *
 									(1 - MathUtils.smoothstep(distance, 1, 1.015)) *
 									MathUtils.smoothstep(distance, -0.4, -0.385)
-								: 1 - MathUtils.smoothstep(Math.abs(distance), 0.04, 0.14))
+								: // (one off the middle too, the path left halfway between two : as sharp, once all is still)
+									Math.max(this.calm, 1 - MathUtils.smoothstep(Math.abs(distance), 0.04, 0.14)))
 						: 0;
 				print.overflown = MathUtils.damp(
 					print.overflown,

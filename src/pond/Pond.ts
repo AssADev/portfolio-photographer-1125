@@ -35,7 +35,7 @@ import { Slices, drawables, drawnAlone, drawnInBackground, writtenInSlices } fro
 import { AHEAD_RATIO, ratiosWithin } from '../garden/config';
 import { DUSK_TIME } from '../garden/dusk';
 import { eclipse } from '../garden/eclipse';
-import { type FoundGPU, compiledIn, isShaken, isSmallGPU } from '../garden/gpu';
+import { type FoundGPU, compiledIn, drawnBySoftware, isShaken, isSmallGPU } from '../garden/gpu';
 import { Pace, remembered } from '../garden/pace';
 import type { Season } from '../garden/seasons';
 import type { Vec2 } from '../garden/shared';
@@ -373,7 +373,9 @@ export class Pond {
 			LEAST_SHARPNESS * this.pace.floor,
 			1
 		);
-		this.water = new Mesh(new PlaneGeometry(80, 80));
+		// (where the processor draws, what changes slowly over it is worked out at its corners : one every 25 cm)
+		const [wide, corners] = drawnBySoftware() ? [40, 160] : [80, 1];
+		this.water = new Mesh(new PlaneGeometry(wide, wide, corners, corners));
 		this.water.rotation.x = -Math.PI / 2;
 		this.water.frustumCulled = false;
 		this.depths = new WaterDepths(this.ripples, maps, this.water, small);

@@ -31,9 +31,10 @@ const fit = (
 	size: number,
 	max: number
 ) => {
-	// (its font set whatever its size : far off, a tag's words are drawn at 7 px)
+	// (its font set whatever its size : far off, a tag's words are drawn at 7 px. A hair of room : its label cut to its name,
+	// a rounding shrank it at one size and not at another, and its two drawings showed doubled as one gave way to the other)
 	context.font = font(size);
-	for (const least = size / 4; size > least && context.measureText(text).width > max; context.font = font(size))
+	for (const least = size / 4; size > least && context.measureText(text).width > max * 1.02; context.font = font(size))
 		size *= 0.96;
 	return size;
 };

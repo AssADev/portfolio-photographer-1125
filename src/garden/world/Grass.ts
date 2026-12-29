@@ -23,7 +23,8 @@ import {
 	uniform,
 	varying,
 	vec2,
-	vec3
+	vec3,
+	vec4
 } from 'three/tsl';
 import {
 	BufferAttribute,
@@ -42,6 +43,7 @@ import {
 } from 'three/webgpu';
 
 import { GRASS, WIND } from '../config';
+import { drawnBySoftware } from '../gpu';
 import {
 	type Float,
 	type Vec2,
@@ -58,7 +60,8 @@ import {
 	seasonShare,
 	seasonValue,
 	snowAt,
-	u
+	u,
+	viewDistance
 } from '../shared';
 import { PRESS_REACH } from './Field';
 import type { Wind } from './Wind';
@@ -311,9 +314,9 @@ export class Grass {
 	}
 
 	/** Deep under a sheet, or under the snow but for a few : no blade (1 : it stands, 0 : not) */
-	private standing(cell: Vec2, root: Vec2, press: Vec4, packed: Float) {
+	private standing(cell: Vec2, snow: Float, press: Vec4, packed: Float) {
 		const clear = step(press.r, cellRandom(cell, 21).mul(0.06).add(1.92));
-		const deep = smoothstep(0.24, 0.6, snowAt(root, seasonShare(root)));
+		const deep = smoothstep(0.24, 0.6, snow);
 		const keep = mix(float(1), float(SNOW_BLADES), deep).mul(float(1).sub(smoothstep(0.1, 0.4, packed).mul(deep)));
 		const poking = step(cellRandom(cell, 19), keep).max(float(1).sub(this.snowing));
 		return clear.mul(poking) as Float;
@@ -469,7 +472,7 @@ export class Grass {
 			.add(spread.mul(side.mul(width)));
 		// (those that do not stand are folded into a point : nothing of them is drawn)
 		material.positionNode = world.mul(
-			this.standing(cell as Vec2, root, press as unknown as Vec4, track as Float).mul(step(1e-4, grown))
+			this.standing(cell as Vec2, snow, press as unknown as Vec4, track as Float).mul(step(1e-4, grown))
 		);
 
 		const normal = normalize(cross(right, tangent));
@@ -587,7 +590,12 @@ export class Grass {
 					gust: gustAmount.min(1) as Float
 				})
 			);
-			material.fragmentNode = Fn(() => output(vLit.mul(drawnAcross().drawn) as Vec3))();
+			material.fragmentNode = Fn(() => {
+				const { drawn } = drawnAcross();
+				// (where the processor draws, its colours graded at its points too)
+				if (drawnBySoftware()) return vec4(varying(output(vLit as Vec3).rgb).mul(drawn), viewDistance());
+				return output(vLit.mul(drawn) as Vec3);
+			})();
 			return;
 		}
 

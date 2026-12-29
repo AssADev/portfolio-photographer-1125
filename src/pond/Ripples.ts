@@ -3,6 +3,7 @@ import { HalfFloatType, LinearFilter, NodeMaterial, QuadMesh, RGFormat, RenderTa
 
 import { drawnInBackground } from '../garden/background';
 import type { Renderer } from '../garden/Renderer';
+import { drawnBySoftware } from '../garden/gpu';
 import type { Float, Vec2, Vec4 } from '../garden/shared';
 
 export const MAX_IMPULSES = 24;
@@ -121,17 +122,21 @@ export class Ripples {
 	}
 
 	/** Height (m) at a world point (x, z), 0 outside the square */
-	public heightAt(p: Vec2, level = false) {
+	public heightAt(p: Vec2, level = false, inside = this.inside(p)) {
 		const uv = p.div(this.cellSize.mul(this.size));
 		const state = level ? this.readNode.sample(uv).level(float(0)) : this.readNode.sample(uv);
-		return state.r.mul(this.inside(p)) as Float;
+		return state.r.mul(inside) as Float;
 	}
 
 	/** Its slope (dh/dx, dh/dz) */
 	public slopeAt(p: Vec2, level = false, reach = 1) {
 		const e = this.cellSize.mul(reach);
-		const h = (dx: number, dz: number) => this.heightAt(p.add(vec2(e.mul(dx), e.mul(dz))) as Vec2, level);
-		return vec2(h(1, 0).sub(h(-1, 0)), h(0, 1).sub(h(0, -1))).div(e.mul(2)) as Vec2;
+		// (where the processor draws, how far inside its square it is : told once, not at each of the four)
+		const once = drawnBySoftware() && !level;
+		const h = (dx: number, dz: number) =>
+			this.heightAt(p.add(vec2(e.mul(dx), e.mul(dz))) as Vec2, level, once ? float(1) : undefined);
+		const slope = vec2(h(1, 0).sub(h(-1, 0)), h(0, 1).sub(h(0, -1))).div(e.mul(2)) as Vec2;
+		return once ? (slope.mul(this.inside(p)) as Vec2) : slope;
 	}
 
 	private inside(p: Vec2) {

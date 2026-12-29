@@ -1,11 +1,14 @@
 import { type Camera, HalfFloatType, Mesh, RenderTarget, Scene } from 'three/webgpu';
 
 import type { Renderer } from '../garden/Renderer';
+import { drawnBySoftware } from '../garden/gpu';
 import type { Ripples } from './Ripples';
 import { type PondMaps, createDepthsMaterial } from './water';
 
 /** Their share of the pond's own resolution : a quarter of its pixels, all of it soft */
 const SHARE = 0.5;
+/** The same where the processor draws : half as many again */
+const SOFTWARE_SHARE = 0.36;
 
 /**
  * What the water's face shows (its bottom, the sky in it) drawn first, coarser : whole in one shader
@@ -35,7 +38,8 @@ export class WaterDepths {
 
 	/** The pond's own size (device px) */
 	public setSize(width: number, height: number) {
-		this.target.setSize(Math.max(1, Math.round(width * SHARE)), Math.max(1, Math.round(height * SHARE)));
+		const share = drawnBySoftware() ? SOFTWARE_SHARE : SHARE;
+		this.target.setSize(Math.max(1, Math.round(width * share)), Math.max(1, Math.round(height * share)));
 	}
 
 	public render(renderer: Renderer, camera: Camera) {

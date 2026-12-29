@@ -424,6 +424,7 @@ export class Garden {
 		this.ground = new Ground(this.field.press);
 		const litter = this.modest ? MODEST_SETTINGS.litter : 1;
 		this.grass = new Grass(inputs, settings.density, this.modest, settings.wider);
+		if (drawnBySoftware()) this.grass.thin();
 		this.leaves = new Litter('leaves', inputs, litter, true, this.modest);
 		this.flowers = new Litter('flowers', inputs, litter, this.quality === 'high', this.modest);
 		this.snow = new Snow(inputs, this.modest);
@@ -457,7 +458,9 @@ export class Garden {
 		this.post = new Post(renderer, this.scene, this.camera, {
 			taps: settings.dofTaps,
 			occlusionTaps: settings.occlusionTaps,
-			samples: settings.samples
+			// (one is still a smoothed target, copied out at every frame)
+			samples: drawnBySoftware() ? 0 : settings.samples,
+			plain: drawnBySoftware()
 		});
 		if (this.reducedMotion) u.windStrength.value = 0.35;
 

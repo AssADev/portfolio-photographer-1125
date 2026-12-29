@@ -40,11 +40,13 @@ import {
 import { DoubleSide, type Mesh, NodeMaterial, type Texture, Vector2, Vector3, Vector4 } from 'three/webgpu';
 
 import { FIREFLY } from '../dusk';
+import { drawnBySoftware } from '../gpu';
 import {
 	type Float,
 	type Vec2,
 	type Vec3,
 	type Vec4,
+	atCorners,
 	cellRandom,
 	dapple,
 	fieldUV,
@@ -200,12 +202,14 @@ function createPaperMaterial(map: Texture, kind: Kind, press?: Texture) {
 		If(length(corner).greaterThan(0.008), () => {
 			Discard();
 		});
-		const facing = select(frontFacing, vNormal, vNormal.negate()) as Vec3;
+		// (which face is seen is not known at its corners)
 		const toEye = normalize(cameraPosition.sub(world));
+		const seen = drawnBySoftware() ? dot(vNormal, toEye).greaterThan(0) : frontFacing;
+		const facing = select(seen, vNormal, vNormal.negate()) as Vec3;
 
 		// Fibres of the paper, very faint :
-		const fibre = sampleNoise(coord.mul(p.size).mul(1.7).add(p.seed)).b;
-		const tooth = sampleNoise(coord.mul(p.size).mul(9).add(p.seed.mul(0.21))).r;
+		const fibre = atCorners(sampleNoise(coord.mul(p.size).mul(1.7).add(p.seed)).b);
+		const tooth = atCorners(sampleNoise(coord.mul(p.size).mul(9).add(p.seed.mul(0.21))).r);
 		const paper = vec3(0.962, 0.95, 0.918)
 			.mul(mix(float(0.982), float(1.012), fibre))
 			.mul(mix(float(0.99), float(1.008), tooth));
@@ -233,10 +237,10 @@ function createPaperMaterial(map: Texture, kind: Kind, press?: Texture) {
 			// Not there yet : the paper's own pale grey, barely darker than its frame. It develops as an instant film
 			// does : the whole picture comes up at once, faint and without colour at first, then its densities and its
 			// colours build, its middle a moment before its edges
-			const fine = sampleNoise(inPhoto.mul(vec2(7.1, 8.3)).add(p.seed.mul(0.61))).g;
+			const fine = atCorners(sampleNoise(inPhoto.mul(vec2(7.1, 8.3)).add(p.seed.mul(0.61))).g);
 			// (each point a little later the farther from the middle, and by a wide soft cloud : never a flat fade,
 			// never an edge either ; the baked noise is read coarse, its wide shapes are soft)
-			const cloud = sampleNoise(inPhoto.mul(vec2(0.42, 0.56)).add(p.seed.mul(0.37))).r;
+			const cloud = atCorners(sampleNoise(inPhoto.mul(vec2(0.42, 0.56)).add(p.seed.mul(0.37))).r);
 			const wait = cloud.mul(0.07).add(length(inPhoto.sub(0.5)).mul(0.28));
 			const coming = saturate(p.develop.sub(wait).div(0.7));
 			const shown = smoothstep(0, 0.75, coming);
@@ -317,7 +321,7 @@ function createPaperMaterial(map: Texture, kind: Kind, press?: Texture) {
 		if (kind !== 'tag') {
 			// (a narrow, even veil hugging the edge — by the sheet's own size, a small print is not buried under it —
 			// thinning out inward with no edge to it, barely uneven ; its grain a fine dusting, no patches)
-			const uneven = sampleNoise(coord.mul(p.size).mul(1.9).add(p.seed.mul(1.3))).g;
+			const uneven = atCorners(sampleNoise(coord.mul(p.size).mul(1.9).add(p.seed.mul(1.3))).g);
 			const dusting = sampleNoise(coord.mul(p.size).mul(38).add(p.seed.mul(0.7))).r;
 			const reach = p.frost
 				.mul(min(p.size.x, p.size.y))
@@ -333,25 +337,25 @@ function createPaperMaterial(map: Texture, kind: Kind, press?: Texture) {
 		// Light : soft, mostly from the sky ; the sun's dappled patches while it lies in the grass
 		const L = u.sunDirection;
 		const ndl = saturate(dot(facing, L).mul(0.5).add(0.5));
-		const dappled = mix(float(1), dapple(world).mul(0.35).add(0.65), p.lying);
+		const dappled = mix(float(1), atCorners(dapple(world)).mul(0.35).add(0.65), p.lying);
 		// (by night, the moon's cool light, and the lamp's warm pool over the print in front)
 		// (the lamp shows the photos as by day, whatever way they face : a pool around the print in front, the moon
 		// beyond it)
 		const fromLamp = world.xz.sub(u.lamp.xz);
-		const pool = exp(dot(fromLamp, fromLamp).div(-5.5));
+		const pool = atCorners(exp(dot(fromLamp, fromLamp).div(-5.5)));
 		const night = mix(vec3(0.5, 0.56, 0.72), vec3(1.03, 0.96, 0.86), pool);
 		const daylight = mix(vec3(1.02, 1.0, 0.97), night, u.dusk);
 		const brightness = mix(float(0.86), float(1.03), ndl)
 			.mul(mix(dappled, float(1), u.dusk.mul(pool)))
 			.add(p.lift.mul(0.03));
 		const warmed = mix(vec3(FIREFLY.onSheet), color.mul(FIREFLY.onPhoto), onPhoto);
-		const lit = color.mul(daylight.mul(brightness)).add(glowsAt(world).mul(p.glow).mul(warmed));
+		const lit = color.mul(daylight.mul(brightness)).add(atCorners(glowsAt(world)).mul(p.glow).mul(warmed));
 
 		// A soft window reflected in the gloss, and the sheen of the paper :
 		const reflected = reflect(toEye.negate(), facing);
-		const softbox = smoothstep(0.86, 0.98, dot(reflected, normalize(vec3(-0.45, 0.75, 0.45))));
-		const streak = smoothstep(0.9, 0.995, dot(reflected, normalize(vec3(0.5, 0.62, 0.6)))).mul(0.6);
-		const fresnel = pow(float(1).sub(saturate(dot(facing, toEye))), 4).mul(0.25);
+		const softbox = atCorners(smoothstep(0.86, 0.98, dot(reflected, normalize(vec3(-0.45, 0.75, 0.45)))));
+		const streak = atCorners(smoothstep(0.9, 0.995, dot(reflected, normalize(vec3(0.5, 0.62, 0.6)))).mul(0.6));
+		const fresnel = atCorners(pow(float(1).sub(saturate(dot(facing, toEye))), 4).mul(0.25));
 		// The gloss of the print : a thin film, its colours shifting as the sheet turns
 		const film = vec3(0.5).add(
 			vec3(0.5).mul(
