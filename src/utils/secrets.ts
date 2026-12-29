@@ -14,6 +14,7 @@ export type Secret =
 	| 'shower'
 	| 'clover'
 	| 'rabbit'
+	| 'squirrel'
 	| 'hedgehog'
 	| 'hoglets'
 	| 'robin'

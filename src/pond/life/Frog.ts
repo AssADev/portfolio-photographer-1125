@@ -12,7 +12,7 @@ import type { PondMaps } from '../water';
 
 import { Beast, type Section, type Tint, standing } from './Beast';
 import { DIVE, type Surroundings, apart, deepWay, sectionAt, wrapAngle } from './common';
-import { modelHat } from './festive';
+import { type Hat, modelHat, wearHat } from './festive';
 import { dabs } from './light';
 
 const SIZE = 0.088;
@@ -71,7 +71,7 @@ export class Frog {
 	private readonly crowned = lucky('frog', CROWN_ODDS);
 	/** In Christmas week, its red hat, its crown left at home */
 	private readonly festive = feast() === 'christmas';
-	private hat!: [hat: number, tip: number];
+	private hat!: Hat;
 	private state: 'away' | 'sitting' | 'leaping' | 'swimming' | 'floating' = 'away';
 	private over = false;
 	private x = 0;
@@ -232,7 +232,7 @@ export class Frog {
 		body.ball([0, 0.118, 0.3], [0.13, 0.06, 0.13], this.throat, () => pale, 10);
 		this.crown = this.modelCrown(trunk);
 		// (between its eyes, a little behind them)
-		this.hat = modelHat(body, trunk, { at: [0, 0.254, 0.248], r: 0.074, high: 0.21, lean: -0.05, falls: 0.7, mark: { cloth: FELT, wool: FELT } });
+		this.hat = modelHat(body, trunk, { at: [0, 0.254, 0.248], r: 0.074, high: 0.21, lean: -0.05, falls: 0.7, mark: { cloth: FELT, wool: FELT }, locks: 46 });
 		body.build(
 			maps,
 			'Frog',
@@ -578,9 +578,7 @@ export class Frog {
 		}
 		this.sacs.forEach((bone) => body.joints[bone].scale.setScalar(0.02 + sac));
 		body.joints[this.crown].scale.setScalar(!this.festive && (this.crowned || asked('frog')) ? 1 : 1e-4);
-		const [hat, tip] = this.hat;
-		body.joints[hat].scale.setScalar(this.festive ? 1 : 1e-4);
-		body.joints[tip].turn.set(Math.sin(around.time * 1.1) * 0.05 - this.stretch * 0.5, 0, 0);
+		wearHat(body, this.hat, this.festive ? 1 : 0, Math.sin(around.time * 1.1) * 0.05 - this.stretch * 0.5, 0);
 		const beat = still ? 0.5 + 0.5 * Math.sin(around.time * 9) : 0;
 		body.joints[this.throat].scale.set(1 + beat * 0.1, 1 + beat * 0.5, 1 + beat * 0.12);
 		// Its eyes shut a moment : the lid comes up from under them, then down again (and as it meets the water)

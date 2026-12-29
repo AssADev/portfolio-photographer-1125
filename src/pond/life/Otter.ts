@@ -11,7 +11,7 @@ import type { PondMaps } from '../water';
 
 import { Beast, type Section, type Tint, standing } from './Beast';
 import { DIVE, type Surroundings, sectionAt } from './common';
-import { modelHat } from './festive';
+import { type Hat, modelHat, wearHat } from './festive';
 
 const _turn = new Quaternion();
 const SIZE = 0.82;
@@ -97,7 +97,7 @@ export class Otter {
 	/** Its camera's bone ; this crossing, it has it */
 	private camera!: number;
 	private shoots = false;
-	private hat!: [hat: number, tip: number];
+	private hat!: Hat;
 	/** Its flash : how bright now (0..1), where its lens is */
 	private lit = 0;
 	private readonly lens = new Vector3();
@@ -251,7 +251,7 @@ const claw = (k: number, r: number): Section => ({ at: [paw[0] + sx * (reach * 0
 		this.camera = this.modelCamera();
 		yield;
 		// (set between its ears, clear of its eyes)
-		this.hat = modelHat(body, 0, { at: [0, 0.0385, 0.38], r: 0.036, high: 0.098, lean: -0.12, falls: 0.7, mark: { cloth: 0.035, wool: 0.3 } });
+		this.hat = modelHat(body, 0, { at: [0, 0.0385, 0.38], r: 0.036, high: 0.098, lean: -0.12, falls: 0.7, mark: { cloth: 0.035, wool: 0.3 }, locks: 46 });
 		yield;
 		body.build(
 			maps,
@@ -603,9 +603,7 @@ const claw = (k: number, r: number): Section => ({ at: [paw[0] + sx * (reach * 0
 			body.aim(bones, ways.map(([x, y, z]) => new Vector3(side * x, y, z)), front ? HANDS : UP, over);
 		}
 		body.joints[this.camera].scale.setScalar(this.shoots ? 1 : 1e-4);
-		const [hat, tip] = this.hat;
-		body.joints[hat].scale.setScalar(this.festive ? 1 : 1e-4);
-		body.joints[tip].turn.set(Math.sin(this.wave * 0.5) * 0.1, Math.sin(around.time * 0.9) * 0.08, 0);
+		wearHat(body, this.hat, this.festive ? 1 : 0, Math.sin(this.wave * 0.5) * 0.1, Math.sin(around.time * 0.9) * 0.08);
 		body.pose(standing(x, this.at.y, z, heading, Math.sin(this.wave) * 0.05 * supple - NOSE_DOWN * this.sink, this.rolled(HELD) + Math.sin(this.wave * 0.5) * 0.16 * supple, SIZE), HELD);
 		body.show(true, this.at.y > -0.17);
 		if (this.lit > 0) {

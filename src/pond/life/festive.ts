@@ -3,6 +3,8 @@ import type { Beast, Section, Tint } from './Beast';
 /** What the animals wear at Christmas : each on bones of its own, shrunk to nothing the rest of the year */
 
 type Point = [number, number, number];
+export type Hat = [hat: number, tip: number];
+export type HatLook = { at: Point; r: number; high: number; lean: number; falls: number; mark?: { cloth: number; wool: number }; locks?: number };
 
 const RED = [0.3, 0.008, 0.012];
 const CREAM = [0.8, 0.77, 0.7];
@@ -14,13 +16,14 @@ const lumps = (t: number, a: number, own: number) =>
 /**
  * A red hat, its brim round `at` (its half width `r`), its cone `high`, bent over to its white bobble. Made lying along z :
  * `lean`, how far it is tipped forward once stood up ; `falls`, which way its tip falls (rad, round the hat). `mark`, what
- * its red and its white are to the skin of the one who wears it. Its bones : the hat's, its tip's
+ * its red and its white are to the skin of the one who wears it ; `locks`, how many go round its wool, under a coat of shells.
+ * Its bones : the hat's, its tip's
  */
 export const modelHat = (
 	body: Beast,
 	parent: number,
-	{ at, r, high, lean, falls, mark }: { at: Point; r: number; high: number; lean: number; falls: number; mark: { cloth: number; wool: number } }
-): [hat: number, tip: number] => {
+	{ at, r, high, lean, falls, mark = { cloth: 0, wool: 0 }, locks = 1 }: HatLook
+): Hat => {
 	const hat = body.joint(parent, at);
 	// (its way : up, then over)
 	const steps = 14;
@@ -64,12 +67,18 @@ export const modelHat = (
 			54,
 			(t, a) => wool(t, a, own),
 			(t, a) => 1 + lumps(t, a, own) * bumps,
-			46
+			locks
 		);
 	turned(at, r * 0.97, r * 0.24, 1.3, hat, 0.028);
 	turned(way[steps], 0, r * 0.36, 4.1, tip, 0.09);
 	body.joints[hat].turn.set(-Math.PI / 2 + lean, 0, falls);
 	return [hat, tip];
+};
+
+/** Worn or not (`on`, 0..1), its tip nodding and swaying a little (rad) */
+export const wearHat = ({ joints }: Beast, [hat, tip]: Hat, on: number, nod: number, sway: number) => {
+	joints[hat].scale.setScalar(Math.max(1e-4, on));
+	joints[tip].turn.set(nod, sway, 0);
 };
 
 /** Each duckling's own */

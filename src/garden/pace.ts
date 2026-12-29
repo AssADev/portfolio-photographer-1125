@@ -1,5 +1,7 @@
 import { MathUtils, TimestampQuery } from 'three/webgpu';
 
+import { isHandheld } from '#utils/device.ts';
+
 import type { Renderer } from './Renderer';
 import { pacesHeld } from './paceHold';
 
@@ -14,7 +16,9 @@ import { pacesHeld } from './paceHold';
  * after `retryUntimed`, when the frames alone tell (each try, a second of jolts). Held `steady` seconds, its level is
  * kept for the next time (`remembered`). At its least and still late by `strain` (under forty a second), it is drawn under it
  * after all (`STRAINED`) ; `crawl` : so late that a second of it is enough to tell ; `alike` : drawn smaller and as late
- * all the same, its pixels were not the reason. What was kept is trusted for `kept` (ms) : a phone too hot, or saving its battery, is not
+ * all the same, its pixels were not the reason : as fine as it was, and left so for `unmoved` seconds. A level only guessed under
+ * the loader (`found`) is tried again after `doubted`. At thirty a second (`halved`), sixty are tried
+ * again after `whole`, three times as long after each time they were too many. What was kept is trusted for `kept` (ms) : a phone too hot, or saving its battery, is not
  * so for good
  */
 const PACE = {
@@ -32,14 +36,18 @@ const PACE = {
 	strain: 1.5,
 	crawl: 3,
 	alike: 0.95,
+	unmoved: 120,
+	doubted: 6,
+	whole: 12,
 	kept: 7_200_000
 };
 
 /**
  * How far under its least a scene is drawn where that is still too much : a little blurred, but it moves. On a screen of
- * one pixel per CSS px, most PCs', its least is its finest : there was nothing to give up, it crawled for good
+ * one pixel per CSS px, most PCs', its least is its finest : there was nothing to give up, it crawled for good. Never on a
+ * phone, held close, its pixels three to a CSS px : its prints were a smear. It draws thirty frames a second instead, as sharp
  */
-export const STRAINED = 0.6;
+const STRAINED = 0.6;
 
 /**
  * The most images a second a scene draws, and at rest, left alone for `after` (ms). A powerful Mac drew as many as its
@@ -48,7 +56,7 @@ export const STRAINED = 0.6;
  */
 const MOST = { moving: 60, resting: 30, after: 2500 };
 
-const memoryOf = (name: string) => `pace3:${name}:${screen.width}×${screen.height}@${devicePixelRatio}`;
+const memoryOf = (name: string) => `pace4:${name}:${screen.width}×${screen.height}@${devicePixelRatio}`;
 
 /**
  * What a scene's pace kept on this device, the last visit or page : the level it held steadily. It starts there, not
@@ -109,6 +117,15 @@ export class Pace {
 	private measuring = false;
 	/** Its least was too much, now or the last time (`STRAINED`) */
 	private strained = false;
+	private readonly handheld = isHandheld();
+	/** Its level was guessed before it was seen */
+	private guessed = false;
+	/** Drawn smaller for nothing : not again for so long (s) */
+	private unmoved = 0;
+	/** Seconds at thirty a second before sixty are tried again, those left ; and of that try */
+	private halfWait = PACE.whole;
+	private halfLeft = PACE.whole;
+	private wholeTrial = 0;
 	/** The GPU's timings shown wrong here (more than a frame's time, the frames on time) : the frames alone decide */
 	private untimed = false;
 	/** The last frame was one at rest */
@@ -131,13 +148,25 @@ export class Pace {
 
 	/** The least it may be drawn at, as a share of the scene's own */
 	public get floor() {
-		return this.strained ? STRAINED : 1;
+		return this.strained ? this.lowest : 1;
+	}
+
+	/** The least that share may ever be */
+	public get lowest() {
+		return this.handheld ? 1 : STRAINED;
+	}
+
+	/** A phone its least was too much for : thirty frames a second, evenly */
+	private get halved() {
+		return this.strained && this.handheld;
 	}
 
 	/** Its level found before it was ever seen : not tried finer for a while, if it was brought down to it */
 	public found(level: number, lowered: boolean) {
-		this.strained = level < this.scene.least() - 0.01;
-		if (lowered) this.ceiling = level;
+		if (!this.handheld) this.strained = level < this.scene.least() - 0.01;
+		if (!lowered) return;
+		this.ceiling = level;
+		this.guessed = true;
 	}
 
 	private refreshedAt = 0;
@@ -156,7 +185,7 @@ export class Pace {
 	/** A frame to be drawn now, `elapsed` (s) after the last ; else it is let go by (`MOST`), a whole number of refreshes apart */
 	public isDue(elapsed: number, resting: boolean) {
 		// (a tenth more : the screen's pace is never known to the bit)
-		const refreshes = Math.floor(1 / (resting ? MOST.resting : MOST.moving) / this.vsync + 0.1);
+		const refreshes = Math.floor(1 / (resting || this.halved ? MOST.resting : MOST.moving) / this.vsync + 0.1);
 		return elapsed > this.vsync * (refreshes - 0.5);
 	}
 
@@ -200,7 +229,7 @@ export class Pace {
 
 	/** How long a frame should take (s) */
 	private get aim() {
-		return this.capped ? 1 / 30 : Math.max(this.vsync, 1 / 60);
+		return this.capped || this.halved ? 1 / 30 : Math.max(this.vsync, 1 / 60);
 	}
 
 	private judge(average: number, missed: number) {
@@ -217,16 +246,38 @@ export class Pace {
 		// (frames late while the GPU's own timings show it idle : held up elsewhere, by the main thread or shaders being
 		// compiled ; drawn smaller, they would be no faster, only blurred. Busy but on time : the frames are what is seen,
 		// it stays as it is)
-		const slow = (late > PACE.late || missed >= PACE.missed) && (load === null || load > PACE.spare);
-		const spare = late < PACE.onPace && missed === 0 && (load === null || load < PACE.busy);
+		this.unmoved--;
+		const slow =
+			(late > PACE.late || missed >= PACE.missed) && (load === null || load > PACE.spare) && this.unmoved < 0;
+		// (one frame missed, a photo coming in : it still has room. A middling second takes one back, not all of them : a
+		// phone never had four in a row without a fault, and stayed blurred for good)
+		const spare = late < PACE.onPace && missed <= 1 && (load === null || load < PACE.busy);
+		const counted = (seconds: number) => (spare ? seconds + 1 : slow ? 0 : Math.max(seconds - 1, 0));
 		this.slowSeconds = slow ? this.slowSeconds + 1 : 0;
-		this.spareSeconds = spare ? this.spareSeconds + 1 : 0;
-		this.calmSeconds = spare ? this.calmSeconds + 1 : 0;
+		this.spareSeconds = counted(this.spareSeconds);
+		this.calmSeconds = counted(this.calmSeconds);
 		this.steadySeconds = slow || this.raisedFrom !== null ? 0 : this.steadySeconds + 1;
 		if (this.steadySeconds === PACE.steady) this.keep();
-		if (this.calmSeconds >= (this.untimed ? PACE.retryUntimed : PACE.retry)) {
+		if (this.calmSeconds >= (this.guessed ? PACE.doubted : this.untimed ? PACE.retryUntimed : PACE.retry)) {
 			this.calmSeconds = 0;
+			this.guessed = false;
 			this.ceiling = Infinity;
+		}
+
+		// (slow for a passing reason : at sixty again. Still too many, back to thirty at once, as sharp)
+		if (this.wholeTrial > 0) {
+			this.wholeTrial--;
+			if (slow) {
+				this.strained = true;
+				this.wholeTrial = this.slowSeconds = this.spareSeconds = 0;
+				this.halfLeft = this.halfWait *= 3;
+				return;
+			}
+		} else if (this.halved && spare && --this.halfLeft <= 0) {
+			this.strained = false;
+			this.wholeTrial = 4;
+			this.spareSeconds = 0;
+			return;
 		}
 
 		if (this.raisedFrom !== null) {
@@ -265,8 +316,29 @@ export class Pace {
 			}
 			this.before ??= { level, average };
 			// (at its least, and far from it still)
-			if (level <= scene.least() + 0.01 && late > PACE.strain) this.strained = true;
+			if (level <= scene.least() + 0.01 && late > PACE.strain && !this.strained) {
+				this.strained = true;
+				// (thirty a second from now on, and judged by that)
+				if (this.handheld) {
+					this.before = null;
+					this.ceiling = Infinity;
+					this.keep();
+					return;
+				}
+			}
 			const least = scene.least() * this.floor;
+			// (drawn at the very least, and as late as before : held up by something else, only blurred)
+			if (
+				level <= least + 0.01 &&
+				this.before.level > level + 0.02 &&
+				average > this.before.average * PACE.alike
+			) {
+				scene.set(this.before.level);
+				this.before = null;
+				this.ceiling = Infinity;
+				this.unmoved = PACE.unmoved;
+				return;
+			}
 			this.ceiling = Math.min(this.ceiling, level * 0.95);
 			if (level > least + 0.01) scene.set(Math.max(least, level * Math.sqrt(afford)));
 			// (nothing more to give up : it starts from there the next time)
@@ -279,7 +351,7 @@ export class Pace {
 		this.before = null;
 		if (scene.regain?.()) return;
 		// (by the GPU's timings : straight to what it can afford ; without them, a small step)
-		const gain = load === null ? 1.12 : Math.min(Math.sqrt(PACE.eased / Math.max(load, 0.05)), 1.5);
+		const gain = load === null ? 1.2 : Math.min(Math.sqrt(PACE.eased / Math.max(load, 0.05)), 1.5);
 		const now = scene.level();
 		const level = Math.min(scene.finest(), this.ceiling, now * gain);
 		if (level > now + 0.02) {
@@ -294,7 +366,7 @@ export class Pace {
 		if (!this.name) return;
 		try {
 			const level = +this.scene.level().toFixed(3);
-			const strained = level < this.scene.least() - 0.01;
+			const strained = this.halved || level < this.scene.least() - 0.01;
 			localStorage.setItem(memoryOf(this.name), JSON.stringify({ level, strained, at: Date.now() }));
 		} catch {
 			// (no storage : private browsing)

@@ -99,6 +99,11 @@ export class Beast {
 	public overCoat: Mesh | null = null;
 	public caster: NodeMaterial | null = null;
 
+	/** How far its triangles go, so far (each of several bodies in one mesh : drawn alone) */
+	public get reach() {
+		return this.index.length;
+	}
+
 	public joint(parent: number, at: Point) {
 		this.joints.push({
 			parent,

@@ -2,8 +2,10 @@ import { Discard, Fn, abs, attribute, cameraPosition, cos, float, fwidth, mix, n
 import { InstancedBufferAttribute, Matrix4, Mesh, NodeMaterial, type PerspectiveCamera, Vector3 } from 'three/webgpu';
 
 import { between, ease } from '#utils/math.ts';
+import { feast } from '#utils/secrets.ts';
 
 import { Beast, type Light, type Tint } from '../pond/life/Beast';
+import { type Hat, type HatLook, modelHat, wearHat } from '../pond/life/festive';
 import { cue } from '../sound/cues';
 import { type Float, type Vec2, type Vec3, type Vec4, dapple, foliageLight, lawnBehind, multiplied, output, seasonShare, snowAt, u } from './shared';
 import { restingOn } from './world/Litter';
@@ -31,7 +33,9 @@ export const inTheGrass: Light = (coat, n) => {
 	return output(foliageLight(coat.mul(1.15) as Vec3, n, toEye, at, open.mul(0.62).add(0.26) as Float, dapple(at).mul(open.mul(0.6).add(0.25)) as Float, float(0.04)) as Vec3);
 };
 
-export type Kind = 'hedgehog' | 'hoglet' | 'rabbit';
+export type Kind = 'hedgehog' | 'hoglet' | 'rabbit' | 'squirrel';
+/** Those that go by hops, on the same bones */
+export const isHopper = (kind: Kind) => kind === 'rabbit' || kind === 'squirrel';
 /** One of them : where, how long (units), which way ; walking, in the air (a leap), sat down (0..1), looking aside */
 export type Critter = {
 	kind: Kind;
@@ -46,7 +50,7 @@ export type Critter = {
 	look: number;
 	/** Rolled up (0..1) : a hedgehog */
 	ball: number;
-	/** A rabbit's hop : how far through it (1 : on the ground), how high, how much it twists in the air */
+	/** Its hop (a rabbit, a squirrel) : how far through it (1 : on the ground), how high, how much it twists in the air */
 	hop?: { at: number; high: number; twist: number };
 	/** Stood up on its haunches (0..1) : nothing of it weighs ahead */
 	rears?: number;
@@ -60,14 +64,17 @@ const parting = ({ kind, x, y, z, size, heading, leap, ball }: Critter) => ({
 	x,
 	z,
 	heading,
-	long: size * (kind === 'rabbit' ? 0.34 : 0.27) * (1 - ball * 0.75),
-	wide: size * (kind === 'rabbit' ? 0.17 : 0.23),
+	long: size * (isHopper(kind) ? 0.34 : 0.27) * (1 - ball * 0.75),
+	wide: size * (isHopper(kind) ? 0.17 : 0.23),
 	parts: size > 0.01 ? ease((y + 0.1) / 0.3) * (1 - Math.min(0.5, leap * 0.25)) : 0
 });
 /** Its shade, as it comes up : none while it is under */
 const shaded = ({ y, size }: Critter) => size * ease(1 - (GRASS - y) / 0.42);
-/** What a rabbit does, stopped : nibbles, stands up to look about, washes its face, scratches its ear, or nothing */
-const DOES = ['graze', 'watch', 'wash', 'scratch'] as const;
+/**
+ * What a rabbit does, stopped : grazes, stands up to look about, washes its face, scratches its ear, or nothing ; a
+ * squirrel digs where a rabbit grazes, then nibbles what it has found
+ */
+const DOES = ['graze', 'watch', 'wash', 'scratch', 'nibble'] as const;
 type Does = (typeof DOES)[number] | 'rests';
 /** What moves in a rabbit but its head : its back, its hind legs, its nose, its ears (each a spring), what it does */
 type Hare = {
@@ -75,12 +82,29 @@ type Hare = {
 	nose: number;
 	thighs: number[];
 	feet: number[];
-	ears: { at: number; speed: number }[];
+	ears: Spring[];
 	does: Does;
 	left: number;
 	much: Record<(typeof DOES)[number], number>;
 	high: number;
+	/** A squirrel's : its nut, its tail (each part a spring, up and aside), which way it was heading */
+	nut?: number;
+	plume?: { joint: number; up: Spring; aside: Spring }[];
+	/** The side its tail curls to, stopped */
+	curls?: number;
+	was: number | null;
 };
+type Spring = { at: number; speed: number };
+/** In steps short enough for it, on a slow screen too */
+const springs = (spring: Spring, want: number, stiff: number, damp: number, dt: number) => {
+	for (let n = 0; n < 2; n++) {
+		spring.speed += ((want - spring.at) * stiff - spring.speed * damp) * (dt / 2);
+		spring.at += spring.speed * (dt / 2);
+	}
+	return spring.at;
+};
+/** A squirrel's tail, part by part, how far up from straight behind it (rad) : streaming as it runs, stopped, sat up */
+const PLUME = { runs: [0.12, 0.08, 0.02, -0.05], stands: [0.34, 0.62, 0.34, -0.3], sits: [0.95, 1.42, 1.1, 0.1] } as const;
 /** What a hedgehog does, stopped : noses about in the grass, sniffs the air, scratches its flank, shakes its spines */
 const BUSY = ['root', 'sniff', 'scratch', 'shake'] as const;
 type Busy = (typeof BUSY)[number] | 'rests';
@@ -94,7 +118,7 @@ type Hog = {
 	much: Record<(typeof BUSY)[number], number>;
 	was: number | null;
 	spin: number;
-	rock: { at: number; speed: number };
+	rock: Spring;
 	ball: number;
 	side: number;
 };
@@ -110,11 +134,21 @@ type Bones = {
 	seed: number;
 	phase: number;
 	gaze: number;
+	/** At Christmas */
+	hat?: Hat;
 	/** In a ball : tipped forward, on its side (rad), how tightly (0..1) */
 	rolled: [number, number, number];
 };
 /** What makes one hedgehog not another : its spines' tint, its fur's, how stout, how long, how unkempt, how it lies in a ball */
 type Look = { spines: number[]; hair: number[]; stout: number; long: number; wild: number; tips: number; rolls: number; closed: number };
+/** Their red hats, at Christmas : before a rabbit's ears, between a squirrel's, on a hedgehog's first spines */
+const HOG_HAT: HatLook = { at: [0, 0.158, 0.295], r: 0.092, high: 0.25, lean: 0.02, falls: 0.7 };
+const HATS: Record<Kind, HatLook> = {
+	rabbit: { at: [0, 0.232, 0.292], r: 0.063, high: 0.19, lean: 0.06, falls: 2.4 },
+	squirrel: { at: [0, 0.226, 0.278], r: 0.05, high: 0.15, lean: 0.06, falls: 2.3 },
+	hedgehog: HOG_HAT,
+	hoglet: HOG_HAT
+};
 type Skin = ReturnType<Beast['loft']>;
 type Paint = (t: number, angle: number) => Tint;
 
@@ -126,8 +160,12 @@ const HARE = [0.31, 0.215, 0.135];
 const DUSK = [0.11, 0.075, 0.05];
 const UMBER = [0.075, 0.048, 0.03];
 const SNOW = [0.8, 0.77, 0.72];
+const MILK = [0.86, 0.76, 0.62];
 const ROSE = [0.5, 0.27, 0.22];
 const RUST = [0.36, 0.19, 0.09];
+const FOX = [0.43, 0.165, 0.052];
+const EMBER = [0.17, 0.055, 0.02];
+const NUT = [0.4, 0.21, 0.08];
 
 /** A hedgehog, then her little ones : a pale one, a dark stout one, a russet lean one */
 const LOOKS: Record<'hedgehog' | 'hoglet', Look[]> = {
@@ -186,7 +224,7 @@ export const hopHigh = (at: number) => Math.sin(Math.max(0, Math.min(1, (at - 0.
 
 /** The grass gives under it, and parts around : all along its body, not while it is off the ground */
 export const weighs = ({ kind, x, z, size, heading, leap, ball, rears = 0 }: Critter, tread: (x: number, z: number, radius: number, strength: number) => void) => {
-	const along = size * (kind === 'rabbit' ? 0.2 : 0.17) * (1 - ball * 0.8);
+	const along = size * (isHopper(kind) ? 0.2 : 0.17) * (1 - ball * 0.8);
 	const strength = 0.62 * Math.max(0, 1 - leap * 2.5);
 	if (strength > 0) for (const way of [1, -1]) tread(x + Math.sin(heading) * along * way, z + Math.cos(heading) * along * way, size * 0.27, strength * (way > 0 ? 1 - Math.min(1, rears * 1.2) : 1));
 };
@@ -240,10 +278,12 @@ export function createShade(many: number) {
 		return { mesh, at, way };
 }
 
-/** The lawn's own beasts, seen from over them : hedgehogs, bristling, and a young rabbit. One mesh, each its bones */
+/** The lawn's own beasts, seen from over them : hedgehogs, bristling, a young rabbit, a red squirrel. One mesh, each its bones */
 export class Critters {
 	public readonly body = new Beast();
 	private readonly all: Bones[] = [];
+	/** Where each one's triangles start in the mesh, then where the last one's end */
+	private readonly spans = [0];
 	/** Their shade in the grass : x, how high they are over it, z, how long ; which way */
 	private under: ReturnType<typeof createShade> | null = null;
 	/** What each was at the frame before : off the ground, how high, in a ball, busy with what, in which step */
@@ -253,7 +293,10 @@ export class Critters {
 	public *shape(kinds: Kind[], light: Light): Generator<undefined, void> {
 		let young = 0;
 		for (const kind of kinds) {
-			this.all.push(yield* kind === 'rabbit' ? this.rabbit() : this.hedgehog(kind, LOOKS[kind][kind === 'hoglet' ? young++ % 3 : 0]));
+			this.all.push(yield* kind === 'rabbit' ? this.rabbit() : kind === 'squirrel' ? this.squirrel() : this.hedgehog(kind, LOOKS[kind][kind === 'hoglet' ? young++ % 3 : 0]));
+			const beast = this.all[this.all.length - 1];
+			if (feast() === 'christmas') beast.hat = modelHat(this.body, beast.head, HATS[kind]);
+			this.spans.push(this.body.reach);
 			yield;
 		}
 		const body = this.body.dress('Critters', (tint, coat, _rest, mark) => this.coat(tint, coat, mark), light);
@@ -383,6 +426,7 @@ export class Critters {
 		}
 		yield;
 		// (down over its brow, shorter and shorter, to a point between its eyes)
+		const festive = feast() === 'christmas';
 		const crest = small ? 320 : 900;
 		for (let i = 0; i < crest; i++) {
 			const t = 0.02 + 0.42 * ((i + 0.5) / crest);
@@ -390,6 +434,8 @@ export class Critters {
 			const up = Math.sin(turn * Math.PI * 2);
 			if (up < 0.3 + t * 1.6) continue;
 			const bone = brow(t, turn, _p, _n);
+			// (none through its hat)
+			if (festive && Math.hypot(_p.x, _p.z - HOG_HAT.at[2]) < HOG_HAT.r) continue;
 			_w.set(_p.x * 1.3 + between(-0.2, 0.2), between(0.1, 0.3), -1);
 			spine(bone, (0.135 - t * 0.16) * between(0.85, 1.15), between(0.42, 0.7));
 		}
@@ -446,61 +492,7 @@ export class Critters {
 			(trunk = (t, a) => tinted(mixed(back(Math.sin(a)), RUST, step01(0.68, 0.86, t) * 0.6), PELT))
 		);
 		this.fur(hide, trunk, 10000, 0.06, 0.24, [0, -0.05, -1], [0.03, 0.97], [], -1.1, 1.1, 0.24, 1);
-		const [thighs, feet]: number[][] = [[], []];
-		for (const side of [1, -1]) {
-			yield;
-			// (its haunches, folded beside it ; its long hind feet flat under them, seen as they throw it forward)
-			const hip = body.joint(rump, [side * 0.15, 0, -0.19]);
-			const foot = body.joint(hip, [side * 0.165, -0.12, -0.24]);
-			thighs.push(hip);
-			feet.push(foot);
-			const sole: Paint = (t, a) => tinted(mixed(back(Math.sin(a) * 0.7, 0.02), SNOW, step01(0.5, 1, t) * 0.3), PELT);
-			const pad = body.loft(
-				[
-					{ at: [side * 0.165, -0.115, -0.27], wide: 0.004, up: 0.004, bone: foot },
-					{ at: [side * 0.165, -0.13, -0.25], wide: 0.036, up: 0.036, bone: foot },
-					{ at: [side * 0.168, -0.15, -0.16], wide: 0.031, up: 0.024, bone: foot },
-					{ at: [side * 0.172, -0.156, -0.05], wide: 0.036, up: 0.022, bone: foot },
-					{ at: [side * 0.173, -0.16, 0.015], wide: 0.028, up: 0.017, bone: foot },
-					{ at: [side * 0.173, -0.162, 0.03], wide: 0.003, up: 0.003, bone: foot }
-				],
-				18,
-				18,
-				sole,
-				toes
-			);
-			// (its hock, from under its haunch to its heel : folded out of sight at rest, all the leg there is as it kicks back)
-			const shank: Paint = (_t, a) => tinted(back(Math.sin(a) * 0.7, 0.03), PELT);
-			const hock = body.loft(
-				[
-					{ at: [side * 0.163, -0.045, -0.17], wide: 0.004, up: 0.004, bone: hip },
-					{ at: [side * 0.163, -0.055, -0.19], wide: 0.058, up: 0.062, bone: hip },
-					{ at: [side * 0.164, -0.085, -0.215], wide: 0.046, up: 0.05, bone: hip + 0.45 },
-					{ at: [side * 0.165, -0.115, -0.238], wide: 0.036, up: 0.037, bone: hip + 0.9 },
-					{ at: [side * 0.165, -0.13, -0.25], wide: 0.03, up: 0.03, bone: foot },
-					{ at: [side * 0.165, -0.135, -0.255], wide: 0.004, up: 0.004, bone: foot }
-				],
-				16,
-				16,
-				shank
-			);
-			this.fur(hock, shank, 600, 0.042, 0.24, [0, -0.6, -0.6], [0.1, 0.9], [], -0.8, 1.1, 0.2, 0.8);
-			this.fur(pad, sole, 700, 0.03, 0.2, [0, -0.1, 1], [0.05, 0.95], [], -0.7, 1.1, 0.18, 0.7);
-			const haunch: Paint = (_t, a) => tinted(back(Math.sin(a), 0.04), PELT);
-			const thigh = body.loft(
-				[
-					{ at: [side * 0.13, -0.03, -0.35], wide: 0.004, up: 0.004, bone: hip },
-					{ at: [side * 0.145, -0.03, -0.33], wide: 0.07, up: 0.09, bone: hip },
-					{ at: [side * 0.165, -0.035, -0.22], wide: 0.092, up: 0.145, bone: hip },
-					{ at: [side * 0.17, -0.05, -0.1], wide: 0.072, up: 0.105, bone: hip },
-					{ at: [side * 0.165, -0.07, -0.035], wide: 0.004, up: 0.004, bone: hip }
-				],
-				16,
-				18,
-				haunch
-			);
-			this.fur(thigh, haunch, 2600, 0.056, 0.24, [0, -0.25, -1], [0.05, 0.95], [], -0.8, 1.1, 0.24, 1);
-		}
+		const { thighs, feet, paws } = yield* this.legs(root, rump, back);
 		yield;
 		// (its head : full cheeks, a blunt nose)
 		const skull: [z: number, y: number, wide: number, up: number, down: number][] = [
@@ -575,32 +567,6 @@ export class Critters {
 			tuft
 		);
 		this.fur(scut, tuft, 900, 0.05, 0.5, [0, 0.3, -1], [0.05, 0.98], [], -1.1, 1.1, 0.12, 1);
-		// (its forelegs, from its chest to its toes : each bends at its elbow, then at its wrist)
-		const paws: number[] = [];
-		for (const x of [0.055, -0.055]) {
-			const paw = body.joint(root, [x, ...ARM.shoulder]);
-			const fore = body.joint(paw, [x, ...ARM.elbow]);
-			const hand = body.joint(fore, [x, ...ARM.wrist]);
-			const sleeve: Paint = (t, a) => tinted(mixed(back(Math.sin(a) * 0.6 + 0.1, 0.02), SNOW, 0.12 + step01(0.55, 0.95, t) * 0.3), PELT);
-			const leg = body.loft(
-				[
-					{ at: [x, 0.02, 0.165], wide: 0.044, up: 0.044, bone: paw },
-					{ at: [x, -0.045, 0.142], wide: 0.043, up: 0.043, bone: paw },
-					{ at: [x, -0.093, 0.128], wide: 0.035, up: 0.035, bone: paw + 0.5 },
-					{ at: [x, -0.122, 0.162], wide: 0.028, up: 0.027, bone: fore },
-					{ at: [x, -0.143, 0.2], wide: 0.026, up: 0.023, bone: fore + 0.45 },
-					{ at: [x, -0.151, 0.238], wide: 0.029, up: 0.021, bone: hand },
-					{ at: [x, -0.156, 0.272], wide: 0.025, up: 0.016, bone: hand },
-					{ at: [x, -0.158, 0.286], wide: 0.003, up: 0.003, bone: hand }
-				],
-				24,
-				18,
-				sleeve,
-				toes
-			);
-			this.fur(leg, sleeve, 900, 0.03, 0.22, [0, -0.35, 0.8], [0.12, 0.96], [], -1.1, 1.1, 0.18, 0.7);
-			paws.push(paw);
-		}
 		const hare: Hare = {
 			rump,
 			nose,
@@ -609,10 +575,216 @@ export class Critters {
 			ears: ears.map(() => ({ at: 0, speed: 0 })),
 			does: 'rests',
 			left: between(0.6, 1.4),
-			much: { graze: 0, watch: 0, wash: 0, scratch: 0 },
-			high: 0
+			much: { graze: 0, watch: 0, wash: 0, scratch: 0, nibble: 0 },
+			high: 0,
+			was: null
 		};
 		return { kind: 'rabbit', hare, root, head, ears, paws, tail, seed: Math.random() * 100, phase: 0, gaze: 0, rolled: [0, 0, 0] };
+	}
+
+	/**
+	 * Its four legs, `back` its coat ; how `near` its flanks they stand, how `stout`, how many `hairs`, how long their `sole`
+	 * (shares of a rabbit's) ; how `pale` their toes
+	 */
+	private *legs(root: number, rump: number, back: (up: number, k?: number) => number[], { near = 1, stout = 1, hairs = 1, sole: far = 1, pale = SNOW } = {}): Generator<undefined, Record<'thighs' | 'feet' | 'paws', number[]>> {
+		const { body } = this;
+		const [thighs, feet]: number[][] = [[], []];
+		for (const side of [1, -1]) {
+			yield;
+			// (its haunches, folded beside it ; its long hind feet flat under them, seen as they throw it forward)
+			const hip = body.joint(rump, [side * near * 0.15, 0, -0.19]);
+			const foot = body.joint(hip, [side * near * 0.165, -0.12, -0.24]);
+			const along = (z: number) => -0.25 + (z + 0.25) * far;
+			thighs.push(hip);
+			feet.push(foot);
+			const sole: Paint = (t, a) => tinted(mixed(back(Math.sin(a) * 0.7, 0.02), pale, step01(0.5, 1, t) * 0.3), PELT);
+			const pad = body.loft(
+				[
+					{ at: [side * near * 0.165, -0.115, -0.27], wide: 0.004, up: 0.004, bone: foot },
+					{ at: [side * near * 0.165, -0.13, -0.25], wide: 0.036 * stout, up: 0.036 * stout, bone: foot },
+					{ at: [side * near * 0.168, -0.15, along(-0.16)], wide: 0.031 * stout, up: 0.024 * stout, bone: foot },
+					{ at: [side * near * 0.172, -0.156, along(-0.05)], wide: 0.036 * stout, up: 0.022 * stout, bone: foot },
+					{ at: [side * near * 0.173, -0.16, along(0.015)], wide: 0.028 * stout, up: 0.017 * stout, bone: foot },
+					{ at: [side * near * 0.173, -0.162, along(0.03)], wide: 0.003, up: 0.003, bone: foot }
+				],
+				18,
+				18,
+				sole,
+				toes
+			);
+			// (its hock, from under its haunch to its heel : folded out of sight at rest, all the leg there is as it kicks back)
+			const shank: Paint = (_t, a) => tinted(back(Math.sin(a) * 0.7, 0.03), PELT);
+			const hock = body.loft(
+				[
+					{ at: [side * near * 0.163, -0.045, -0.17], wide: 0.004, up: 0.004, bone: hip },
+					{ at: [side * near * 0.163, -0.055, -0.19], wide: 0.058 * stout, up: 0.062 * stout, bone: hip },
+					{ at: [side * near * 0.164, -0.085, -0.215], wide: 0.046 * stout, up: 0.05 * stout, bone: hip + 0.45 },
+					{ at: [side * near * 0.165, -0.115, -0.238], wide: 0.036 * stout, up: 0.037 * stout, bone: hip + 0.9 },
+					{ at: [side * near * 0.165, -0.13, -0.25], wide: 0.03 * stout, up: 0.03 * stout, bone: foot },
+					{ at: [side * near * 0.165, -0.135, -0.255], wide: 0.004, up: 0.004, bone: foot }
+				],
+				16,
+				16,
+				shank
+			);
+			this.fur(hock, shank, 600 * hairs, 0.042, 0.24, [0, -0.6, -0.6], [0.1, 0.9], [], -0.8, 1.1, 0.2, 0.8);
+			this.fur(pad, sole, 700 * hairs, 0.03, 0.2, [0, -0.1, 1], [0.05, 0.95], [], -0.7, 1.1, 0.18, 0.7);
+			const haunch: Paint = (_t, a) => tinted(back(Math.sin(a), 0.04), PELT);
+			const thigh = body.loft(
+				[
+					{ at: [side * near * 0.13, -0.03, -0.35], wide: 0.004, up: 0.004, bone: hip },
+					{ at: [side * near * 0.145, -0.03, -0.33], wide: 0.07 * stout, up: 0.09 * stout, bone: hip },
+					{ at: [side * near * 0.165, -0.035, -0.22], wide: 0.092 * stout, up: 0.145 * stout, bone: hip },
+					{ at: [side * near * 0.17, -0.05, -0.1], wide: 0.072 * stout, up: 0.105 * stout, bone: hip },
+					{ at: [side * near * 0.165, -0.07, -0.035], wide: 0.004, up: 0.004, bone: hip }
+				],
+				16,
+				18,
+				haunch
+			);
+			this.fur(thigh, haunch, 2600 * hairs, 0.056, 0.24, [0, -0.25, -1], [0.05, 0.95], [], -0.8, 1.1, 0.24, 1);
+		}
+		// (its forelegs, from its chest to its toes : each bends at its elbow, then at its wrist)
+		const paws: number[] = [];
+		for (const x of [0.055 * near, -0.055 * near]) {
+			const paw = body.joint(root, [x, ...ARM.shoulder]);
+			const fore = body.joint(paw, [x, ...ARM.elbow]);
+			const hand = body.joint(fore, [x, ...ARM.wrist]);
+			const sleeve: Paint = (t, a) => tinted(mixed(back(Math.sin(a) * 0.6 + 0.1, 0.02), pale, 0.12 + step01(0.55, 0.95, t) * 0.3), PELT);
+			const leg = body.loft(
+				[
+					{ at: [x, 0.02, 0.165], wide: 0.044 * stout, up: 0.044 * stout, bone: paw },
+					{ at: [x, -0.045, 0.142], wide: 0.043 * stout, up: 0.043 * stout, bone: paw },
+					{ at: [x, -0.093, 0.128], wide: 0.035 * stout, up: 0.035 * stout, bone: paw + 0.5 },
+					{ at: [x, -0.122, 0.162], wide: 0.028 * stout, up: 0.027 * stout, bone: fore },
+					{ at: [x, -0.143, 0.2], wide: 0.026 * stout, up: 0.023 * stout, bone: fore + 0.45 },
+					{ at: [x, -0.151, 0.238], wide: 0.029 * stout, up: 0.021 * stout, bone: hand },
+					{ at: [x, -0.156, 0.272], wide: 0.025 * stout, up: 0.016 * stout, bone: hand },
+					{ at: [x, -0.158, 0.286], wide: 0.003, up: 0.003, bone: hand }
+				],
+				24,
+				18,
+				sleeve,
+				toes
+			);
+			this.fur(leg, sleeve, 900 * hairs, 0.03, 0.22, [0, -0.35, 0.8], [0.12, 0.96], [], -1.1, 1.1, 0.18, 0.7);
+			paws.push(paw);
+		}
+		return { thighs, feet, paws };
+	}
+
+	private *squirrel(): Generator<undefined, Bones> {
+		const { body } = this;
+		const root = body.joint(-1, [0, 0, 0]);
+		const rump = body.joint(root, [0, 0.05, -0.06]);
+		const head = body.joint(root, [0, 0.12, 0.19]);
+		const nose = body.joint(head, [0, 0.115, 0.385]);
+		const nut = body.joint(head, [0, 0.062, 0.425]);
+		// (russet, a dark line down its back, its belly white, its flanks the brightest)
+		const back = (up: number, k = 0): number[] => mixed(mixed(mixed(MILK, FOX, step01(-0.55, -0.2, up)), RUST, step01(-0.1, 0.3, up) * 0.35), EMBER, step01(0.55, 1, up) * 0.55 + k);
+		const hull: [z: number, y: number, wide: number, up: number, down: number][] = [
+			[-0.36, 0.01, 0.004, 0.004, 0.004],
+			[-0.35, 0.01, 0.06, 0.065, 0.07],
+			[-0.28, 0.015, 0.122, 0.135, 0.13],
+			[-0.16, 0.015, 0.15, 0.175, 0.15],
+			[-0.02, 0.005, 0.125, 0.15, 0.14],
+			[0.1, 0.015, 0.102, 0.132, 0.13],
+			[0.2, 0.06, 0.082, 0.1, 0.112],
+			[0.26, 0.085, 0.004, 0.004, 0.004]
+		];
+		let trunk!: Paint;
+		const hide = body.loft(
+			hull.map(([z, y, wide, up, down]) => ({ at: [0, y, z], wide, up, down, bone: root + step01(0.09, -0.24, z) * 0.999 })),
+			28,
+			26,
+			(trunk = (_t, a) => tinted(back(Math.sin(a)), PELT))
+		);
+		this.fur(hide, trunk, 6200, 0.05, 0.24, [0, -0.05, -1], [0.03, 0.97], [], -1.1, 1.1, 0.2, 1);
+		const { thighs, feet, paws } = yield* this.legs(root, rump, back, { near: 0.74, stout: 0.78, hairs: 0.6, sole: 0.62, pale: FOX });
+		yield;
+		// (its head : round, a short fine muzzle, its cheeks and its chin pale)
+		const skull: [z: number, y: number, wide: number, up: number, down: number][] = [
+			[0.15, 0.14, 0.004, 0.004, 0.004],
+			[0.16, 0.14, 0.05, 0.05, 0.05],
+			[0.205, 0.148, 0.084, 0.08, 0.078],
+			[0.265, 0.15, 0.093, 0.086, 0.082],
+			[0.325, 0.14, 0.077, 0.07, 0.067],
+			[0.375, 0.124, 0.05, 0.045, 0.045],
+			[0.408, 0.113, 0.029, 0.026, 0.026],
+			[0.42, 0.11, 0.003, 0.003, 0.003]
+		];
+		let cap!: Paint;
+		const crown = body.loft(
+			skull.map(([z, y, wide, up, down]) => ({ at: [0, y, z], wide, up, down, bone: head + step01(0.33, 0.405, z) * 0.999 })),
+			28,
+			24,
+			(cap = (t, a) => {
+				const up = Math.sin(a);
+				const ring = Math.exp(-(((t - 0.5) / 0.085) ** 2) - ((up - 0.36) / 0.3) ** 2);
+				return tinted(mixed(back(up * 0.8, -0.04), MILK, Math.max(ring * 0.45, step01(0.1, -0.35, up) * 0.8)), PELT);
+			})
+		);
+		this.fur(crown, cap, 2400, 0.026, 0.2, [0, 0.05, -1], [0.05, 0.96], [[0.08, 0.174, 0.31, 0.037]], -1.1, 1.1, 0.18, 0.7);
+		body.ball([0, 0.118, 0.417], [0.0125, 0.009, 0.008], nose, () => tinted(mixed(ROSE, SOOT, 0.7), BARE), 8);
+		body.ball([0, 0.062, 0.425], [0.036, 0.034, 0.038], nut, (n) => tinted(mixed(NUT, SAND, step01(0.5, 0.95, -n.z) * 0.7), BARE, 1 + Math.exp(-(((n.y - 0.7) / 0.25) ** 2) - (n.x / 0.4) ** 2) * 0.5), 12);
+		yield;
+		// (its ears, upright, a long dark tuft at their tips)
+		const ears = [1, -1].map((side) => {
+			this.eye(side * 0.08, 0.174, 0.298, 0.0225, head, mixed(FOX, EMBER, 0.75));
+			const ear = body.joint(head, [side * 0.05, 0.205, 0.225]);
+			const out = (k: number, wide: number, up: number) => ({ at: [side * (0.05 + k * 0.034), 0.2 + k * 0.088, 0.228 - k * 0.062] as [number, number, number], wide, up, bone: ear });
+			const lobe: Paint = (t) => tinted(mixed(FOX, EMBER, 0.25 + step01(0.4, 1, t) * 0.6), PELT);
+			const shell = body.loft([out(0, 0.026, 0.017), out(0.25, 0.034, 0.013), out(0.6, 0.029, 0.01), out(0.88, 0.014, 0.007), out(1, 0.002, 0.002)], 14, 14, lobe);
+			this.fur(shell, lobe, 420, 0.022, 0.2, [side * 0.35, 0.9, -0.6], [0.03, 0.97], [], -1.1, 1.1, 0.16, 0.6);
+			for (let i = 0; i < 70; i++) {
+				shell(between(0.72, 0.99), Math.random(), _p, _n);
+				_w.set(side * 0.4 + between(-0.22, 0.22), 1, -0.75 + between(-0.22, 0.22));
+				body.feather(_p, _n, _w, { long: between(0.05, 0.088), wide: 0.0055, lift: 0.1, pointed: true, round: 0.1 }, ear, tinted(EMBER, PELT, between(0.6, 1.1)));
+			}
+			return ear;
+		});
+		yield;
+		// (its tail, as long as itself : its hair parted to both sides, bright, each tip paler)
+		const plume = [-0.33, -0.48, -0.65, -0.82].reduce<number[]>((all, z, i) => [...all, body.joint(i ? all[i - 1] : rump, [0, 0.03, z])], []);
+		const brush: Paint = (t, a) => tinted(mixed(FOX, EMBER, 0.35 + Math.max(0, Math.sin(a)) * 0.3 - step01(0.7, 1, t) * 0.2), PELT);
+		const stem = body.loft(
+			[-0.31, -0.36, -0.5, -0.66, -0.82, -0.94, -0.99].map((z, i) => ({ at: [0, 0.03, z], wide: [0.03, 0.036, 0.04, 0.042, 0.036, 0.02, 0.003][i], up: [0.028, 0.032, 0.03, 0.03, 0.026, 0.015, 0.003][i], bone: plume[0] + Math.max(0, Math.min(2.999, (-0.4 - z) / 0.165)) })),
+			26,
+			14,
+			brush
+		);
+		const many = 5200;
+		for (let i = 0; i < many; i++) {
+			const t = 0.03 + 0.95 * ((i + 0.5) / many);
+			const turn = (i * 0.61803) % 1;
+			const [across, up] = [Math.cos(turn * Math.PI * 2), Math.sin(turn * Math.PI * 2)];
+			const bone = stem(t, turn, _p, _n);
+			// (in locks, fanned out less and less toward its tip)
+			const lock = Math.sin(_p.z * 47 + Math.sign(across) * 2) * 0.16;
+			const fans = 1.25 - step01(0.75, 1, t) * 0.8;
+			_w.set(across * fans + lock + between(-0.2, 0.2), up * 0.35 + between(-0.15, 0.15), -1);
+			ruffled(_n, 0.35);
+			const [r, g, b] = brush(t, turn * Math.PI * 2);
+			const own = Math.random() < 0.22 ? mixed([r, g, b], SAND, 0.4) : mixed([r, g, b], FOX, Math.random() * 0.7);
+			const long = (0.075 + 0.115 * step01(0, 0.45, t)) * between(0.75, 1.2);
+			body.feather(_p, _n, _w, { long, wide: between(0.0075, 0.0115), lift: between(0.12, 0.42), pointed: true, round: 0.12 }, bone, tinted(own, PELT, between(0.82, 1.15)));
+		}
+		const hare: Hare = {
+			rump,
+			nose,
+			nut,
+			thighs,
+			feet,
+			ears: ears.map(() => ({ at: 0, speed: 0 })),
+			plume: plume.map((joint, i) => ({ joint, up: { at: PLUME.runs[i], speed: 0 }, aside: { at: 0, speed: 0 } })),
+			curls: Math.random() < 0.5 ? 1 : -1,
+			does: 'rests',
+			left: between(0.4, 1),
+			much: { graze: 0, watch: 0, wash: 0, scratch: 0, nibble: 0 },
+			high: 0,
+			was: null
+		};
+		return { kind: 'squirrel', hare, root, head, ears, paws, tail: plume[0], seed: Math.random() * 100, phase: 0, gaze: 0, rolled: [0, 0, 0] };
 	}
 
 	/**
@@ -659,7 +831,7 @@ export class Critters {
 		return mix(tint.mul(mix(mix(float(1), float(0.9), step(0.3, mark)), float(0.5), thick)), mix(hair, spine, isSpine), wisp) as Vec3;
 	}
 
-	/** A rabbit : its hop, what it does once stopped, its ears always a little late, its nose never still */
+	/** A rabbit, a squirrel : its hop, what it does once stopped, its ears always a little late, its nose never still */
 	private hare(critter: Critter, beast: Bones, dt: number, time: number) {
 		const { x, y, z, size, heading, leap, sits, look, hop } = critter;
 		const { joints } = this.body;
@@ -679,18 +851,20 @@ export class Critters {
 			const before = hare.does;
 			const drawn = Math.random();
 			// (a breath between two ; stopped, it first stands up and looks about)
-			hare.does = before !== 'rests' ? 'rests' : drawn < 0.42 ? 'graze' : drawn < 0.66 ? 'watch' : drawn < 0.9 ? 'wash' : 'scratch';
-			hare.left = { rests: between(0.5, 1.6), graze: between(2.6, 5), watch: between(2, 3.6), wash: between(2.4, 4), scratch: between(1, 1.5) }[hare.does];
+			// (what a squirrel digs up, it eats at once, sat up)
+			if (hare.plume && before === 'graze') hare.does = 'nibble';
+			else hare.does = before !== 'rests' ? 'rests' : drawn < 0.42 ? 'graze' : drawn < 0.66 ? 'watch' : drawn < 0.9 ? 'wash' : 'scratch';
+			hare.left = { rests: between(0.5, 1.6), graze: between(2.6, 5), watch: between(2, 3.6), wash: between(2.4, 4), scratch: between(1, 1.5), nibble: between(4, 7) }[hare.does] * (hare.plume && hare.does !== 'nibble' ? 0.6 : 1);
 		}
 		for (const what of DOES) much[what] += ((hare.does === what ? 1 : 0) - much[what]) * (1 - Math.exp(-dt * (still ? 6.5 : 16)));
-		const { graze, watch, wash, scratch } = much;
+		const { graze, watch, wash, scratch, nibble } = much;
 		const breath = Math.sin(time * 5.5 + seed);
 		// (its head out of its burrow, the rest of it upright below)
 		const { climbs = 0 } = critter;
 		const peers = Math.min(1, Math.max(0, -climbs));
 
 		// Its body : reared on its haunches, it turns about them, not about its middle
-		const rears = (critter.rears = watch * 0.92 + wash * 0.74);
+		const rears = (critter.rears = watch * 0.92 + wash * 0.74 + nibble * 0.8);
 		const pitch = moved(HOP.pitch) - sits * 0.12 * (1 - graze) - rears + graze * 0.05;
 		const [c, s] = [Math.cos(pitch), Math.sin(pitch)];
 		const held = Math.min(1, rears * 3);
@@ -736,12 +910,12 @@ export class Critters {
 
 		const rub = time * 11;
 		// Its head : level whatever its body does ; down in the grass, jaws at work ; nodding under its paws
-		const looks = look * (0.25 + watch * 0.95 + (1 - graze - wash) * 0.45);
+		const looks = look * (0.25 + watch * 0.95 + (1 - graze - wash - nibble) * 0.45);
 		beast.gaze += (looks + (toward * 0.92 - looks) * heed - beast.gaze) * (1 - Math.exp(-dt * (watch > 0.4 ? 7 : 3.2 + heed * 5)));
 		const chews = Math.sin(time * 19 + seed) * graze * Math.max(0, Math.sin(time * 1.7 + seed) + 0.35);
 		const head = joints[beast.head];
 		head.turn.set(
-			-pitch * 0.72 - heed * 0.13 - Math.min(0, climbs) * 0.86 + graze * (0.5 + Math.sin(time * 1.7 + seed) * 0.14) + chews * 0.035 + wash * (0.46 + Math.sin(rub * 0.5) * 0.07) + scratch * 0.2,
+			-pitch * 0.72 - heed * 0.13 - Math.min(0, climbs) * 0.86 + graze * (0.5 + Math.sin(time * 1.7 + seed) * 0.14) + chews * 0.035 + wash * (0.46 + Math.sin(rub * 0.5) * 0.07) + scratch * 0.2 + nibble * (0.3 + Math.sin(time * 31 + seed) * 0.018),
 			beast.gaze * (1 - wash * 0.6) + twist * 0.5 + wash * Math.sin(time * 1.3 + seed) * 0.12 - scratch * 0.3,
 			beast.gaze * -0.1 + scratch * (0.42 + itch * 0.02)
 		);
@@ -770,6 +944,13 @@ export class Critters {
 			const [my, mz] = spun(-0.002 - down * 0.056 - off, 0.178 + down * 0.092 + off, bow);
 			toward(ease(wash), my + 0.12 - 0.02 - ARM.shoulder[0], mz + 0.19 - 0.03 - ARM.shoulder[1], bow - 2.2 + down * 0.5, 0.022 - down * 0.04 + off);
 			toward(ease(peers * 1.6), -0.07, 0.055, 1.9, -0.014);
+			if (hare.plume) {
+				// (digging, one paw after the other ; its nut held up to its teeth in both, turned now and then)
+				const digs = Math.sin(time * 25 + k * Math.PI);
+				toward(ease(graze), -0.115 + Math.max(0, digs) * 0.035, 0.1 + digs * 0.05, 0.5 - digs * 0.5, -0.01);
+				const [ny, nz] = spun(-0.082, 0.186, bow);
+				toward(ease(nibble), ny + 0.12 - ARM.shoulder[0] + Math.sin(time * 15.5 + seed) * 0.002, nz + 0.19 - ARM.shoulder[1], bow - 0.7 + Math.sin(time * 2.3 + k) * 0.12, -0.02);
+			}
 			// (no farther than its leg is long, its elbow always back)
 			const far = Math.max(0.03, Math.hypot(wy, wz));
 			const most = Math.min(far, (LONG + SHORT) * 0.985);
@@ -800,15 +981,33 @@ export class Critters {
 			const spring = hare.ears[k];
 			const flick = Math.max(0, Math.sin(time * 1.1 + seed + k * 2.1)) ** 24;
 			const want = 0.06 + Math.max(watch * 0.98, heed * 0.9) + peers * 0.9 + graze * 0.12 + sits * 0.1 + wash * 0.5 + flick * 0.3 - Math.max(-0.75, Math.min(0.3, speed * 0.09)) + (k ? 0 : scratch * 0.3);
-			// (in steps short enough for its spring, on a slow screen too)
-			for (let n = 0; n < 2; n++) {
-				spring.speed += ((want - spring.at) * 170 - spring.speed * 13) * (dt / 2);
-				spring.at += spring.speed * (dt / 2);
-			}
+			springs(spring, want, 170, 13, dt);
 			const turns = Math.sin(time * (0.8 + k * 0.33) + seed * (k + 1)) ** 3 * watch * 0.6 + toward * heed * 0.28;
-			joints[ear].turn.set(Math.max(-0.2, Math.min(1.35, spring.at)), side * (-flick * 0.3 - watch * 0.1) + turns, side * -watch * 0.12);
+			// (a squirrel's : already upright, they hardly move)
+			const stirs = hare.plume ? 0.3 : 1;
+			joints[ear].turn.set(Math.max(-0.2, Math.min(1.35, spring.at)) * stirs - (1 - stirs) * 0.25, side * (-flick * 0.3 - watch * 0.1) + turns, side * -watch * 0.12);
 		});
-		joints[beast.tail].turn.set(-moved(HOP.back) * 0.8 - leap * 0.25 - watch * 0.3, 0, 0);
+		const { plume } = hare;
+		if (!plume) return void joints[beast.tail].turn.set(-moved(HOP.back) * 0.8 - leap * 0.25 - watch * 0.3, 0, 0);
+		joints[hare.nut!].scale.setScalar(Math.max(1e-4, ease(nibble * 1.6 - 0.3)));
+
+		// Its tail : a wave runs down it as it bounds ; stopped, it stands ; sat up, it rises along its back, its end curled
+		// out ; jerked, uneasy or by fits ; late in every turn
+		const spin = hare.was === null || dt <= 0 ? 0 : Math.max(-7, Math.min(7, turned(hare.was, heading) / dt));
+		hare.was = heading;
+		const stands = at < 1 ? 0 : Math.max(sits, heed);
+		const uneasy = Math.max(heed, Math.max(0, Math.sin(time * 0.8 + seed)) ** 8 * stands);
+		let bent = pitch + climbs + joints[hare.rump].turn.x;
+		plume.forEach(({ joint, up, aside }, i) => {
+			const wave = at < 1 ? Math.sin((at - i * 0.13) * Math.PI * 2) * 0.2 * amp : Math.sin(time * 1.4 + seed - i * 0.8) * 0.05;
+			const jerk = Math.max(0, Math.sin(time * 13 - i * 0.7)) * uneasy * 0.34 * (0.5 + i * 0.35);
+			const low = PLUME.runs[i] + (PLUME.stands[i] - PLUME.runs[i]) * stands;
+			const want = low + (PLUME.sits[i] - low) * Math.min(1, rears * 1.25) + wave + jerk;
+			const way = springs(up, want, 210 - i * 36, 17, dt);
+			const off = springs(aside, -spin * 0.055 * (1 + i * 0.25) + ((hare.curls ?? 0) * (0.08 + i * 0.13) + Math.sin(time * 0.9 + seed - i * 0.9) * 0.09) * stands, 120 - i * 18, 13, dt);
+			joints[joint].turn.set(way - bent, off, 0);
+			bent = way;
+		});
 	}
 
 	/** A hedgehog : its waddle, nose to the ground ; what it does once stopped ; how it rolls up, and comes out again */
@@ -925,8 +1124,9 @@ export class Critters {
 		if (y < GRASS * 0.5) return;
 		const begins = (what: string) => now.does === what && was.does !== what;
 		if (hare) {
-			if (was.aloft && !now.aloft) cue('hop', across);
-			if (begins('graze')) cue('graze', across);
+			// (a squirrel's bounds, so quick, so light : one in three)
+			if (was.aloft && !now.aloft && (!hare.plume || ++this.all[i].phase % 3 === 1)) cue('hop', across);
+			if (begins('graze') || begins('nibble')) cue('graze', across);
 			return;
 		}
 		if (was.ball < 0.1 && ball >= 0.1 && kind === 'hedgehog') cue('curl', across);
@@ -951,9 +1151,18 @@ export class Critters {
 			this.under?.at.setXYZW(i, x, Math.max(0, leap * 0.2 * size + y - GRASS), z, shaded(critter) * (1 - round * 0.18));
 			this.under?.way.setX(i, heading);
 		});
+		party.forEach(({ leap, ball }, i) => {
+			const { hat, seed } = this.all[i];
+			// (rolled up, it goes under with its head)
+			if (hat) wearHat(this.body, hat, 1 - ease((ball - 0.25) / 0.35), Math.sin(time * 1.1 + seed) * 0.05 - leap * 0.4, Math.sin(time * 0.9 + seed) * 0.08);
+		});
 		party.forEach((critter, i) => this.tell(critter, i, camera));
 		passing(party.map(parting));
 		if (this.under) this.under.at.needsUpdate = this.under.way.needsUpdate = true;
+		// (only those out are drawn, from the first of them to the last)
+		const out = party.map(({ size }) => size > 1e-3);
+		const [from, to] = [this.spans[Math.max(0, out.indexOf(true))], this.spans[out.lastIndexOf(true) + 1]];
+		this.body.under.geometry.setDrawRange(from, to - from);
 		this.body.pose(_still);
 		this.body.show(true);
 	}

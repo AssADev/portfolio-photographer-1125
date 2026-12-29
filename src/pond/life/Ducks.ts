@@ -12,7 +12,7 @@ import type { PondMaps } from '../water';
 
 import { Beast, type Section, type Tint } from './Beast';
 import { type Surroundings, sectionAt, wrapAngle } from './common';
-import { modelScarf } from './festive';
+import { type Hat, modelHat, modelScarf, wearHat } from './festive';
 
 /** A drake, a duck, a duckling (m, from bill to tail) ; how many ducklings may follow */
 const SIZE = { drake: 0.4, hen: 0.37, duckling: 0.145 } as const;
@@ -51,8 +51,9 @@ type Bird = {
 	tail: number;
 	wings: number[];
 	legs: { bones: number[]; side: number }[];
-	/** A duckling's scarf */
+	/** A duckling's scarf ; its parents' hats, at Christmas */
 	scarf: number[];
+	hat?: Hat;
 	/** In this crossing, its place behind the first, how far behind it is for now (m) ; its pace (m/s) ; its own beat */
 	out: boolean;
 	behind: number;
@@ -116,7 +117,7 @@ export class Ducks {
 	private readonly birds: Bird[] = [];
 	private readonly flock: Bird[] = [];
 	private readonly trail: { x: number; z: number }[] = [];
-	/** At Christmas the family comes, its little ones in scarves */
+	/** At Christmas, most often the family, its little ones in scarves, else the pair ; the grown ones in red hats */
 	private readonly festive = feast() === 'christmas';
 	private crossing = false;
 	private wait = asked('duck') || asked('ducklings') ? 4 : between(...LIFE.first);
@@ -366,7 +367,8 @@ export class Ducks {
 			bones: body.limb(root, [side * 0.06, -0.075, -0.05], [0.055, 0.06], [0.022, 0.013, 0.01], () => orange, { long: 0.085, spread: 1.15, toes: 3, web: 0.86, colour: orange })
 		}));
 		const scarf = small ? modelScarf(body, neck, root, { at: [0, 0.1, 0.19], r: 0.108, tilt: 0.5, back: 0.205, which: this.birds.length }) : [];
-		return { kind, root, neck, head, jaw, tail, wings, legs, scarf, out: false, behind: 0, back: 0, pace: 0, alarm: 0, flap: 0, beat: 0, seed: Math.random() * 100, phase: Math.random() * 6, stroke: 1, turn: 0, gaze: 0, tipping: 0, tip: between(...TIP.every), call: 0, x: 0, z: 0 };
+		const hat = this.festive && !small ? modelHat(body, head, { at: [0, top.y + 0.094, top.z - 0.002], r: 0.05, high: 0.15, lean: -0.16, falls: drake ? 0.7 : 2.3 }) : undefined;
+		return { kind, root, neck, head, jaw, tail, wings, legs, scarf, hat, out: false, behind: 0, back: 0, pace: 0, alarm: 0, flap: 0, beat: 0, seed: Math.random() * 100, phase: Math.random() * 6, stroke: 1, turn: 0, gaze: 0, tipping: 0, tip: between(...TIP.every), call: 0, x: 0, z: 0 };
 	}
 
 	/** Fine feathers laid close over a skin, `apart` from one another, their rows lost in one another (`loose` : how far, in rows) : from one end's size to the other's */
@@ -505,14 +507,14 @@ export class Ducks {
 			this.flock.push(bird);
 		};
 		const fair = season === 'spring' || season === 'summer';
-		if (family ?? (asked('ducklings') || this.festive || (fair && Math.random() < 0.45))) {
+		if (family ?? (asked('ducklings') || (this.festive && !asked('duck') ? Math.random() < 0.65 : fair && Math.random() < 0.45))) {
 			add(hen, 0);
 			const many = 2 + Math.floor(Math.random() * (narrow ? 3 : BROOD - 1));
 			brood.slice(0, many).forEach((duckling, i) => add(duckling, 0.32 + i * 0.175));
 			return;
 		}
 		const luck = Math.random();
-		if (family === false || luck < 0.45 || asked('duck')) {
+		if (family === false || luck < 0.45 || asked('duck') || this.festive) {
 			add(hen, 0);
 			add(drake, 0.52);
 		} else add(luck < 0.75 ? drake : hen, 0);
@@ -790,6 +792,7 @@ export class Ducks {
 		joints[bird.head].turn.set(-nod * 0.9 - up * 0.1 - hurry * 0.2 + tip * 0.3, bird.gaze * 0.62, bird.gaze * -0.08);
 		joints[bird.jaw].turn.x = beak * 0.42;
 		for (const bone of bird.scarf) joints[bone].scale.setScalar(this.festive ? 1 : 1e-4);
+		if (bird.hat) wearHat(this.body, bird.hat, 1, Math.sin(phase * 2) * 0.05 - hurry * 0.3, Math.sin(time * 0.9 + seed) * 0.08);
 		// (its tail wags now and then, its wings beat as it hurries)
 		const wag = Math.max(0, Math.sin(time * 0.6 + seed)) ** 8;
 		joints[bird.tail].turn.set(-0.1 - tip * 0.25, Math.sin(time * 17) * 0.3 * Math.max(wag, tip * 0.25), 0);

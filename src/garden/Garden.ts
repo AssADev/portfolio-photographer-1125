@@ -42,7 +42,7 @@ import {
 import { DUSK_TIME } from './dusk';
 import { type FoundGPU, compiledIn, drawnBySoftware, isFeebleGPU, isShaken, isSmallGPU } from './gpu';
 import { type GardenItem, dwell } from './layout';
-import { Pace, STRAINED, remembered } from './pace';
+import { Pace, remembered } from './pace';
 import { Post } from './post/Post';
 import { insideQuad } from './quad';
 import { SEASON_LOOKS, SPECIES, type Season, type SeasonLook, airWeights, mixLooks } from './seasons';
@@ -209,9 +209,9 @@ const LATE = { after: 1400, unopened: 6000 };
 /**
  * Before the lawn is first seen (`rehearse`). `patience` : what is made late is waited for this long at most ; `frames`
  * timed at once, a frame taking under `ease` is quick enough, over it is brought down to `aim`, in so many `tries` at the
- * most ; where a small GPU has room to spare (under `spare`), drawn finer at once (ms)
+ * most ; drawn smaller, it must take less than `alike` of what it took ; where a small GPU has room to spare (under `spare`), drawn finer at once (ms)
  */
-const REHEARSAL = { patience: 9000, frames: 4, ease: 12.5, aim: 10.5, spare: 6, tries: 3 };
+const REHEARSAL = { patience: 9000, frames: 4, ease: 12.5, aim: 10.5, spare: 6, tries: 3, alike: 0.92 };
 /** Until the last leaves have come down there (units) */
 const FRONT_PAST = SEASON_BAND * FALL_BAND + 1.6;
 
@@ -234,7 +234,8 @@ const detectQuality = (gpu?: GardenOptions['gpu']): Quality => {
 	const cores = navigator.hardwareConcurrency ?? 4;
 	// (saveData : a device sparing itself)
 	const sparing = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData === true;
-	if (isFeebleGPU(gpu)) return 'light';
+	// (not a phone's, asleep when it is asked how fast it is, and its edges smoothed for next to nothing)
+	if (drawnBySoftware() || (isFeebleGPU(gpu) && !coarse)) return 'light';
 	if (coarse || sparing || cores < 6 || isShaken() || isSmallGPU(gpu)) return 'low';
 	return 'high';
 };
@@ -548,18 +549,22 @@ export class Garden {
 			const slow = took > REHEARSAL.ease;
 			if (!slow && (!this.modest || took > REHEARSAL.spare)) break;
 			const share = MathUtils.clamp(Math.sqrt(REHEARSAL.aim / took), 0.6, 1.4);
-			const level = MathUtils.clamp(
-				this.pixelRatio * share,
-				ratios.least * STRAINED,
-				Math.max(finest, ratios.least * STRAINED)
-			);
+			const least = ratios.least * pace.lowest;
+			const level = MathUtils.clamp(this.pixelRatio * share, least, Math.max(finest, least));
 			if (Math.abs(level - this.pixelRatio) < 0.02) break;
+			const before = { level: this.pixelRatio, took };
 			lowered ||= slow;
 			this.pixelRatio = level;
 			this.proven = true;
 			this.resize();
 			await time(1);
 			took = await time(REHEARSAL.frames);
+			// (smaller, and hardly sooner : its pixels are not what takes so long)
+			if (level < before.level && took > before.took * REHEARSAL.alike) {
+				this.pixelRatio = before.level;
+				this.resize();
+				break;
+			}
 		}
 		pace.found(this.pixelRatio, lowered);
 	}
@@ -1173,7 +1178,7 @@ export class Garden {
 		this.height = canvas.clientHeight || innerHeight;
 		Object.assign(this.prints.viewport, { width: this.width, height: this.height });
 		const { pixels, pixelRatio } = QUALITY_SETTINGS[this.quality];
-		this.ratios = ratiosWithin(pixels, this.width, this.height, pixelRatio);
+		this.ratios = ratiosWithin(pixels, this.width, this.height, pixelRatio, true);
 		const { finest, least } = this.ratios;
 		if (this.proven) this.pixelRatio = Math.min(this.pixelRatio, finest);
 		else {

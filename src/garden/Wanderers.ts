@@ -13,6 +13,7 @@ import {
 	hopAlong,
 	hopHigh,
 	inTheGrass,
+	isHopper,
 	turned,
 	weighs
 } from './Critters';
@@ -25,7 +26,7 @@ import { passing } from './world/passers';
 /** How long before the first, between two (s) ; how long one stays where it stops */
 const LIFE = { first: [24, 45], next: [60, 120], rests: [12, 19], grazes: [14, 22] } as const;
 /** From nose to tail (units) */
-const SIZE: Record<Kind, number> = { rabbit: 0.86, hedgehog: 0.62, hoglet: 0.3 };
+const SIZE: Record<Kind, number> = { rabbit: 0.86, squirrel: 0.62, hedgehog: 0.62, hoglet: 0.3 };
 /** Her little ones, none as large as another */
 const YOUNG = [1.12, 1, 0.84] as const;
 /**
@@ -36,13 +37,40 @@ const TROT = 0.46;
 const SPELLS = { pace: [0.62, 1.3], lasts: [0.7, 2.1], halts: [0.6, 1.5], odds: 0.3 } as const;
 const BEHIND = { first: 0.56, next: 0.36 } as const;
 const DAWDLES = { every: [1.6, 4.5], lasts: [0.35, 1.1], runs: 2.2 } as const;
-/** A rabbit goes by hops : how long, how far (units) ; bounding away */
-const HOP = { lasts: 0.5, far: 0.5, high: 0.8 } as const;
-const BOUND = { lasts: 0.42, far: 1.05, high: 1.2 } as const;
-/** Grazing, it shuffles a little farther now and then */
-const SHUFFLE = { lasts: 0.46, far: 0.2, high: 0.4, every: [4.5, 8] } as const;
-/** Pressed, it leaps straight up first */
-const LEAP = { lasts: 0.72, far: 0.6, high: 2.5 } as const;
+type Span = readonly [number, number];
+type Stride = { lasts: number; far: number; high: number };
+type Gait = Record<'hops' | 'bounds' | 'shuffles' | 'leaps', Stride> & {
+	every: Span;
+	halts: { odds: number; lasts: Span; breath: Span };
+};
+/**
+ * A rabbit goes by hops : how long (s), how far (units), how high ; it bounds away ; grazing, it `shuffles` a little farther
+ * now and then ; pressed, it `leaps` straight up first. A squirrel darts, lower, twice as quick. Both stop short on their
+ * way (`halts` : one hop in how many, how long)
+ */
+const GAITS: Record<'rabbit' | 'squirrel', Gait> = {
+	rabbit: {
+		hops: { lasts: 0.5, far: 0.5, high: 0.8 },
+		bounds: { lasts: 0.42, far: 1.05, high: 1.2 },
+		shuffles: { lasts: 0.46, far: 0.2, high: 0.4 },
+		leaps: { lasts: 0.72, far: 0.6, high: 2.5 },
+		every: [4.5, 8],
+		halts: { odds: 0.3, lasts: [0.5, 1.2], breath: [0.02, 0.14] }
+	},
+	squirrel: {
+		hops: { lasts: 0.3, far: 0.46, high: 0.55 },
+		bounds: { lasts: 0.27, far: 0.78, high: 0.8 },
+		shuffles: { lasts: 0.28, far: 0.17, high: 0.25 },
+		leaps: { lasts: 0.4, far: 0.5, high: 1.3 },
+		every: [8, 14],
+		halts: { odds: 0.2, lasts: [0.6, 1.9], breath: [0, 0.02] }
+	}
+};
+const gaitOf = (kind: Kind) => GAITS[kind === 'squirrel' ? 'squirrel' : 'rabbit'];
+/** As fast as it turns about at most (rad/s) */
+const SPINS = 13;
+/** How far past the edge of the screen all of it is out of sight, its tail too (in its lengths) */
+const clears = (kind: Kind) => (kind === 'squirrel' ? 1.35 : 1);
 /** In a ball, how long (s) */
 const CURLED = [3.5, 6] as const;
 
@@ -65,8 +93,8 @@ type Walker = Critter & {
 const _v = new Vector3();
 
 /**
- * Now and then, a hedgehog or a young rabbit comes out of the grass at one side of the screen, goes round the prints,
- * stops for a while, and goes on. Pressed : the hedgehog rolls up into a ball, the rabbit leaps and bounds away.
+ * Now and then, a hedgehog, a young rabbit or a squirrel comes out of the grass at one side of the screen, goes round the prints,
+ * stops for a while, and goes on. Pressed : the hedgehog rolls up into a ball, the two others leap and bound away.
  */
 export class Wanderers {
 	private readonly critters = new Critters();
@@ -74,7 +102,7 @@ export class Wanderers {
 	/** Those out, the first of them leading the others along its own way */
 	private out: Walker[] = [];
 	private readonly trail: [x: number, z: number][] = [];
-	private wait = asked('rabbit') || asked('hedgehog') || asked('hoglets') ? 2 : between(...LIFE.first);
+	private wait = (['rabbit', 'squirrel', 'hedgehog', 'hoglets'] as const).some(asked) ? 2 : between(...LIFE.first);
 	private does: 'comes' | 'rests' | 'goes' = 'comes';
 	private readonly goal = new Vector3();
 	private side = 1;
@@ -88,7 +116,7 @@ export class Wanderers {
 	private leaps = false;
 
 	constructor(private readonly tread: (x: number, z: number, radius: number, strength: number) => void) {
-		this.party = (['rabbit', 'hedgehog', 'hoglet', 'hoglet', 'hoglet'] as Kind[]).map((kind) => ({
+		this.party = (['rabbit', 'squirrel', 'hedgehog', 'hoglet', 'hoglet', 'hoglet'] as Kind[]).map((kind) => ({
 			kind,
 			size: 1e-4,
 			x: 0,
@@ -100,7 +128,7 @@ export class Wanderers {
 			sits: 0,
 			look: 0,
 			ball: 0,
-			hop: kind === 'rabbit' ? this.hop : undefined,
+			hop: isHopper(kind) ? this.hop : undefined,
 			out: false,
 			until: 0,
 			from: 0,
@@ -156,23 +184,23 @@ export class Wanderers {
 			(Math.hypot(this.goal.x - first.x, this.goal.z - first.z) < 0.3 || this.age > 22)
 		) {
 			this.does = 'rests';
-			this.left = first.kind === 'rabbit' ? between(...LIFE.grazes) : between(...LIFE.rests);
-			this.hop.rest = between(...SHUFFLE.every);
+			this.left = isHopper(first.kind) ? between(...LIFE.grazes) : between(...LIFE.rests);
+			this.hop.rest = between(...gaitOf(first.kind).every);
 		}
 		if (this.does === 'rests' && !this.curled(first) && (this.left -= dt) < 0) this.go(focus, camera);
 		// (fleeing or in a ball, it minds nothing)
 		for (const one of this.out) heeds(one, pointer, dt, !this.flees && !this.curled(one));
-		if (first.kind === 'rabbit') this.hops(first, dt);
+		if (isHopper(first.kind)) this.hops(first, dt);
 		else {
 			this.trots(first, dt);
 			this.followed(first, dt);
 		}
 		for (const one of this.out) {
 			const still =
-				(this.does === 'rests' || (one.kind === 'rabbit' && one.heed.much > 0.3)) &&
+				(this.does === 'rests' || (isHopper(one.kind) && one.heed.much > 0.3)) &&
 				one.walks < 0.1 &&
 				one.ball < 0.1 &&
-				(one.kind !== 'rabbit' || this.hop.at === 1);
+				(!isHopper(one.kind) || this.hop.at === 1);
 			one.sits += ((still ? 1 : 0) - one.sits) * (1 - Math.exp(-dt * (still ? 3 : 9)));
 			one.look = Math.sin(time * 0.7 + one.size * 40) * Math.sin(time * 0.29 + one.size * 9) * 0.9;
 			const rolls = time > one.from && time < one.until;
@@ -184,7 +212,8 @@ export class Wanderers {
 		const last = this.out[this.out.length - 1];
 		const gone =
 			this.does === 'goes' &&
-			Math.abs(last.x - focus.x) > reachAside(camera, focus, Math.abs(seen.y) > 1 ? 0 : seen.y) + last.size;
+			Math.abs(last.x - focus.x) >
+				reachAside(camera, focus, Math.abs(seen.y) > 1 ? 0 : seen.y) + last.size * clears(last.kind);
 		if (gone || Math.abs(seen.y) > 1.5) return this.leave();
 		this.critters.stand(this.party, dt, time, camera);
 	}
@@ -195,19 +224,24 @@ export class Wanderers {
 		const hedgehog =
 			asked('hedgehog') ||
 			asked('hoglets') ||
-			(!asked('rabbit') && !snowing && Math.random() < (night ? 0.75 : 0.4));
-		const [rabbit, mother, ...little] = this.party;
+			(!asked('rabbit') && !asked('squirrel') && !snowing && Math.random() < (night ? 0.75 : 0.4));
+		const [rabbit, squirrel, mother, ...little] = this.party;
+		// (a squirrel sleeps at night, never all winter)
+		const darts = asked('squirrel') || (!asked('rabbit') && !night && Math.random() < 0.5);
 		// (one to three little ones, any of them)
 		const [many, spared] = [1 + Math.floor(Math.random() * 3), Math.floor(Math.random() * 3)];
 		const brood = little.map((_, i) => little[(spared + i) % 3]).slice(0, many);
-		const party = hedgehog ? [mother, ...(family ? brood : [])] : [rabbit];
+		const party = hedgehog ? [mother, ...(family ? brood : [])] : [darts ? squirrel : rabbit];
 		const size = SIZE[party[0].kind];
 		// (nowhere to stop in sight, between the prints : not now)
 		const spot = clearSpot(focus, camera, size * 0.5 + 0.3);
 		if (!spot) return void (this.wait = 12);
 		this.goal.copy(spot);
 		this.side = spot.x < focus.x ? -1 : 1;
-		const [x, z] = [focus.x + this.side * (reachAside(camera, focus, 0) + size * 0.8), spot.z + between(-0.3, 0.3)];
+		const [x, z] = [
+			focus.x + this.side * (reachAside(camera, focus, 0) + size * 0.8 * clears(party[0].kind)),
+			spot.z + between(-0.3, 0.3)
+		];
 		const heading = Math.atan2(spot.x - x, spot.z - z);
 		this.trail.length = 0;
 		party.forEach((one, i) => {
@@ -322,25 +356,23 @@ export class Wanderers {
 
 	private hops(one: Walker, dt: number) {
 		const { hop } = this;
+		const gait = gaitOf(one.kind);
 		if (hop.at < 1) {
 			hop.at = Math.min(1, hop.at + dt / hop.lasts);
 			const along = hopAlong(hop.at);
 			one.x = hop.from[0] + (hop.to[0] - hop.from[0]) * along;
 			one.z = hop.from[1] + (hop.to[1] - hop.from[1]) * along;
 			one.leap = hopHigh(hop.at) * hop.high;
-			one.heading +=
-				turned(one.heading, Math.atan2(hop.to[0] - hop.from[0], hop.to[1] - hop.from[1])) *
-				(1 - Math.exp(-dt * 10));
+			const off = turned(one.heading, Math.atan2(hop.to[0] - hop.from[0], hop.to[1] - hop.from[1]));
+			one.heading += Math.max(-SPINS * dt, Math.min(SPINS * dt, off * (1 - Math.exp(-dt * 10))));
 			// (two or three together, then it stops, ears up)
 			if (hop.at === 1)
 				hop.rest =
 					this.does === 'rests'
-						? between(...SHUFFLE.every)
+						? between(...gait.every)
 						: this.flees
 							? 0
-							: Math.random() < 0.3
-								? between(0.5, 1.2)
-								: between(0.02, 0.14);
+							: between(...(Math.random() < gait.halts.odds ? gait.halts.lasts : gait.halts.breath));
 			return;
 		}
 		one.leap = 0;
@@ -349,12 +381,13 @@ export class Wanderers {
 		if (minds) hop.rest = Math.max(hop.rest, 0.35);
 		one.walks = this.does === 'rests' || minds ? 0 : 0.6;
 		if (!this.leaps && (hop.rest -= dt) > 0) return;
-		const kind = this.leaps ? LEAP : this.flees ? BOUND : this.does === 'rests' ? SHUFFLE : HOP;
+		const shuffles = !this.leaps && !this.flees && this.does === 'rests';
+		const kind = shuffles ? gait.shuffles : this.leaps ? gait.leaps : this.flees ? gait.bounds : gait.hops;
 		const near = this.does === 'comes' ? Math.hypot(this.goal.x - one.x, this.goal.z - one.z) : Infinity;
 		const far = Math.min(kind.far * between(0.8, 1.15), near);
-		const way = kind === SHUFFLE ? one.heading + between(-0.9, 0.9) : this.way(one, far);
+		const way = shuffles ? one.heading + between(-0.9, 0.9) : this.way(one, far);
 		if (
-			kind === SHUFFLE &&
+			shuffles &&
 			!offSheets(one.x + Math.sin(way) * far * 1.6, one.z + Math.cos(way) * far * 1.6, one.size * 0.45)
 		)
 			return void (hop.rest = 0.6);
@@ -446,7 +479,7 @@ export class Wanderers {
 			);
 		});
 		if (!met) return false;
-		if (met.kind === 'rabbit') {
+		if (isHopper(met.kind)) {
 			this.flees = this.leaps = true;
 			this.go(focus, camera);
 			return true;

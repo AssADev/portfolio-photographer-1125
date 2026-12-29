@@ -1,4 +1,6 @@
 /** The garden's calibration. One world unit is 10 cm : a print is about one unit wide. */
+import { isHandheld } from '#utils/device.ts';
+
 import { drawnBySoftware } from './gpu';
 
 /** `light` : the slowest GPUs, or none */
@@ -99,17 +101,22 @@ export const finestRatio = (most: number) =>
 /** Drawn finely enough for the larger pictures to show */
 export const isDense = () => finestRatio(2) >= 1.5;
 
+/** The fewest pixels drawn per CSS px on a phone : under them, its prints' edges are stairs, its grass a smear */
+const LEAST_ON_PHONE = 1.5;
+
 /** The fewest pixels drawn per CSS px, out of `finest` : the screen's own, or on a dense screen 0.6 of its finest */
-export const leastRatio = (finest: number) => Math.min(finest, Math.max(1, finest * 0.6));
+const leastRatio = (finest: number) => Math.min(finest, Math.max(1, finest * 0.6));
 
 /**
  * The finest and the least a scene of this size is drawn at (pixels per CSS px, up to `most`), within `pixels` in all. (On
- * a large dense screen, a 5K one, its finest was its least too : no room left to keep its pace)
+ * a large dense screen, a 5K one, its finest was its least too : no room left to keep its pace.) `crisp` : on a phone, never under
+ * `LEAST_ON_PHONE`, where its pixels allow it (a tablet has twice as many)
  */
-export const ratiosWithin = (pixels: number, width: number, height: number, most: number) => {
+export const ratiosWithin = (pixels: number, width: number, height: number, most: number, crisp = false) => {
 	const whole = finestRatio(most);
-	const least = leastRatio(whole);
 	const fitting = Math.sqrt(pixels / Math.max(width * height, 1));
+	const held = crisp && isHandheld() && fitting >= LEAST_ON_PHONE ? Math.min(whole, LEAST_ON_PHONE) : 0;
+	const least = Math.max(leastRatio(whole), held);
 	return {
 		finest: Math.max(least, Math.min(whole, fitting)),
 		least: fitting < least ? Math.min(least, 1) : least
