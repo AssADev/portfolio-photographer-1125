@@ -74,7 +74,7 @@ import { atlases, cellUV, insideCell } from './atlases';
 import { createFan } from './fan';
 import { bodySheet, wingSheet } from './insectSheet';
 import { partedAt, passed } from './passers';
-import { bending, createStem, stemAt, stemColor } from './stem';
+import { bending, createStem, laidUnder, stemAt, stemColor } from './stem';
 
 const MAX_POLLEN = 8;
 
@@ -742,7 +742,8 @@ class Beds {
 
 	constructor(
 		private readonly trail: () => Texture,
-		private readonly wind: Wind
+		private readonly wind: Wind,
+		private readonly press: Texture
 	) {
 		this.trailNode = texture(trail());
 		const geometry = createFan(40, [0.18, 0.42, 0.72, 1]);
@@ -932,7 +933,9 @@ class Beds {
 		const tiltZ = more.w.mod(1000).div(100).sub(0.5).mul(0.6);
 		const trail = this.trailNode.sample(fieldUV(bloom.xz as Vec2)) as unknown as Vec4;
 		const parted = partedAt(bloom.xz as Vec2, bloom.w as Float).toVar() as Vec3;
-		const bend = this.wind
+		// (only by one coming right over it : they are sown clear of those lying there)
+		const sheet = laidUnder(texture(this.press, fieldUV(bloom.xz as Vec2)) as unknown as Vec4, 0.86, 0.98);
+		const pushed = this.wind
 			.bendAt(bloom.xz as Vec2)
 			.mul(0.32)
 			.add(
@@ -944,9 +947,12 @@ class Beds {
 			)
 			.add(trail.xy.mul(0.5))
 			.add(parted.xy.mul(2.4)) as Vec2;
-		const most = mix(float(0.55), float(1.3), parted.z) as Float;
-		const { aside: sway, up: lift } = bending(bend, most).at(bloom.y as Float);
-		return { bend, most, sway, lift, face: bending(bend.mul(1.2).add(vec2(tiltX, tiltZ)) as Vec2, most.add(0.15) as Float) };
+		const gives = mix(float(0.55), float(1.3), parted.z) as Float;
+		const face = bending(pushed.mul(1.2).add(vec2(tiltX, tiltZ)).mul(sheet.relief) as Vec2, gives.add(0.15) as Float);
+		const bend = pushed.mul(sheet.relief).add(sheet.bend) as Vec2;
+		const most = gives.max(sheet.laid.mul(1.2)) as Float;
+		const { aside: sway, up } = bending(bend, most).at(bloom.y as Float);
+		return { sheet, bend, most, sway, lift: sheet.heart(up), face };
 	}
 
 	/** A stem under each flower lying open (none for the upright sprigs, painted whole) */
@@ -993,18 +999,18 @@ class Beds {
 		// withdrawn either, going to another page : they leave with it, never left alone on the paper)
 		const foot = bloom.xz as Vec2;
 		const size = bloom.w.mul(smoothstep(0.12, 0.1, snowAt(foot, seasonShare(foot)))).mul(lawnAt(foot)) as Float;
-		const { bend, most, sway, lift, face } = this.lean(bloom, more);
+		const { sheet, bend, most, sway, lift, face } = this.lean(bloom, more);
 		const shape = attribute('bloomShape', 'vec2');
 		const relief = flowerRelief(ring, angle, float(0), shape.x as Float, shape.y as Float, float(0));
 		const stand = attribute('bloomStand', 'float') as Float;
 		const upright = stand.abs();
 		const unturned = vec2(sin(angle), cos(angle)).mul(ring) as Vec2;
-		const stood = standing(vec3(bloom.x, SPRIG_FOOT, bloom.z) as Vec3, unturned, size, bend, most);
+		const stood = standing(vec3(bloom.x, SPRIG_FOOT, bloom.z) as Vec3, unturned, size, bend, most, sheet.laid);
 		const turned = face.turn(vec3(flat.x.mul(size), relief.rise.mul(size), flat.y.mul(size)) as Vec3);
 		const world = mix(
 			vec3(
 				bloom.x.add(sway.x).add(turned.x),
-				lift.add(turned.y),
+				lift.add(turned.y.mul(sheet.relief)),
 				bloom.z.add(sway.y).add(turned.z)
 			),
 			stood.position,
@@ -1013,8 +1019,8 @@ class Beds {
 		if (shade) {
 			const heart = foot.add(sway) as Vec2;
 			const local = turned.xz.mul(float(1).sub(upright)) as Vec2;
-			const height = lift.add(turned.y) as Float;
-			flowerShadow(shade, heart, local, height, height.min(0.34) as Float, unturned, more.x as Float, float(1));
+			const height = lift.add(turned.y.mul(sheet.relief)) as Float;
+			flowerShadow(shade, heart, local, height, height.min(0.34) as Float, unturned, more.x as Float, float(1).sub(sheet.laid) as Float);
 			return shade;
 		}
 		material.positionNode = world;
@@ -1294,8 +1300,8 @@ export class Fauna {
 	private readonly sheets: Sheet[] = [];
 	private presence = 1;
 
-	constructor(season: Season, trail: () => Texture, wind: Wind) {
-		this.beds = new Beds(trail, wind);
+	constructor(season: Season, trail: () => Texture, wind: Wind, press: Texture) {
+		this.beds = new Beds(trail, wind, press);
 		this.life = SEASON_LIFE[season];
 		this.pollen = new Pollen(this.viewRight, this.viewUp);
 		this.fliers = [

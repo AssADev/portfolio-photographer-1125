@@ -64,7 +64,7 @@ import type { GroundInputs } from './Grass';
 import { LITTER_GRID, MEADOW_GRID, atlases, cellUV, insideCell } from './atlases';
 import { createFan } from './fan';
 import { partedAt } from './passers';
-import { bending, createStem, stemAt, stemColor } from './stem';
+import { bending, createStem, laidUnder, stemAt, stemColor } from './stem';
 
 type LitterKind = 'leaves' | 'flowers';
 
@@ -126,8 +126,8 @@ export const MEADOW = {
 export const SPRIG_FOOT = 0.03;
 export const sprigShade = (tall: Float) => mix(float(0.22), float(1), smoothstep(0.06, 0.62, tall)) as Float;
 
-/** An upright flower : faces the eye across the lawn, leaning back a little so its height still shows from above. It bends up to `most` (rad) */
-export const standing = (foot: Vec3, sheet: Vec2, size: Float, lean: Vec2, most: Float = float(0.6)) => {
+/** An upright flower : faces the eye across the lawn, leaning back a little so its height still shows from above. It bends up to `most` (rad) ; `laid` by a sheet, it lies back at full length, under the paper */
+export const standing = (foot: Vec3, sheet: Vec2, size: Float, lean: Vec2, most: Float = float(0.6), laid: Float = float(0)) => {
 	const toEye = normalize(
 		cameraPosition
 			.sub(foot)
@@ -135,7 +135,7 @@ export const standing = (foot: Vec3, sheet: Vec2, size: Float, lean: Vec2, most:
 			.add(vec3(0, 0, 1e-4))
 	);
 	const right = vec3(toEye.z, 0, toEye.x.negate());
-	const up = normalize(vec3(0, 1, 0).sub(toEye.mul(0.6)));
+	const up = normalize(vec3(0, mix(float(1), float(0.16), laid), 0).sub(toEye.mul(mix(float(0.6), float(1), laid))));
 	const tall = sheet.y.add(1);
 	const { aside, up: high } = bending(lean, most).at(size.mul(2).max(1e-4) as Float, tall.mul(0.5) as Float);
 	const position = foot
@@ -827,10 +827,9 @@ export class Litter {
 		const chance = (seasonValue('flowers', after) as Float).mul(patches.mul(0.7).add(0.07));
 		// (closing slowly as the season turns, the new ones opening as slowly)
 		const turning = smoothstep(0.02, 0.9, bloom.sub(0.5).abs().mul(2));
-		// (there or not, whole : any share kept for good, by its chance, a print near it or the snow's edge, left a sprig of
-		// lavender the size of a daisy. The print's and the snow's are only as wide as it takes to close it as they come)
+		// (there or not, whole : any share kept for good, by its chance or the snow's edge, left a sprig of lavender the size
+		// of a daisy. The snow's is only as wide as it takes to close it as it comes ; a print lays it over : `laidUnder`)
 		const present = step(FLOWER_THRESHOLD, chance.sub(random(3).mul(0.85)))
-			.mul(smoothstep(0.6, 0.57, press.r))
 			.mul(smoothstep(0.12, 0.1, snowAt(seed, share)))
 			.mul(inside)
 			.mul(turning)
@@ -930,16 +929,28 @@ export class Litter {
 		// (a stem is stiffer than a blade : the pointer bends it less, and it stands back up)
 		// (a beast goes by : it lies over, out of its way)
 		const parted = partedAt(seed, full.mul(mix(float(1), float(0.6), sprig)) as Float).toVar() as Vec3;
-		const bend = wind.add(trail.xy.mul(0.5)).add(parted.xy.mul(2.4)) as Vec2;
-		const most = mix(float(0.55), float(1.3), parted.z) as Float;
-		const face = bending(bend.mul(1.2).add(vec2(random(7).sub(0.5), random(8).sub(0.5)).mul(0.6)) as Vec2, most.add(0.15) as Float);
+		const sheet = laidUnder(press as unknown as Vec4);
+		const pushed = wind.add(trail.xy.mul(0.5)).add(parted.xy.mul(2.4)) as Vec2;
+		const gives = mix(float(0.55), float(1.3), parted.z) as Float;
+		// (its face stays up as a sheet lays it over : turned with its stem, it stood on its edge through the paper)
+		const face = bending(
+			pushed
+				.mul(1.2)
+				.add(vec2(random(7).sub(0.5), random(8).sub(0.5)).mul(0.6))
+				.mul(sheet.relief) as Vec2,
+			gives.add(0.15) as Float
+		);
+		const bend = pushed.mul(sheet.relief).add(sheet.bend) as Vec2;
+		const most = gives.max(sheet.laid.mul(1.2)) as Float;
 		const long = tall(which, random(9));
-		const { aside: swayed, up: lift } = bending(bend, most).at(long as Float);
+		const { aside: swayed, up } = bending(bend, most).at(long as Float);
+		const lift = sheet.heart(up);
 		return {
 			random,
 			root,
 			seed,
 			press,
+			sheet,
 			share,
 			species,
 			which,
@@ -987,6 +998,7 @@ export class Litter {
 			random,
 			root,
 			press,
+			sheet,
 			share,
 			species,
 			which,
@@ -1017,7 +1029,7 @@ export class Litter {
 		const turned = face.turn(vec3(flat.x.mul(size), rise.mul(size), flat.y.mul(size)) as Vec3);
 		const local = turned.xz as Vec2;
 
-		const height = lift.add(turned.y);
+		const height = lift.add(turned.y.mul(sheet.relief));
 		const unturned = vec2(sin(angle), cos(angle))
 			.mul(ring)
 			.mul(mix(float(1), reach, float(1).sub(upright))) as Vec2;
@@ -1026,7 +1038,8 @@ export class Litter {
 			vec2(sin(angle), cos(angle)).mul(ring) as Vec2,
 			size.mul(float(1).sub(layer)),
 			bend,
-			most
+			most,
+			sheet.laid
 		);
 		const world = mix(
 			vec3(root.x.add(swayed.x).add(local.x), height, root.y.add(swayed.y).add(local.y)),
@@ -1040,7 +1053,8 @@ export class Litter {
 			// flower and a shadow low beneath it reads as a stain far off it)
 			const heart = root.add(swayed) as Vec2;
 			const there = float(1).sub(layer.max(upright)) as Float;
-			flowerShadow(material, heart, local.mul(there) as Vec2, height, top, unturned, species, press.g as Float);
+			// (none once it lies flat : drawn nearer than it is, it would come through the paper)
+			flowerShadow(material, heart, local.mul(there) as Vec2, height, top, unturned, species, press.g.mul(float(1).sub(sheet.laid)) as Float);
 			return;
 		}
 		material.positionNode = world;

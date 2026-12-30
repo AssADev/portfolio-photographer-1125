@@ -5,7 +5,7 @@ import type { TransitionBeforePreparationEvent } from 'astro:transitions/client'
 import gsap from 'gsap';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue';
 
-import { isOnLawn, isOnPond, isProjectUrl } from '#utils/homePath.ts';
+import { isOnLawn, isOnPond } from '#utils/homePath.ts';
 import { resized } from '#utils/storyblokImage.ts';
 
 import { $garden, setGardenSeason } from '#stores/garden.ts';
@@ -15,8 +15,9 @@ import { $eclipsed, endEclipse, pressSky } from '../../garden/eclipse';
 import { SEASONS, type Season } from '../../garden/seasons';
 
 /**
- * The garden's own buttons, top right (on the home only) : the season (it spreads from the print in front of you),
- * the dusk (and its fireflies), the index of the projects. Over the pond (the biography), its season and its dusk only
+ * The garden's own buttons, top right : the season (it spreads from the print in front of you), the dusk (and its
+ * fireflies), the index of the projects (on the home only). Over the pond (the biography) or on a project's page, laid over
+ * the lawn, its season and its dusk only
  */
 const garden = useStore($garden);
 const eclipsed = useStore($eclipsed);
@@ -32,7 +33,7 @@ const there = computed(
 	() =>
 		// (once the pond opens)
 		(pond.value && !pondOpening.value) ||
-		(!!listed.value.length &&
+		((!!listed.value.length || (hydrated.value && garden.value.backdrop)) &&
 			garden.value.status === 'ready' &&
 			garden.value.opened &&
 			garden.value.grown &&
@@ -62,7 +63,7 @@ useEventListener(
 	() => (hydrated.value ? document : null),
 	'astro:before-preparation',
 	({ to }: TransitionBeforePreparationEvent) => {
-		const has = isOnPond(to) || (isOnLawn(to) && !isProjectUrl(to));
+		const has = isOnPond(to) || isOnLawn(to);
 		way.value = !has ? 'goes' : shown.value ? 'stays' : null;
 	}
 );
@@ -71,7 +72,7 @@ useEventListener(
 	'astro:page-load',
 	() => {
 		// (no scene there after all : an address that does not exist)
-		if (way.value === 'goes' || there.value || !document.querySelector('#app :is([data-pond], [data-lawn])'))
+		if (way.value === 'goes' || there.value || !document.querySelector('#app :is([data-pond], [data-lawn], .project-stage)'))
 			way.value = null;
 	}
 );

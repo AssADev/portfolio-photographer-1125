@@ -7,8 +7,8 @@ const { border: SIDE, chin: CHIN } = frameOf(1, 1);
 
 /** What the line leaves under it (px) : the label (and the count beside it) over the bar at the screen's foot */
 const BELOW = { desktop: 240, mobile: 240 };
-/** The height of the line's middle, as a fraction of the screen's */
-const MIDDLE = { desktop: 0.44, mobile: 0.42 };
+/** The height of the line's middle, as a fraction of the screen's (a phone's : room over it for the buttons, then the count) */
+const MIDDLE = { desktop: 0.44, mobile: 0.435 };
 /** Narrower than this (px), a phone's line */
 const MOBILE = 768;
 /** The room a picture as high as 1 takes under the line's middle, its chin included */

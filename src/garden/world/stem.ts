@@ -1,7 +1,7 @@
-import { attribute, cameraPosition, cos, cross, dot, float, fract, length, mix, normalize, pow, sin, smoothstep, vec3 } from 'three/tsl';
+import { attribute, cameraPosition, cos, cross, dot, float, fract, length, mix, normalize, pow, saturate, sin, smoothstep, vec3 } from 'three/tsl';
 import { BufferAttribute, InstancedBufferGeometry } from 'three/webgpu';
 
-import { type Float, type Vec2, type Vec3, foliageLight } from '../shared';
+import { type Float, type Vec2, type Vec3, type Vec4, foliageLight } from '../shared';
 
 /** A stem's ribbon : `segments` pairs of vertices from its foot (t 0) to its head (t 1), one on each side */
 export function createStem(segments = 6) {
@@ -45,6 +45,28 @@ export const bending = (bend: Vec2, most: number | Float) => {
 			const xz = v.xz.add(way.mul(ahead.mul(c.sub(1)).add(v.y.mul(s))));
 			return vec3(xz.x, v.y.mul(c).sub(ahead.mul(s)), xz.y) as Vec3;
 		}
+	};
+};
+
+/** Pressed by a sheet : how high a flower's heart is then (under the lowest print), how flat its petals, how far it leans (rad) */
+const PRESSED = { high: 0.15, flat: 0.22, leans: 1.5 } as const;
+
+/**
+ * A sheet lying by a flower, or on it (`press` : the field there, `from`..`to` : how near it begins, how near it is all of
+ * it) : the flower lies over away from it as the blades do, its head flat under the paper, and stands up again as the sheet
+ * is lifted. It is never closed for it : one gone in a blink, back in another, read as a bug
+ */
+export const laidUnder = (press: Vec4, from = 0.5, to = 0.92) => {
+	const laid = smoothstep(from, to, press.r) as Float;
+	// (right under it, straight down : nothing to lean away from)
+	const under = saturate(press.r.sub(1)) as Float;
+	return {
+		laid,
+		bend: press.ba.mul(laid.mul(float(1).sub(under)).mul(PRESSED.leans)) as Vec2,
+		/** How high its heart is, `lift` standing */
+		heart: (lift: Float) => mix(lift, lift.min(PRESSED.high), laid) as Float,
+		/** How much is left of its petals' relief */
+		relief: mix(float(1), float(PRESSED.flat), laid) as Float
 	};
 };
 

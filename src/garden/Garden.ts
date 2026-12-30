@@ -432,7 +432,7 @@ export class Garden {
 		this.snow = new Snow(inputs, this.modest);
 		void loadAtlases(renderer, this.quality === 'high' && isDense());
 		this.air = new Air(settings.flying, settings.motes, inputs);
-		this.fauna = new Fauna(this.season, inputs.trail, this.wind);
+		this.fauna = new Fauna(this.season, inputs.trail, this.wind, this.field.press.texture);
 		this.prints = new Prints(this.field.press.texture, renderer.getMaxAnisotropy());
 		this.prints.onLanded((x, z) => {
 			this.field.impulse(x, z, 0.75, 0.45);
