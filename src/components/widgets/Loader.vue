@@ -466,9 +466,9 @@ onUnmounted(() => {
 	color: $ink;
 	touch-action: none;
 	background: $page;
-	transition: background-color 0.25s linear;
 
-	// The garden opens : its canvas shows under the loader, on the same paper ; the print falls on what is left of it
+	// The garden opens : its canvas shows under the loader, on the same paper (at once : as one faded into the other, the
+	// whole screen shimmered by a shade) ; the print falls on what is left of it
 	&.is-clear {
 		pointer-events: none;
 		background-color: rgba($page, 0);

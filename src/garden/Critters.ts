@@ -196,13 +196,27 @@ const [UPPER, LOWER] = [
 ];
 const [LONG, SHORT] = [Math.hypot(LOWER[0], LOWER[1]), Math.hypot(UPPER[0], UPPER[1])];
 
-/** A movement through its keys [when (0..1), how much], smooth from one to the next */
-const keyed = (at: number, keys: readonly (readonly [number, number])[]) => {
+/** From `a` to `b`, `t` of the way (0..1), leaving as fast as `leaves`, coming in as fast as `lands` */
+const curve = (t: number, a: number, b: number, leaves: number, lands: number) => {
+	const [t2, t3] = [t * t, t * t * t];
+	return a + (b - a) * (3 * t2 - 2 * t3) + leaves * (t3 - 2 * t2 + t) + lands * (t3 - t2);
+};
+type Keys = readonly (readonly [number, number])[];
+/** How fast it goes through its key `i` : still where it turns back, never stopping on its way through the others */
+const speedAt = (keys: Keys, i: number) => {
+	if (!i || i === keys.length - 1) return 0;
+	const [[t0, a], [t1, b], [t2, c]] = [keys[i - 1], keys[i], keys[i + 1]];
+	const [before, after] = [(b - a) / (t1 - t0), (c - b) / (t2 - t1)];
+	return before * after > 0 ? (2 * before * after) / (before + after) : 0;
+};
+/** A movement through its keys [when (0..1), how much], in one go */
+const keyed = (at: number, keys: Keys) => {
 	const next = keys.findIndex(([when]) => when > at);
 	if (next < 0) return keys[keys.length - 1][1];
 	if (!next) return keys[0][1];
 	const [[from, a], [to, b]] = [keys[next - 1], keys[next]];
-	return a + (b - a) * ease((at - from) / (to - from));
+	const lasts = to - from;
+	return curve((at - from) / lasts, a, b, speedAt(keys, next - 1) * lasts, speedAt(keys, next) * lasts);
 };
 
 /**
@@ -220,6 +234,15 @@ const HOP = {
 } as const;
 /** How far on its way it is (0..1), how high over the ground (0..1), that far through a hop */
 export const hopAlong = (at: number) => ease((at - 0.1) / 0.8) * 0.55 + Math.max(0, Math.min(1, (at - 0.18) / 0.6)) * 0.45;
+/**
+ * The same as it runs, one hop into the next : how fast it was already going (`into`), whether it goes on (`onto`), as
+ * shares of this hop's own speed. It never stops dead between two
+ */
+export const runAlong = (at: number, into: number, onto: number) => {
+	if (!into && !onto) return hopAlong(at);
+	const [from, to] = [into ? 0 : 0.1, onto ? 1 : 0.9];
+	return curve(Math.max(0, Math.min(1, (at - from) / (to - from))), 0, 1, into * (to - from), onto * (to - from));
+};
 export const hopHigh = (at: number) => Math.sin(Math.max(0, Math.min(1, (at - 0.18) / 0.6)) * Math.PI);
 
 /** The grass gives under it, and parts around : all along its body, not while it is off the ground */
@@ -842,7 +865,7 @@ export class Critters {
 		const { much } = hare;
 		const at = hop ? hop.at : 1;
 		const amp = 0.62 + 0.38 * Math.min(1.3, hop?.high ?? 0);
-		const moved = (keys: readonly (readonly [number, number])[]) => (at < 1 ? keyed(at, keys) * amp : 0);
+		const moved = (keys: Keys) => (at < 1 ? keyed(at, keys) * amp : 0);
 		// (stopped for good, one thing after another ; off again, whatever it was at is left at once)
 		const still = sits > 0.55 && at >= 1;
 		// (something near : it stops short, all ears)

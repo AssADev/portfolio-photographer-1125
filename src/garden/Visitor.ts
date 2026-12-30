@@ -5,6 +5,7 @@ import { between, ease } from '#utils/math.ts';
 import { cue } from '../sound/cues';
 import { type Critter, Critters, GRASS, type Kind, curling, hopAlong, hopHigh, inTheGrass, turned, weighs } from './Critters';
 import { type Heed, heedless, heeds } from './heed';
+import { pressedAt } from './pressed';
 import { passing } from './world/passers';
 
 /** Out of its burrow : its nose first, a look about (a little one : in no time), then all of it, a rabbit in one leap (s) ; how steep it comes up (rad), how high it is then, how much lower in the snow, no blade hiding it (units) */
@@ -264,13 +265,10 @@ export class Visitor {
 	/** Pressed on the ground at (x, z), seen from `eye` : the rabbit is off to its burrow, the hedgehogs roll up */
 	public press(x: number, z: number, eye: Vector3, across: number) {
 		if (!this.clock || this.leaving) return;
-		const beyond = eye.y / (eye.y - GRASS - 0.15);
-		const met = this.guests.find(
-			(guest) =>
-				!guest.bolts &&
-				guest.own - guest.late > risen(guest) &&
-				Math.hypot(eye.x + (guest.x - eye.x) * beyond - x, eye.z + (guest.z - eye.z) * beyond - z) < guest.size * 0.55
-		);
+		const met = this.guests.find((guest) => {
+			const [px, pz] = pressedAt(eye, guest.x, GRASS + 0.1, guest.z);
+			return !guest.bolts && guest.own - guest.late > risen(guest) && Math.hypot(px - x, pz - z) < guest.size * 0.55;
+		});
 		if (!met) return;
 		cue('grass', across);
 		if (met.kind === 'rabbit') {

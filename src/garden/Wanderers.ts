@@ -10,15 +10,16 @@ import {
 	GRASS,
 	type Kind,
 	curling,
-	hopAlong,
 	hopHigh,
 	inTheGrass,
 	isHopper,
+	runAlong,
 	turned,
 	weighs
 } from './Critters';
 import type { Moment } from './Secrets';
 import { type Heed, heedless, heeds } from './heed';
+import { pressedAt } from './pressed';
 import { clearSpot, reachAside } from './view';
 import { offSheets } from './world/Fauna';
 import { passing } from './world/passers';
@@ -58,8 +59,8 @@ const GAITS: Record<'rabbit' | 'squirrel', Gait> = {
 		halts: { odds: 0.3, lasts: [0.5, 1.2], breath: [0.02, 0.14] }
 	},
 	squirrel: {
-		hops: { lasts: 0.3, far: 0.46, high: 0.55 },
-		bounds: { lasts: 0.27, far: 0.78, high: 0.8 },
+		hops: { lasts: 0.34, far: 0.48, high: 0.55 },
+		bounds: { lasts: 0.3, far: 0.8, high: 0.8 },
 		shuffles: { lasts: 0.28, far: 0.17, high: 0.25 },
 		leaps: { lasts: 0.4, far: 0.5, high: 1.3 },
 		every: [8, 14],
@@ -67,6 +68,8 @@ const GAITS: Record<'rabbit' | 'squirrel', Gait> = {
 	}
 };
 const gaitOf = (kind: Kind) => GAITS[kind === 'squirrel' ? 'squirrel' : 'rabbit'];
+/** A pause between two hops too short to be one (s) : it runs on */
+const RUNS_ON = 0.03;
 /** As fast as it turns about at most (rad/s) */
 const SPINS = 13;
 /** How far past the edge of the screen all of it is out of sight, its tail too (in its lengths) */
@@ -110,8 +113,22 @@ export class Wanderers {
 	private age = 0;
 	private left = 0;
 	private clock = 0;
-	/** The hop it is in : how far through it (1 : on the ground), how long, how high, from where to where */
-	private readonly hop = { at: 1, lasts: 1, high: 1, twist: 0, from: [0, 0], to: [0, 0], rest: 0 };
+	/**
+	 * The hop it is in : how far through it (1 : on the ground), how long, how high, from where to where ; as fast as it was
+	 * going, whether it runs on after it (`runAlong`), its speed then (units/s), how long it rests
+	 */
+	private readonly hop = {
+		at: 1,
+		lasts: 1,
+		high: 1,
+		twist: 0,
+		from: [0, 0],
+		to: [0, 0],
+		into: 0,
+		onto: 0,
+		speed: 0,
+		rest: 0
+	};
 	private flees = false;
 	private leaps = false;
 
@@ -166,6 +183,11 @@ export class Wanderers {
 			heed: heed.much,
 			does: this.does
 		}));
+	}
+
+	/** One of them out there : too quick, a hop three tenths of a second, for a lawn drawn at rest */
+	public get isAbout() {
+		return this.out.length > 0;
 	}
 
 	public update({ delta, time, open, night, snowing, focus, camera, pointer }: Moment) {
@@ -269,7 +291,7 @@ export class Wanderers {
 		});
 		for (let far = 1.6; far >= 0; far -= 0.04)
 			this.trail.push([x - Math.sin(heading) * far, z - Math.cos(heading) * far]);
-		Object.assign(this.hop, { at: 1, rest: 0.2 });
+		Object.assign(this.hop, { at: 1, onto: 0, speed: 0, rest: 0.2 });
 		this.flees = this.leaps = false;
 		this.does = 'comes';
 		this.age = 0;
@@ -358,29 +380,25 @@ export class Wanderers {
 		const { hop } = this;
 		const gait = gaitOf(one.kind);
 		if (hop.at < 1) {
-			hop.at = Math.min(1, hop.at + dt / hop.lasts);
-			const along = hopAlong(hop.at);
-			one.x = hop.from[0] + (hop.to[0] - hop.from[0]) * along;
-			one.z = hop.from[1] + (hop.to[1] - hop.from[1]) * along;
-			one.leap = hopHigh(hop.at) * hop.high;
+			const at = hop.at + dt / hop.lasts;
+			hop.at = Math.min(1, at);
+			this.hopped(one);
 			const off = turned(one.heading, Math.atan2(hop.to[0] - hop.from[0], hop.to[1] - hop.from[1]));
 			one.heading += Math.max(-SPINS * dt, Math.min(SPINS * dt, off * (1 - Math.exp(-dt * 10))));
-			// (two or three together, then it stops, ears up)
-			if (hop.at === 1)
-				hop.rest =
-					this.does === 'rests'
-						? between(...gait.every)
-						: this.flees
-							? 0
-							: between(...(Math.random() < gait.halts.odds ? gait.halts.lasts : gait.halts.breath));
-			return;
+			if (hop.at < 1) return;
+			// (stopped where it meant to run on : there at last, or something near)
+			if (this.does === 'rests') Object.assign(hop, { rest: between(...gait.every), onto: 0 });
+			if (!hop.onto) return;
+			// (what is left of this frame, it is already in the next hop : not one lost on the ground between two)
+			dt = (at - 1) * hop.lasts;
 		}
 		one.leap = 0;
 		// (something near : it stays there, all ears, until it is used to it or it has gone)
 		const minds = one.heed.much > 0.3 && !this.flees;
 		if (minds) hop.rest = Math.max(hop.rest, 0.35);
 		one.walks = this.does === 'rests' || minds ? 0 : 0.6;
-		if (!this.leaps && (hop.rest -= dt) > 0) return;
+		if (minds) hop.onto = 0;
+		if (!hop.onto && !this.leaps && (hop.rest -= dt) > 0) return;
 		const shuffles = !this.leaps && !this.flees && this.does === 'rests';
 		const kind = shuffles ? gait.shuffles : this.leaps ? gait.leaps : this.flees ? gait.bounds : gait.hops;
 		const near = this.does === 'comes' ? Math.hypot(this.goal.x - one.x, this.goal.z - one.z) : Infinity;
@@ -390,14 +408,31 @@ export class Wanderers {
 			shuffles &&
 			!offSheets(one.x + Math.sin(way) * far * 1.6, one.z + Math.cos(way) * far * 1.6, one.size * 0.45)
 		)
-			return void (hop.rest = 0.6);
+			return void Object.assign(hop, { rest: 0.6, onto: 0 });
 		hop.from = [one.x, one.z];
 		hop.to = [one.x + Math.sin(way) * far, one.z + Math.cos(way) * far];
 		hop.lasts = kind.lasts;
 		hop.high = kind.high;
 		hop.twist = this.leaps ? (Math.random() < 0.5 ? 1 : -1) : 0;
-		hop.at = 0;
+		// (two or three together, then it stops, ears up)
+		hop.rest = this.flees
+			? 0
+			: between(...(Math.random() < gait.halts.odds ? gait.halts.lasts : gait.halts.breath));
+		hop.into = hop.onto && !this.leaps ? Math.min(2, (hop.speed * hop.lasts) / far) : 0;
+		hop.onto = !shuffles && hop.rest < RUNS_ON && near - far > 0.3 ? 1 : 0;
+		hop.speed = far / hop.lasts;
+		hop.at = hop.into ? Math.min(0.5, dt / hop.lasts) : 0;
 		this.leaps = false;
+		this.hopped(one);
+	}
+
+	/** Where it is by now in its hop */
+	private hopped(one: Walker) {
+		const { hop } = this;
+		const along = runAlong(hop.at, hop.into, hop.onto);
+		one.x = hop.from[0] + (hop.to[0] - hop.from[0]) * along;
+		one.z = hop.from[1] + (hop.to[1] - hop.from[1]) * along;
+		one.leap = hopHigh(hop.at) * hop.high;
 	}
 
 	/** Its little ones in its steps, each at its own distance */
@@ -469,14 +504,14 @@ export class Wanderers {
 
 	/** Pressed on the ground at (x, z), seen by `camera` : one of them or not */
 	public press(x: number, z: number, camera: PerspectiveCamera, focus: Vector3) {
-		const { x: ex, y: ey, z: ez } = camera.position;
 		const met = this.out.find((one) => {
-			// (its back stands over the ground : where on it the eye sees it)
-			const beyond = ey / (ey - GRASS - one.size * (0.2 + one.leap * 0.2));
-			return (
-				Math.hypot(ex + (one.x - ex) * beyond - x, ez + (one.z - ez) * beyond - z) <
-				Math.max(0.2, one.size * 0.52)
-			);
+			const [px, pz] = pressedAt(camera.position, one.x, GRASS + one.size * (0.1 + one.leap * 0.2), one.z);
+			const [dx, dz] = [x - px, z - pz];
+			// (longer than it is wide, but in a ball)
+			const [ahead, aside] = [Math.sin(one.heading), Math.cos(one.heading)];
+			const along = dx * ahead + dz * aside;
+			const spare = Math.min(Math.abs(along), one.size * 0.2 * (1 - one.ball));
+			return Math.hypot(Math.abs(along) - spare, dx * aside - dz * ahead) < Math.max(0.2, one.size * 0.42);
 		});
 		if (!met) return false;
 		if (isHopper(met.kind)) {

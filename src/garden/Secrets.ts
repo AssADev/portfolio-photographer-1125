@@ -73,6 +73,7 @@ import {
 import { Midsummer } from './Midsummer';
 import { Robin } from './Robin';
 import { Wanderers } from './Wanderers';
+import { pressedAt } from './pressed';
 import { offSheets } from './world/Fauna';
 import type { GroundInputs } from './world/Grass';
 import { flowersAround } from './world/Litter';
@@ -297,14 +298,8 @@ class Clover {
 	/** Pressed at (x, z) of the ground, seen by `camera` : its one with four leaves or not */
 	public press(x: number, z: number, camera: PerspectiveCamera) {
 		if (this.found || !this.spot || this.grown.value < 0.95) return false;
-		// (the leaf stands over the ground : where on it the eye sees it)
-		const { x: ex, y: ey, z: ez } = camera.position;
-		const beyond = ey / (ey - this.lucky.y);
-		const away = Math.hypot(
-			ex + (this.spot.x + this.lucky.x - ex) * beyond - x,
-			ez + (this.spot.z + this.lucky.z - ez) * beyond - z
-		);
-		if (away > 0.17) return false;
+		const [px, pz] = pressedAt(camera.position, this.spot.x + this.lucky.x, this.lucky.y, this.spot.z + this.lucky.z);
+		if (Math.hypot(px - x, pz - z) > 0.17) return false;
 		this.found = true;
 		return true;
 	}
@@ -566,6 +561,11 @@ export class GardenSecrets {
 			this.group.add(robin.mesh);
 		}
 		this.group.add(...this.all.map(({ mesh }) => mesh), this.dance.mesh, this.wanderers.mesh);
+	}
+
+	/** A beast or the robin out in the lawn */
+	public get isLively() {
+		return this.wanderers.isAbout || !!this.robin?.isAbout;
 	}
 
 	public update(moment: Moment) {

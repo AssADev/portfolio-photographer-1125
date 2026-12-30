@@ -44,11 +44,13 @@ import { type FoundGPU, compiledIn, drawnBySoftware, isFeebleGPU, isShaken, isSm
 import { type GardenItem, dwell } from './layout';
 import { Pace, remembered } from './pace';
 import { Post } from './post/Post';
+import { PRESSED } from './pressed';
 import { insideQuad } from './quad';
 import { SEASON_LOOKS, SPECIES, type Season, type SeasonLook, airWeights, mixLooks } from './seasons';
 import {
 	FALL_BAND,
 	GROWTH_BAND,
+	GROWTH_RAGGED,
 	MAX_GLOWS,
 	SEASON_BAND,
 	canopy,
@@ -216,7 +218,7 @@ const REHEARSAL = { patience: 9000, frames: 4, ease: 12.5, aim: 10.5, spare: 6, 
 const FRONT_PAST = SEASON_BAND * FALL_BAND + 1.6;
 
 const _ray = new Raycaster();
-const _plane = new Plane(new Vector3(0, 1, 0), -0.22);
+const _plane = new Plane(new Vector3(0, 1, 0), -PRESSED);
 const _hit = new Vector3();
 const _ndc = new Vector2();
 const _project = new Vector3();
@@ -821,11 +823,23 @@ export class Garden {
 		this.stopSpread();
 		const duration = this.reducedMotion ? 0.6 : SPREAD_DURATION;
 		this.spreadCall = gsap.delayedCall(delay, () => {
-			gsap.to(this.tweens, { spread: SPREAD.full, duration, ease: 'power2.out' });
-			gsap.to(this.tweens, { band: GROWTH_BAND, duration: 1.6, ease: 'sine.inOut' });
+			gsap.to(this.tweens, { spread: SPREAD.full, duration, ease: 'power2.out', onUpdate: this.loosen() });
 			gsap.to(this.tweens, { vignette: 1, duration, ease: 'sine.inOut' });
 			this.growIn(duration);
 		});
+	}
+
+	/**
+	 * As it spreads from here, a clean edge (the 404 meadow's) breaks up at once into the loader's scattered blades : the
+	 * front runs ahead, what stands already never draws back. Widened in its own time, a neat round grew over most of
+	 * the screen
+	 */
+	private loosen() {
+		const { band, spread } = this.tweens;
+		return () => {
+			const ahead = (this.tweens.spread - spread + band) / (1 + GROWTH_RAGGED / 2 / GROWTH_BAND);
+			this.tweens.band = MathUtils.clamp(ahead, band, GROWTH_BAND);
+		};
 	}
 
 	/**
@@ -975,7 +989,14 @@ export class Garden {
 		this.fauna.wake();
 		const duration = this.reducedMotion ? 0.3 : Math.max(1, SPREAD_DURATION * missing);
 		const onComplete = () => (this.centred = false);
-		gsap.to(this.tweens, { growth: GROWTH.full, spread: SPREAD.full, duration, ease: 'power2.out', onComplete });
+		gsap.to(this.tweens, {
+			growth: GROWTH.full,
+			spread: SPREAD.full,
+			duration,
+			ease: 'power2.out',
+			onUpdate: this.loosen(),
+			onComplete
+		});
 		gsap.to(this.tweens, { vignette: 1, duration, ease: 'sine.inOut' });
 		this.growIn(duration);
 	}
@@ -1269,7 +1290,8 @@ export class Garden {
 	}
 
 	private resting(now: number) {
-		return this.settled && this.lawnLife >= 1 && this.pace.isLeft(now);
+		// (an animal about hops too quickly for thirty a second)
+		return this.settled && this.lawnLife >= 1 && !this.secrets?.isLively && this.pace.isLeft(now);
 	}
 
 	/** Draws every shader once while the loader hides the canvas, so compiling never stalls in sight */

@@ -465,6 +465,11 @@ export class Robin {
 		return this.body.under;
 	}
 
+	/** Out there : it hops too quickly for a lawn drawn at rest */
+	public get isAbout() {
+		return this.does !== 'away';
+	}
+
 	/** What it is at, for the tests */
 	public get census() {
 		return {

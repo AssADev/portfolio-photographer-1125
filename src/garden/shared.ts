@@ -249,6 +249,8 @@ export const snowAt = (ground: Vec2, share: Float) => {
 };
 
 export const GROWTH_BAND = 0.42;
+/** How far, in all, its noise pushes that front in and out, the band at its widest */
+export const GROWTH_RAGGED = 0.14;
 
 export const lawnAt = (ground: Vec2) => {
 	const clip = u.viewProjection.mul(vec4(ground.x, 0, ground.y, 1));
@@ -256,7 +258,7 @@ export const lawnAt = (ground: Vec2) => {
 	const offset = ndc.sub(u.growthCenter).mul(vec2(u.growthAspect, 1));
 	const round = length(offset).div(u.growthReach);
 	// (a thin front, a small round, is a clean edge)
-	const ragged = sampleNoise(ground.mul(0.45)).r.sub(0.5).mul(u.growthBand.div(GROWTH_BAND).mul(0.14));
+	const ragged = sampleNoise(ground.mul(0.45)).r.sub(0.5).mul(u.growthBand.div(GROWTH_BAND).mul(GROWTH_RAGGED));
 	const place = select(clip.w.greaterThan(0), round.add(ragged), float(9));
 	return smoothstep(u.growth, u.growth.add(GROWTH_BAND), place).mul(
 		smoothstep(u.growthOuter, u.growthOuter.sub(u.growthBand), place)

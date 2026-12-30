@@ -8,10 +8,12 @@ type Points = [number, number][];
 
 /**
  * `element` goes under a print falling on it : cut out wherever the print is (`quad`, its corners on screen, read every
- * frame ; grown by `margin` px), until the print hides it all (`onHidden`). Returns what stops it
+ * frame ; grown by `margin` px), until the print hides it all (`onHidden`). It counts only once seen clear of `element` :
+ * for a frame before it falls, it is still told in its place, where it hid all of it, a blink. Returns what stops it
  */
 export function hideUnder(element: HTMLElement, quad: () => Points | null, onHidden: () => void, margin = 10) {
 	let hidden = 0;
+	let falls = false;
 	const cut = () => {
 		const points = quad();
 		if (!points) return;
@@ -22,6 +24,13 @@ export function hideUnder(element: HTMLElement, quad: () => Points | null, onHid
 			return [x + ((x - cx) / distance) * margin, y + ((y - cy) / distance) * margin];
 		});
 		const rect = element.getBoundingClientRect();
+		const [xs, ys] = [grown.map(([x]) => x), grown.map(([, y]) => y)];
+		falls ||=
+			Math.max(...ys) < rect.top ||
+			Math.min(...ys) > rect.bottom ||
+			Math.max(...xs) < rect.left ||
+			Math.min(...xs) > rect.right;
+		if (!falls) return;
 		const local = grown.map(([x, y]) => `${(x - rect.left).toFixed(1)}px ${(y - rect.top).toFixed(1)}px`);
 		const [w, h] = [rect.width + 40, rect.height + 40];
 		element.style.clipPath = `polygon(evenodd, -40px -40px, ${w}px -40px, ${w}px ${h}px, -40px ${h}px, -40px -40px, ${local.join(', ')}, ${local[0]})`;
