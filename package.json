@@ -10,7 +10,7 @@
 	"scripts": {
 		"dev": "astro dev --host",
 		"build": "astro build",
-		"build:site": "SITE_URL=https://www.teogravel.com/ astro build",
+		"build:site": "node tools/build-site.mjs",
 		"preview": "node tools/serve.mjs",
 		"deploy": "npm run build:site && npx wrangler@4 deploy",
 		"astro": "astro",
