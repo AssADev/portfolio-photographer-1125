@@ -2002,7 +2002,6 @@ export class Garden {
 		const snowing =
 			(seasonUniforms.snow.from.value as number) > 0.001 || (seasonUniforms.snow.to.value as number) > 0.001;
 		this.field.snowing = snowing;
-		this.grass.snowing.value = snowing ? 1 : 0;
 		this.snow.update(snowing);
 		this.keepSecrets(delta, snowing);
 	}

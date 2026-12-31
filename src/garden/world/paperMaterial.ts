@@ -405,12 +405,12 @@ function createPaperMaterial(map: Texture, kind: Kind, press?: Texture) {
 					const lawn = texture(press, fieldUV(outside.xz as Vec2)).level(float(0)).r;
 					const there = step(random(32), narrow.oneMinus().mul(0.55).add(0.45).mul(TIPS.share))
 						.mul(step(lawn, 1.001))
-						.mul(step(abs(foot), span.sub(0.07)))
-						.mul(step(snowAt(outside.xz as Vec2, seasonShare(outside.xz as Vec2)), 0.3));
-					const reach = min(
-						frame.mul(mix(float(TIPS.reach[0]), float(TIPS.reach[1]), random(33))),
-						TIPS.most
-					).mul(p.tucked);
+						.mul(step(abs(foot), span.sub(0.07)));
+					// (going down into the snow with the grass they are of)
+					const above = smoothstep(0.4, 0.1, snowAt(outside.xz as Vec2, seasonShare(outside.xz as Vec2)));
+					const reach = min(frame.mul(mix(float(TIPS.reach[0]), float(TIPS.reach[1]), random(33))), TIPS.most)
+						.mul(p.tucked)
+						.mul(above);
 					const up = saturate(deep.div(reach.max(1e-4)));
 					const tilt = random(34).sub(0.5);
 					const lean = mix(tilt.mul(1.5), tilt.mul(2).add(sign(tilt).mul(1.3)), narrow);

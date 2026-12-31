@@ -54,6 +54,7 @@ import {
 	type Vec2,
 	type Vec3,
 	type Vec4,
+	clearOfSnow,
 	dapple,
 	fieldUV,
 	foliageLight,
@@ -62,8 +63,6 @@ import {
 	lawnAt,
 	multiplied,
 	output,
-	seasonShare,
-	snowAt,
 	u
 } from '../shared';
 import { SOWN } from '../sowing';
@@ -955,14 +954,22 @@ class Beds {
 		return { sheet, bend, most, sway, lift: sheet.heart(up), face };
 	}
 
+	/**
+	 * How large a sown flower is : none on the snow, as the meadow's own (it closes little by little as winter comes) ;
+	 * none where the lawn has withdrawn either, going to another page : it leaves with it, never left alone on the paper
+	 */
+	private sizeOf(bloom: Vec4) {
+		const foot = bloom.xz as Vec2;
+		return bloom.w.mul(clearOfSnow(foot)).mul(lawnAt(foot)) as Float;
+	}
+
 	/** A stem under each flower lying open (none for the upright sprigs, painted whole) */
 	private stemMaterial() {
 		const material = new NodeMaterial();
 		material.side = DoubleSide;
 		const bloom = attribute('bloom', 'vec4');
 		const more = attribute('bloomMore', 'vec4');
-		const foot = bloom.xz as Vec2;
-		const size = bloom.w.mul(smoothstep(0.12, 0.1, snowAt(foot, seasonShare(foot)))).mul(lawnAt(foot)) as Float;
+		const size = this.sizeOf(bloom);
 		const shown = smoothstep(0.015, 0.05, size).mul(
 			float(1).sub((attribute('bloomStand', 'float') as Float).abs())
 		);
@@ -995,10 +1002,8 @@ class Beds {
 		const more = attribute('bloomMore', 'vec4');
 		const a = angle.add(more.y);
 		const flat = vec2(sin(a), cos(a)).mul(ring) as Vec2;
-		// (none on the snow, as the meadow's own : winter's snow buries the ones it reaches ; none where the lawn has
-		// withdrawn either, going to another page : they leave with it, never left alone on the paper)
 		const foot = bloom.xz as Vec2;
-		const size = bloom.w.mul(smoothstep(0.12, 0.1, snowAt(foot, seasonShare(foot)))).mul(lawnAt(foot)) as Float;
+		const size = this.sizeOf(bloom);
 		const { sheet, bend, most, sway, lift, face } = this.lean(bloom, more);
 		const shape = attribute('bloomShape', 'vec2');
 		const relief = flowerRelief(ring, angle, float(0), shape.x as Float, shape.y as Float, float(0));

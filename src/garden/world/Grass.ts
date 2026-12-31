@@ -95,8 +95,6 @@ function createBlade(segments: number) {
 	return geometry;
 }
 
-const SNOW_BLADES = 0.045;
-
 /** Too slow with all its blades : this share of them, each this much wider, none at its finest */
 const THINNED = { kept: 0.7, wider: 1.2 };
 
@@ -134,7 +132,6 @@ export class Grass {
 	private readonly originCell = uniform(new Vector2());
 	private readonly trailNode: ReturnType<typeof texture>;
 	private readonly trackNode: ReturnType<typeof texture>;
-	public readonly snowing = uniform(0);
 	private readonly geometries: InstancedBufferGeometry[] = [];
 	private readonly materials: NodeMaterial[] = [];
 	/** The cells kept, a list per level of detail */
@@ -313,13 +310,10 @@ export class Grass {
 		});
 	}
 
-	/** Deep under a sheet, or under the snow but for a few : no blade (1 : it stands, 0 : not) */
-	private standing(cell: Vec2, snow: Float, press: Vec4, packed: Float) {
+	/** Deep under a sheet, or sunk in the snow : no blade (1 : it stands, 0 : not) */
+	private standing(cell: Vec2, press: Vec4, sunk: Float) {
 		const clear = step(press.r, cellRandom(cell, 21).mul(0.06).add(1.92));
-		const deep = smoothstep(0.24, 0.6, snow);
-		const keep = mix(float(1), float(SNOW_BLADES), deep).mul(float(1).sub(smoothstep(0.1, 0.4, packed).mul(deep)));
-		const poking = step(cellRandom(cell, 19), keep).max(float(1).sub(this.snowing));
-		return clear.mul(poking) as Float;
+		return clear.mul(step(sunk, 0.98)) as Float;
 	}
 
 	public dispose() {
@@ -389,9 +383,13 @@ export class Grass {
 			.mul(lying);
 		const snow = snowAt(root, share);
 		const track = (this.trackNode.sample(coord) as unknown as Vec4).r;
-		// (the few kept in deep snow stand well above it : no tip level with its surface)
+		// (the snow rising, the grass goes down into it, each blade a little early or late : taken out one by one, the last
+		// of them looked like splinters)
 		const deepSnow = smoothstep(0.24, 0.6, snow);
-		const buried = mix(float(1), random(18).mul(0.35).add(0.6), deepSnow).mul(float(1).sub(track.mul(0.3)));
+		const sunk = smoothstep(0.1, 0.46, snow.add(random(18).sub(0.5).mul(0.14)).add(track.mul(deepSnow).mul(0.3)));
+		const buried = float(1)
+			.sub(sunk)
+			.mul(float(1).sub(track.mul(0.3)));
 		const bladeLength = fullLength.mul(keptLength).mul(inside).mul(growing).mul(buried);
 
 		const combAngle = clump.g.mul(Math.PI * 3.2).add(random(4).sub(0.5).mul(2.2));
@@ -459,7 +457,7 @@ export class Grass {
 			.mul(float(1).sub(pow(t, 1.6)).mul(0.92).add(0.08))
 			.mul(sqrt(lengthScale.max(0.2)))
 			.mul(mix(sqrt(keptLength).max(0.45), float(1.15), under))
-			.mul(mix(float(1), float(0.62), deepSnow))
+			.mul(float(1).sub(sunk.mul(0.75)))
 			.mul(saturate(growing.mul(4)))
 			// (fewer are kept away : the survivors widen to cover as much)
 			.mul(float(1).div(sqrt(kept)).min(2.2))
@@ -472,7 +470,7 @@ export class Grass {
 			.add(spread.mul(side.mul(width)));
 		// (those that do not stand are folded into a point : nothing of them is drawn)
 		material.positionNode = world.mul(
-			this.standing(cell as Vec2, snow, press as unknown as Vec4, track as Float).mul(step(1e-4, grown))
+			this.standing(cell as Vec2, press as unknown as Vec4, sunk).mul(step(1e-4, grown))
 		);
 
 		const normal = normalize(cross(right, tangent));
@@ -503,17 +501,20 @@ export class Grass {
 			.mul(smoothstep(0.35, 1, t))
 			.mul(random(13).mul(0.6).add(0.4));
 		// (no frost or snow under a sheet : white tips bristling in its shadow read as a flicker)
-		const albedo = mix(dried, vec3(0.8, 0.9, 1.02), frost.max(snow.mul(0.75)).mul(float(1).sub(under))).mul(
-			float(1).sub(under.mul(0.3))
-		);
+		const albedo = mix(
+			dried,
+			vec3(0.8, 0.9, 1.02),
+			frost.max(snow.mul(0.75)).max(sunk).mul(float(1).sub(under))
+		).mul(float(1).sub(under.mul(0.3)));
 
-		const occlusion = mix(mix(float(0.14), float(0.62), opened), float(1), smoothstep(0, 0.85, t)).mul(
+		// (going down into the snow, a blade is lit as it is, white down to its foot : it melts into it)
+		const occlusion = mix(mix(float(0.14), float(0.62), opened), float(1), smoothstep(0, 0.85, t).max(sunk)).mul(
 			press.g.mul(0.5).add(0.5)
 		);
 		const canopy = mix(
 			mix(float(0.3), float(1), smoothstep(0.15, 0.9, t.add(random(14).sub(0.5).mul(0.7)))),
 			float(1),
-			opened.mul(0.75)
+			opened.mul(0.75).max(sunk)
 		);
 		const sunlit = press.g.mul(dapple(world)).mul(canopy);
 

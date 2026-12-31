@@ -44,6 +44,7 @@ import {
 	bloomShare,
 	cellRandom,
 	cellRandomAt,
+	clearOfSnow,
 	dapple,
 	fieldInside,
 	fieldUV,
@@ -57,6 +58,7 @@ import {
 	seasonShare,
 	seasonValue,
 	snowAt,
+	snowCover,
 	u,
 	underHeld
 } from '../shared';
@@ -828,9 +830,12 @@ export class Litter {
 		// (closing slowly as the season turns, the new ones opening as slowly)
 		const turning = smoothstep(0.02, 0.9, bloom.sub(0.5).abs().mul(2));
 		// (there or not, whole : any share kept for good, by its chance or the snow's edge, left a sprig of lavender the size
-		// of a daisy. The snow's is only as wide as it takes to close it as it comes ; a print lays it over : `laidUnder`)
+		// of a daisy. A print lays it over : `laidUnder`)
+		const cover = snowCover(seed);
 		const present = step(FLOWER_THRESHOLD, chance.sub(random(3).mul(0.85)))
-			.mul(smoothstep(0.12, 0.1, snowAt(seed, share)))
+			.mul(clearOfSnow(seed, cover))
+			// (the last season's, where its own snow lay, stay buried as it melts)
+			.mul(step(snowAt(seed, after, cover), 0.11))
 			.mul(inside)
 			.mul(turning)
 			.mul(smoothstep(0, 0.22, u.lawnLife.mul(1.5).sub(random(19).mul(0.7))));

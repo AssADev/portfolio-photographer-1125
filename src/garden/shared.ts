@@ -232,7 +232,8 @@ export const lawnWords = [uniform(new Vector4(0, 0, 1, 1)), uniform(new Vector4(
 /** How far the drifts come down under the words written on the lawn */
 const WORDS_BARE = 0.5;
 
-export const snowAt = (ground: Vec2, share: Float) => {
+/** Where the snow lies once winter is there (0..1) */
+export const snowCover = (ground: Vec2) => {
 	const drifts = sampleNoise(ground.mul(0.075).add(vec2(0.31, 0.77)))
 		.g.mul(0.72)
 		.add(sampleNoise(ground.mul(0.29)).r.mul(0.28));
@@ -243,9 +244,19 @@ export const snowAt = (ground: Vec2, share: Float) => {
 			return exp(dot(off, off).negate()) as Float;
 		})
 		.reduce((most, each) => max(most, each) as Float);
-	return (seasonValue('snow', share) as Float).mul(
-		smoothstep(0.4, 0.62, drifts.sub(written.mul(u.wordsBare).mul(WORDS_BARE)))
-	);
+	return smoothstep(0.4, 0.62, drifts.sub(written.mul(u.wordsBare).mul(WORDS_BARE))) as Float;
+};
+
+export const snowAt = (ground: Vec2, share: Float, cover = snowCover(ground)) =>
+	(seasonValue('snow', share) as Float).mul(cover);
+
+/**
+ * How much of a flower the snow leaves (0 : none, buried). There or not, whole, by where the snow of a season lies ; from
+ * one season to the next it closes, or opens, all along the front's passing (by how deep the snow is, it went out at once)
+ */
+export const clearOfSnow = (ground: Vec2, cover = snowCover(ground)) => {
+	const clear = (share: number) => smoothstep(0.12, 0.1, snowAt(ground, float(share), cover));
+	return mix(clear(0), clear(1), smoothstep(0.05, 0.75, seasonShare(ground))) as Float;
 };
 
 export const GROWTH_BAND = 0.42;
