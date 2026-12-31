@@ -14,5 +14,10 @@ defineProps<{ price: string }>();
 	margin-inline: 0.06em;
 	font-size: 0.5em;
 	line-height: 0;
+
+	// (an empty one is left before it as its line is told apart : its margins moved it aside)
+	&:empty {
+		display: none;
+	}
 }
 </style>

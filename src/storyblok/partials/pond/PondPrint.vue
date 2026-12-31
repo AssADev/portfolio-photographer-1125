@@ -50,6 +50,7 @@ const widths = [320, ...PROJECT_WIDTHS.filter((width) => width <= 1440)];
 		@pointerleave="onLeave"
 	>
 		<img
+			v-develop
 			class="pond-print-photo"
 			:src="storyblokImage(picture.file, 768)"
 			:srcset="storyblokSrcset(picture.file, widths)"

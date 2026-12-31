@@ -12,11 +12,12 @@
 
 // (never `text-wrap: pretty` on them : taken apart, they would not break at the same words)
 
-// The words coming on the pond (`pondWords`), each line behind its own edge : room round it for its letters' tails. Cut
-// this way it takes no room : the words do not move once their lines are put back together
+// The words coming on the pond (`pondWords`), each line behind its own edge : room round it for its letters' tails (as
+// low as a « ç », as far out as an italic « j » that starts a line). Cut this way it takes no room : the words do not
+// move once their lines are put back together
 .pond-words-mask {
 	overflow: visible !important;
-	clip-path: inset(-0.14em -0.1em -0.2em);
+	clip-path: inset(-0.14em -0.1em -0.34em -0.35em);
 }
 
 // (a word on its own while the lines are told apart : its width, rounded up by 1/64 px, given back, else the last word of

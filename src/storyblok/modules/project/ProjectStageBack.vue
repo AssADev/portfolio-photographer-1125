@@ -249,7 +249,7 @@ defineExpose({ enter });
 	font-style: italic;
 	line-height: 1;
 	letter-spacing: -0.01em;
-	clip-path: inset(-0.1em -0.3em -0.2em);
+	clip-path: inset(-0.1em -0.3em -0.25em);
 
 	> span {
 		display: inline-block;

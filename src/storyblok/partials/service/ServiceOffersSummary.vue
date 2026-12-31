@@ -277,8 +277,8 @@ onBeforeUnmount(() => {
 	max-width: 8em;
 
 	// (cut under its letters' tails)
-	padding-bottom: 0.2em;
-	margin: 0 0 -0.2em;
+	padding-bottom: 0.25em;
+	margin: 0 0 -0.25em;
 	overflow: hidden;
 	font-size: 52px;
 	line-height: 1;

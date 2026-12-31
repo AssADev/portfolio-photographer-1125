@@ -6,9 +6,19 @@ import { animations } from '#utils/Animations.ts';
 /** Between two lines (s) */
 const LINE_APART = 0.09;
 
-/** How lines move : on arriving, then from one text to another (those going and those coming alike) */
-const ARRIVING = { duration: 1.1, ease: 'power4.out', stagger: LINE_APART };
-export const TURNING = { duration: 0.95, ease: 'power3.inOut', stagger: 0.06 };
+/**
+ * How lines move : on arriving, then from one text to another (those going and those coming alike). `level` : how they
+ * turn upright meanwhile, there while they still rise. On a card that leans, a line that turns at all, or on a layer of
+ * its own (`force3D`), is held up to a pixel aside : let go of once settled, its words jumped
+ */
+const ARRIVING = {
+	rise: { duration: 1.1, ease: 'power4.out', stagger: LINE_APART, force3D: false },
+	level: { duration: 0.5, ease: 'power2.out' }
+};
+export const TURNING = {
+	rise: { duration: 0.95, ease: 'power3.inOut', stagger: 0.06, force3D: false },
+	level: { duration: 0.68, ease: 'power3.inOut' }
+};
 
 /** Out of sight, under its foot or over its head : how far (% of its height), and how much it is turned (deg) */
 const AWAY = 145;
@@ -40,6 +50,20 @@ const splitLines = (words: ArrayLike<Element>) => {
 const know = (elements: ArrayLike<Element>) =>
 	Array.from(elements).forEach((element) => gsap.getProperty(element, 'x'));
 
+/** Its lines, hidden from now on, come : put back together once they are all there */
+const raise = (
+	timeline: gsap.core.Timeline,
+	split: SplitText,
+	at: number,
+	{ rise, level }: typeof ARRIVING,
+	stagger = rise.stagger
+) => {
+	gsap.set(split.lines, { yPercent: AWAY, rotation: TURNED, transformOrigin });
+	timeline
+		.to(split.lines, { yPercent: 0, ...rise, stagger, onComplete: () => split.revert() }, at)
+		.to(split.lines, { rotation: 0, ...rise, ...level, stagger }, at);
+};
+
 /**
  * Words coming on the pond : their lines rise one after the other, each from under its own foot, added to `timeline` at `at` (s) ; hidden until then
  */
@@ -50,10 +74,8 @@ export const writeWords = (
 	motion: typeof ARRIVING = ARRIVING
 ) => {
 	const split = splitLines(words);
-	const { lines } = split;
-	know(lines);
-	gsap.set(lines, { yPercent: AWAY, rotation: TURNED, transformOrigin });
-	timeline.to(lines, { yPercent: 0, rotation: 0, ...motion, onComplete: () => split.revert() }, at);
+	know(split.lines);
+	raise(timeline, split, at, motion);
 	return split;
 };
 
@@ -78,11 +100,7 @@ const compose = (timeline: gsap.core.Timeline, root: HTMLElement) => {
 		const over = lines.filter((line) => line.compareDocumentPosition(element) === Node.DOCUMENT_POSITION_FOLLOWING);
 		return at + over.length * apart;
 	};
-	if (lines.length) {
-		gsap.set(lines, { yPercent: AWAY, rotation: TURNED, transformOrigin });
-		const motion = { ...ARRIVING, stagger: apart, onComplete: () => split.revert() };
-		timeline.to(lines, { yPercent: 0, rotation: 0, ...motion }, at);
-	}
+	if (lines.length) raise(timeline, split, at, ARRIVING, apart);
 	root.querySelectorAll(RULE).forEach((rule) => {
 		gsap.set(rule, { '--drawn': 0 });
 		timeline.to(rule, { '--drawn': 1, duration: 1.3, ease: 'power3.out' }, after(rule));
@@ -137,7 +155,7 @@ export const clearWords = (
 	timeline: gsap.core.Timeline,
 	words: ArrayLike<Element> | SplitText,
 	at: number,
-	motion: gsap.TweenVars = TURNING
+	motion: gsap.TweenVars = TURNING.rise
 ) => {
 	const split = words instanceof SplitText ? words : splitLines(words);
 	know(split.lines);

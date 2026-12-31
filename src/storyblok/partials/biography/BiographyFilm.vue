@@ -108,6 +108,7 @@ onBeforeUnmount(() => {
 	>
 		<span v-if="film.photo" ref="photo" class="biography-film-photo">
 			<img
+				v-develop
 				v-bind="storyblokSources(film.photo.file, 480, 768)"
 				:width="film.photo.width"
 				:height="film.photo.height"
@@ -121,6 +122,7 @@ onBeforeUnmount(() => {
 			<span class="biography-film-screen">
 				<img
 					v-if="film.poster"
+					v-develop
 					v-bind="storyblokSources(film.poster, 480, 768)"
 					alt=""
 					loading="lazy"

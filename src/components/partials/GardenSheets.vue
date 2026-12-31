@@ -130,6 +130,7 @@ onBeforeUnmount(() => unsubscribe?.());
 				@click="$emit('follow', $event, item)"
 			>
 				<img
+					v-develop
 					class="garden-sheets-photo"
 					:src="thumbnails[index]"
 					:width="item.width"
