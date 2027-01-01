@@ -1,4 +1,15 @@
 ---
+import { transform as sbTransform } from 'unpic/providers/storyblok';
+
+import { brand } from '#utils/brand.ts';
+
+import ExtendedTags from '#components/widgets/Head/ExtendedTags.astro';
+import Favicon from '#components/widgets/Head/Favicon.astro';
+import LanguageAlternatesTags from '#components/widgets/Head/LanguageAlternatesTags.astro';
+import OpenGraphBasicTags from '#components/widgets/Head/OpenGraphBasicTags.astro';
+import OpenGraphOptionalTags from '#components/widgets/Head/OpenGraphOptionalTags.astro';
+import TwitterTags from '#components/widgets/Head/TwitterTags.astro';
+
 import type { StoryblokAsset, StoryblokSEO } from '#types/component-types-sb.js';
 import type { ExtendedTagsType, LanguageAlternate } from '#types/seo.ts';
 
@@ -22,14 +33,6 @@ type Props = {
 	localeAlternates?: string[];
 };
 
-import ExtendedTags from '#components/widgets/Head/ExtendedTags.astro';
-import Favicon from '#components/widgets/Head/Favicon.astro';
-import LanguageAlternatesTags from '#components/widgets/Head/LanguageAlternatesTags.astro';
-import OpenGraphBasicTags from '#components/widgets/Head/OpenGraphBasicTags.astro';
-import OpenGraphOptionalTags from '#components/widgets/Head/OpenGraphOptionalTags.astro';
-import TwitterTags from '#components/widgets/Head/TwitterTags.astro';
-import { transform as sbTransform } from 'unpic/providers/storyblok';
-
 const {
 	seo,
 	storyTitle,
@@ -47,13 +50,12 @@ const {
 	localeAlternates
 } = Astro.props;
 
-const { titleTemplate, defaultTitle, defaultDescription, defaultImage, favicon, identity } = Astro.locals.siteConfig;
+const { titleTemplate, defaultTitle, defaultDescription, identity } = Astro.locals.siteConfig;
 
 const pageTitle = seo?.title || storyTitle;
 // (a title written in the SEO block wins over the one made from the data, unless it only repeats the story's name)
 const writtenTitle = !!seo?.title?.trim() && seo.title.trim() !== storyTitle?.trim();
-const title =
-	(!writtenTitle && fallbackTitle) || (pageTitle ? titleTemplate.replace(/%s/g, pageTitle) : defaultTitle);
+const title = (!writtenTitle && fallbackTitle) || (pageTitle ? titleTemplate.replace(/%s/g, pageTitle) : defaultTitle);
 
 /**
  * Past about 160 characters, the search engines cut a description : only its first sentences that fit are kept (or, if
@@ -75,15 +77,17 @@ const fit = (text?: string) => {
 };
 const description = fit(seo?.description || fallbackDescription || defaultDescription);
 
+const baseUrl = Astro.site ?? Astro.url;
+
 // Open Graph image (1200x630, the recommended size for the social networks) :
 const OG_IMAGE_SIZE = { width: 1200, height: 630 };
-const ogImageAsset = seo?.og_image?.filename ? seo.og_image : fallbackImage?.filename ? fallbackImage : defaultImage;
-const ogImage = ogImageAsset?.filename ? sbTransform(ogImageAsset.filename, OG_IMAGE_SIZE) : undefined;
+const ogImageAsset = seo?.og_image?.filename ? seo.og_image : fallbackImage;
+const ogImage =
+	(ogImageAsset?.filename && sbTransform(ogImageAsset.filename, OG_IMAGE_SIZE)) || new URL(brand.share, baseUrl).href;
 // The alt texts of the assets are generated from their filename when empty, so the title is more relevant here :
 const ogImageAlt = seo?.og_title || title;
 
 // Canonical URL : without query string (e.g. tracking parameters) nor trailing slash, to avoid duplicates :
-const baseUrl = Astro.site ?? Astro.url;
 const pathname = Astro.url.pathname.replace(/\/+$/, '') || '/';
 const canonicalUrl = canonical ? canonical.toString() : new URL(pathname, baseUrl).href;
 
@@ -108,9 +112,9 @@ const robots = noindex
 	title={seo?.og_title || title}
 	type={type}
 	image={ogImage}
-	imageWidth={ogImage ? OG_IMAGE_SIZE.width : undefined}
-	imageHeight={ogImage ? OG_IMAGE_SIZE.height : undefined}
-	imageAlt={ogImage ? ogImageAlt : undefined}
+	imageWidth={OG_IMAGE_SIZE.width}
+	imageHeight={OG_IMAGE_SIZE.height}
+	imageAlt={ogImageAlt}
 	url={canonicalUrl}
 />
 <OpenGraphOptionalTags
@@ -124,9 +128,9 @@ const robots = noindex
 	title={seo?.og_title || title}
 	description={fit(seo?.og_description) || description}
 	image={ogImage}
-	imageAlt={ogImage ? ogImageAlt : undefined}
+	imageAlt={ogImageAlt}
 />
 
 {extend && <ExtendedTags {...extend} />}
 {!noindex && languageAlternates && <LanguageAlternatesTags languageAlternates={languageAlternates} />}
-{favicon?.filename && <Favicon src={favicon.filename} />}
+<Favicon />

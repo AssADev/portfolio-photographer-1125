@@ -2,6 +2,7 @@
 import type { ISbStoryData } from '@storyblok/astro';
 import { transform as sbTransform } from 'unpic/providers/storyblok';
 
+import { brand } from '#utils/brand.ts';
 import { business } from '#utils/business.ts';
 import locales from '#utils/locales.json';
 import { richTextToPlainText } from '#utils/richTextToPlainText.ts';
@@ -35,8 +36,7 @@ type Props = {
 type Node = Record<string, unknown>;
 
 const { story, language, locale } = Astro.props;
-const { identity, email, socials, menuLinks, defaultDescription, defaultImage, favicon, faqSections } =
-	Astro.locals.siteConfig;
+const { identity, email, socials, menuLinks, defaultDescription, faqSections } = Astro.locals.siteConfig;
 
 const site = Astro.site ?? new URL(Astro.url.origin);
 const homeUrl = getLocalizedUrl(site, language, '');
@@ -91,8 +91,8 @@ const graph: Node[] = [
 		description: defaultDescription,
 		url: homeUrl,
 		email: email || undefined,
-		image: defaultImage?.filename ? sbTransform(defaultImage.filename, { width: 1200, height: 630 }) : undefined,
-		logo: favicon?.filename ? `${favicon.filename}/m/512x512/filters:format(png)` : undefined,
+		image: absoluteUrl(brand.share),
+		logo: absoluteUrl(brand.logo),
 		sameAs,
 		areaServed,
 		address: { '@type': 'PostalAddress', addressRegion: business.region, addressCountry: business.country },
