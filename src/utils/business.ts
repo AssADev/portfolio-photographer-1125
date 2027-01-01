@@ -9,8 +9,8 @@ export const business = {
 	country: 'FR',
 	currency: 'EUR',
 	/**
-	 * URL of the Google Business Profile (e.g. https://maps.app.goo.gl/...), highly recommended for the local SEO.
+	 * URL of the Google Business Profile, by its own id (the short links to share are only redirects to it).
 	 * It's added to the `sameAs` of the structured data.
 	 */
-	googleBusinessProfile: undefined as string | undefined
+	googleBusinessProfile: 'https://www.google.com/search?kgmid=/g/11zz0k__xp'
 };
