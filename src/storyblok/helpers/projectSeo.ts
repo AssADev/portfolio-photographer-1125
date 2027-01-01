@@ -66,9 +66,12 @@ export const sessionOf = (slug: string | undefined, language: string) => KINDS[s
 export const inCities = (language: string) =>
 	`${isFrench(language) ? 'à' : 'in'} ${business.areaServed.join(isFrench(language) ? ' et ' : ' and ')}`;
 
+/** Whether a title says one of the cities of the sessions */
+export const saysCity = (title: string) => business.areaServed.some((city) => title.includes(city));
+
 /** A title, the cities after it (« Photographe de portraits à Metz et Nancy ») : as it is, if it says one already */
 export const withCities = (title: string, language: string) =>
-	business.areaServed.some((city) => title.includes(city)) ? title : `${title} ${inCities(language)}`;
+	saysCity(title) ? title : `${title} ${inCities(language)}`;
 
 export type ProjectSeo = {
 	name: string;

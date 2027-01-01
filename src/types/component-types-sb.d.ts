@@ -51,7 +51,7 @@ export interface StoryblokBiographyStrangersPortraitsExplanation {
 
 export interface StoryblokBiographyStrangersPortraitsVideo {
 	link: Exclude<StoryblokMultilink, { linktype?: 'email' } | { linktype?: 'asset' }>;
-	thumbnail: StoryblokAsset;
+	thumbnail?: StoryblokAsset;
 	video: StoryblokAsset;
 	component: 'BiographyStrangersPortraitsVideo';
 	_uid: string;

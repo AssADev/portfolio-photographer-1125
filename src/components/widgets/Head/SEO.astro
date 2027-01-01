@@ -13,6 +13,8 @@ import TwitterTags from '#components/widgets/Head/TwitterTags.astro';
 import type { StoryblokAsset, StoryblokSEO } from '#types/component-types-sb.js';
 import type { ExtendedTagsType, LanguageAlternate } from '#types/seo.ts';
 
+import { saysCity } from '#storyblok/helpers/projectSeo.ts';
+
 type Props = {
 	seo?: StoryblokSEO;
 	storyTitle?: string;
@@ -55,7 +57,9 @@ const { titleTemplate, defaultTitle, defaultDescription, identity } = Astro.loca
 const pageTitle = seo?.title || storyTitle;
 // (a title written in the SEO block wins over the one made from the data, unless it only repeats the story's name)
 const writtenTitle = !!seo?.title?.trim() && seo.title.trim() !== storyTitle?.trim();
-const title = (!writtenTitle && fallbackTitle) || (pageTitle ? titleTemplate.replace(/%s/g, pageTitle) : defaultTitle);
+// (one that says the city already is whole : the template, which ends on it, is not for it)
+const wholeTitle = pageTitle && (saysCity(pageTitle) ? pageTitle : titleTemplate.replace(/%s/g, pageTitle));
+const title = (!writtenTitle && fallbackTitle) || wholeTitle || defaultTitle;
 
 /**
  * Past about 160 characters, the search engines cut a description : only its first sentences that fit are kept (or, if
