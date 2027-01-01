@@ -2,7 +2,6 @@
 import { type ISbStoryData, type SbBlokData } from '@storyblok/astro';
 import StoryblokComponent from '@storyblok/astro/StoryblokComponent.astro';
 
-import { homePath } from '#utils/homePath.ts';
 import locales from '#utils/locales.json';
 import parseUrl from '#utils/parseUrl.ts';
 
@@ -15,7 +14,7 @@ import { AppError } from '#lib/AppError.ts';
 import fetchStory from '#storyblok/helpers/fetchStory.ts';
 import getSiteConfig from '#storyblok/helpers/getSiteConfig.ts';
 import { getPagePaths } from '#storyblok/helpers/getStoryblokLinks.ts';
-import { HOME_SLUG } from '#storyblok/helpers/specialSlugs.ts';
+import { HOME_SLUG, pagesNotIndexed } from '#storyblok/helpers/specialSlugs.ts';
 
 // The pages the build writes (in development, any address is tried) :
 export const getStaticPaths = async () =>
@@ -63,11 +62,8 @@ try {
 	Astro.response.status = error.statusCode;
 	return Astro.rewrite(error.redirectPath);
 }
-
-// The services are listed in the menu, each with its own page : their old list leads to the home
-if (story.content.component === 'Services') return Astro.redirect(homePath(language), 301);
 ---
 
-<BaseLayout language={language} story={story} noindex={story.content.component === 'Links'}>
+<BaseLayout language={language} story={story} noindex={pagesNotIndexed.includes(story.content.component)}>
 	<StoryblokComponent blok={story.content as PageContentTypes & SbBlokData} />
 </BaseLayout>

@@ -1,11 +1,11 @@
 import type {
 	StoryblokBiography,
 	StoryblokHome,
+	StoryblokLegal,
 	StoryblokLinks,
 	StoryblokProject,
-	StoryblokService,
-	StoryblokServices
+	StoryblokService
 } from './component-types-sb';
 
 export type PageContentTypes =
-	StoryblokBiography | StoryblokHome | StoryblokLinks | StoryblokProject | StoryblokService | StoryblokServices;
+	StoryblokBiography | StoryblokHome | StoryblokLegal | StoryblokLinks | StoryblokProject | StoryblokService;

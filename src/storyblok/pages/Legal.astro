@@ -1,0 +1,138 @@
+---
+import { type StoryblokRichTextInput, renderRichText } from '@storyblok/astro';
+
+import { getState } from '#utils/astro-state.ts';
+import { t } from '#utils/i18n.ts';
+import locales from '#utils/locales.json';
+import { typesetDoc } from '#utils/typeset.ts';
+
+import type { StoryblokLegal, StoryblokRichtext } from '#types/component-types-sb.js';
+
+/**
+ * What the law asks for (the legal notice, the privacy) : a page of plain text, on the site's paper, neither the garden
+ * nor the pond under it. In its texts, `{email}` is the site's own address, a link.
+ */
+type Props = { blok: StoryblokLegal };
+
+const { title, sections, updated } = Astro.props.blok;
+const language = getState('language', locales[0]) as string;
+
+const { email } = Astro.locals.siteConfig;
+const mail = `<a href="mailto:${email}">${email}</a>`;
+const said = (text: StoryblokRichtext) =>
+	renderRichText((language === 'fr' ? typesetDoc(text) : text) as StoryblokRichTextInput)
+		.replaceAll('<p>', '<p data-written>')
+		.replaceAll('target="_blank"', 'target="_blank" rel="noopener noreferrer"')
+		.replaceAll('{email}', mail);
+const date = new Date(updated).toLocaleDateString(language, { dateStyle: 'long' });
+
+// (its last word in italics, as the titles of the pond)
+const heading = title.replace(/ (\S+)$/, ' <em>$1</em>');
+---
+
+<article class="legal">
+	<h1 data-written set:html={heading} />
+	{sections.map((section) => (
+		<section data-rule>
+			<h2 data-written>{section.title}</h2>
+			<div class="legal-text" set:html={said(section.text)} />
+		</section>
+	))}
+	<footer data-rule>
+		<p data-written>{t('legalUpdated', { date }, language)}</p>
+	</footer>
+</article>
+
+{/* (inside the page : outside it, a page come to from another was swapped in without it, its words never coming) */}
+<script>
+	import { startLegalPassages } from '#utils/legalPassage.ts';
+
+	startLegalPassages();
+</script>
+
+<style lang="scss">
+	.legal {
+		visibility: hidden;
+		padding: clamp(88px, 17vh, 190px) var(--gutter) calc(var(--header-height) + var(--gutter) * 2 + 48px);
+		color: $ink;
+
+		// (never left so, were its script not to come : `BaseLayout`)
+		animation: show-app 0s 6s forwards;
+
+		// (its lines ready to come : `legalPassage`)
+		&:global(.is-here) {
+			visibility: visible;
+		}
+
+		@media (scripting: none) {
+			visibility: visible;
+		}
+	}
+
+	h1 {
+		@include romie(400, none, -0.03em);
+
+		margin-bottom: clamp(56px, 8vw, 128px);
+		font-size: clamp(48px, 11.6vw, 230px);
+		line-height: 1;
+
+		:global(em) {
+			font-style: italic;
+		}
+	}
+
+	section,
+	footer {
+		@include drawn-rule($opacity: 0.2);
+
+		display: grid;
+		gap: 18px var(--gutter);
+		padding-block: 28px 44px;
+
+		@include mq(tablet) {
+			grid-template-columns: 5fr 7fr;
+			padding-block: 34px 72px;
+		}
+	}
+
+	h2 {
+		@include romie(400, none, -0.01em);
+
+		font-size: clamp(26px, 2.5vw, 44px);
+		line-height: 1.1;
+	}
+
+	.legal-text {
+		max-width: 620px;
+
+		:global(p) {
+			@include roobert(400);
+
+			font-size: clamp(16px, 1.25vw, 20px);
+			line-height: 1.55;
+			color: rgba($ink, 0.82);
+
+			& + :global(p) {
+				margin-top: 1em;
+			}
+		}
+
+		:global(a) {
+			color: $ink;
+			text-decoration: underline;
+			text-decoration-thickness: 1px;
+			text-underline-offset: 0.25em;
+		}
+	}
+
+	footer {
+		align-items: baseline;
+		padding-bottom: 0;
+
+		p {
+			@include roobert-14;
+
+			color: rgba($ink, 0.72);
+		}
+	}
+</style>

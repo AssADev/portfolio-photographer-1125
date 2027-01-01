@@ -7,7 +7,6 @@ import type { Event, Product } from '#types/externals.ts';
 export interface StoryblokBiography {
 	SEO: StoryblokSEO[];
 	body?: (
-		| StoryblokBiographyCopyright
 		| StoryblokBiographyHero
 		| StoryblokBiographyStrangersPortraits
 		| StoryblokHomeLayout
@@ -15,29 +14,15 @@ export interface StoryblokBiography {
 		| StoryblokLinksMaterials
 		| StoryblokOtherServices
 		| StoryblokProjectLayout
-		| StoryblokProjectsMarquee
 		| StoryblokProjectTestimonial
-		| StoryblokQuotes
 		| StoryblokServiceFAQ
 		| StoryblokServiceOffersComparison
 		| StoryblokServiceProjectsExample
 		| StoryblokServiceProjectsHighlight
-		| StoryblokServicesHero
-		| StoryblokServicesHighlight
-		| StoryblokServicesItem
 		| StoryblokServiceTestimonials
 		| StoryblokSteps
 	)[];
 	component: 'Biography';
-	_uid: string;
-}
-
-export interface StoryblokBiographyCopyright {
-	label: string;
-	title: StoryblokRichtext;
-	cursorProjects?: boolean;
-	circularStar?: boolean;
-	component: 'BiographyCopyright';
 	_uid: string;
 }
 
@@ -46,7 +31,6 @@ export interface StoryblokBiographyHero {
 	description: string;
 	titleDescriptionAndCta?: StoryblokTitleDescriptionAndCta[];
 	picturePrimary: StoryblokAsset;
-	pictureSecondary: StoryblokAsset;
 	component: 'BiographyHero';
 	_uid: string;
 }
@@ -54,7 +38,6 @@ export interface StoryblokBiographyHero {
 export interface StoryblokBiographyStrangersPortraits {
 	title: StoryblokRichtext;
 	sections?: (StoryblokBiographyStrangersPortraitsExplanation | StoryblokBiographyStrangersPortraitsVideo)[];
-	copyright?: StoryblokBiographyCopyright[];
 	component: 'BiographyStrangersPortraits';
 	_uid: string;
 }
@@ -71,13 +54,6 @@ export interface StoryblokBiographyStrangersPortraitsVideo {
 	thumbnail: StoryblokAsset;
 	video: StoryblokAsset;
 	component: 'BiographyStrangersPortraitsVideo';
-	_uid: string;
-}
-
-export interface StoryblokEmail {
-	label: string;
-	link: Exclude<StoryblokMultilink, { linktype?: 'asset' }>;
-	component: 'Email';
 	_uid: string;
 }
 
@@ -121,7 +97,6 @@ export interface StoryblokHome {
 	SEO: StoryblokSEO[];
 	hero: StoryblokHomeHero[];
 	body?: (
-		| StoryblokBiographyCopyright
 		| StoryblokBiographyHero
 		| StoryblokBiographyStrangersPortraits
 		| StoryblokHomeLayout
@@ -129,16 +104,11 @@ export interface StoryblokHome {
 		| StoryblokLinksMaterials
 		| StoryblokOtherServices
 		| StoryblokProjectLayout
-		| StoryblokProjectsMarquee
 		| StoryblokProjectTestimonial
-		| StoryblokQuotes
 		| StoryblokServiceFAQ
 		| StoryblokServiceOffersComparison
 		| StoryblokServiceProjectsExample
 		| StoryblokServiceProjectsHighlight
-		| StoryblokServicesHero
-		| StoryblokServicesHighlight
-		| StoryblokServicesItem
 		| StoryblokServiceTestimonials
 		| StoryblokSteps
 	)[];
@@ -167,7 +137,6 @@ export interface StoryblokHomeLayout {
 		| 'layout-eight'
 		| 'layout-nine'
 		| 'layout-ten';
-	isReversed?: boolean;
 	component: 'HomeLayout';
 	_uid: string;
 }
@@ -233,10 +202,25 @@ export interface StoryblokLabelLink {
 	_uid: string;
 }
 
+export interface StoryblokLegal {
+	SEO: StoryblokSEO[];
+	title: string;
+	updated: string;
+	sections: StoryblokLegalSection[];
+	component: 'Legal';
+	_uid: string;
+}
+
+export interface StoryblokLegalSection {
+	title: string;
+	text: StoryblokRichtext;
+	component: 'LegalSection';
+	_uid: string;
+}
+
 export interface StoryblokLinks {
 	SEO: StoryblokSEO[];
 	body?: (
-		| StoryblokBiographyCopyright
 		| StoryblokBiographyHero
 		| StoryblokBiographyStrangersPortraits
 		| StoryblokHomeLayout
@@ -244,16 +228,11 @@ export interface StoryblokLinks {
 		| StoryblokLinksMaterials
 		| StoryblokOtherServices
 		| StoryblokProjectLayout
-		| StoryblokProjectsMarquee
 		| StoryblokProjectTestimonial
-		| StoryblokQuotes
 		| StoryblokServiceFAQ
 		| StoryblokServiceOffersComparison
 		| StoryblokServiceProjectsExample
 		| StoryblokServiceProjectsHighlight
-		| StoryblokServicesHero
-		| StoryblokServicesHighlight
-		| StoryblokServicesItem
 		| StoryblokServiceTestimonials
 		| StoryblokSteps
 	)[];
@@ -273,18 +252,8 @@ export interface StoryblokLinksHero {
 export interface StoryblokLinksMaterials {
 	title?: StoryblokRichtext;
 	description?: string;
-	materials?: (
-		StoryblokLinksMaterialsItemProduct | StoryblokLinksMaterialsItemTitle | StoryblokLinksMaterialsItemEmpty
-	)[];
+	materials?: (StoryblokLinksMaterialsItemProduct | StoryblokLinksMaterialsItemTitle)[];
 	component: 'LinksMaterials';
-	_uid: string;
-}
-
-export interface StoryblokLinksMaterialsItemEmpty {
-	columnNumber?: string;
-	rowNumber?: string;
-	hide?: 'hide-mobile' | 'hide-tablet';
-	component: 'LinksMaterialsItemEmpty';
 	_uid: string;
 }
 
@@ -317,17 +286,10 @@ export interface StoryblokOtherServices {
 	_uid: string;
 }
 
-export interface StoryblokPicture {
-	media: StoryblokAsset;
-	component: 'Picture';
-	_uid: string;
-}
-
 export interface StoryblokProject {
 	SEO: StoryblokSEO[];
 	informations?: StoryblokProjectInformations[];
 	body?: (
-		| StoryblokBiographyCopyright
 		| StoryblokBiographyHero
 		| StoryblokBiographyStrangersPortraits
 		| StoryblokHomeLayout
@@ -335,16 +297,11 @@ export interface StoryblokProject {
 		| StoryblokLinksMaterials
 		| StoryblokOtherServices
 		| StoryblokProjectLayout
-		| StoryblokProjectsMarquee
 		| StoryblokProjectTestimonial
-		| StoryblokQuotes
 		| StoryblokServiceFAQ
 		| StoryblokServiceOffersComparison
 		| StoryblokServiceProjectsExample
 		| StoryblokServiceProjectsHighlight
-		| StoryblokServicesHero
-		| StoryblokServicesHighlight
-		| StoryblokServicesItem
 		| StoryblokServiceTestimonials
 		| StoryblokSteps
 	)[];
@@ -356,7 +313,6 @@ export interface StoryblokProjectInformations {
 	name: StoryblokRichtext;
 	cover: StoryblokAsset;
 	coverMobile: StoryblokAsset;
-	coverMarquee: StoryblokAsset;
 	date: string;
 	location: string;
 	service: (ISbStoryData<StoryblokService> | string)[];
@@ -393,16 +349,7 @@ export interface StoryblokProjectLayout {
 		| 'layout-eight'
 		| 'layout-nine'
 		| 'layout-ten';
-	isReversed?: boolean;
 	component: 'ProjectLayout';
-	_uid: string;
-}
-
-export interface StoryblokProjectsMarquee {
-	title: StoryblokRichtext;
-	description?: string;
-	link?: StoryblokLabelLink[];
-	component: 'ProjectsMarquee';
 	_uid: string;
 }
 
@@ -410,20 +357,6 @@ export interface StoryblokProjectTestimonial {
 	author?: StoryblokRichtext;
 	testimonial: StoryblokRichtext;
 	component: 'ProjectTestimonial';
-	_uid: string;
-}
-
-export interface StoryblokQuotes {
-	quotes?: StoryblokQuotesItem[];
-	cursorProjects?: boolean;
-	circularStar?: boolean;
-	component: 'Quotes';
-	_uid: string;
-}
-
-export interface StoryblokQuotesItem {
-	content: StoryblokRichtext;
-	component: 'QuotesItem';
 	_uid: string;
 }
 
@@ -516,7 +449,6 @@ export interface StoryblokServiceProjectsHighlight {
 export interface StoryblokServices {
 	SEO: StoryblokSEO[];
 	body?: (
-		| StoryblokBiographyCopyright
 		| StoryblokBiographyHero
 		| StoryblokBiographyStrangersPortraits
 		| StoryblokHomeLayout
@@ -524,46 +456,15 @@ export interface StoryblokServices {
 		| StoryblokLinksMaterials
 		| StoryblokOtherServices
 		| StoryblokProjectLayout
-		| StoryblokProjectsMarquee
 		| StoryblokProjectTestimonial
-		| StoryblokQuotes
 		| StoryblokServiceFAQ
 		| StoryblokServiceOffersComparison
 		| StoryblokServiceProjectsExample
 		| StoryblokServiceProjectsHighlight
-		| StoryblokServicesHero
-		| StoryblokServicesHighlight
-		| StoryblokServicesItem
 		| StoryblokServiceTestimonials
 		| StoryblokSteps
 	)[];
 	component: 'Services';
-	_uid: string;
-}
-
-export interface StoryblokServicesHero {
-	title: StoryblokRichtext;
-	subtitle: string;
-	description: string;
-	component: 'ServicesHero';
-	_uid: string;
-}
-
-export interface StoryblokServicesHighlight {
-	service: (ISbStoryData<StoryblokService> | string)[];
-	cover: StoryblokAsset;
-	coverMobile: StoryblokAsset;
-	component: 'ServicesHighlight';
-	_uid: string;
-}
-
-export interface StoryblokServicesItem {
-	service: (ISbStoryData<StoryblokService> | string)[];
-	cover: StoryblokAsset;
-	coverMobile: StoryblokAsset;
-	projects: (ISbStoryData<StoryblokProject> | string)[];
-	isReversed?: boolean;
-	component: 'ServicesItem';
 	_uid: string;
 }
 
@@ -588,25 +489,10 @@ export interface StoryblokServiceTestimonialsItemPicture {
 }
 
 export interface StoryblokSiteConfig {
-	marqueeTitleServiceWithProjects: StoryblokRichtext;
-	marqueeTitleServiceWithoutProjects: StoryblokRichtext;
-	marqueeDescriptionServiceWithProjects: string;
-	marqueeDescriptionSericeWithoutProjects: string;
-	marqueeTitleProjectWithProjects: StoryblokRichtext;
-	marqueeTitleProjectWithoutProjects: StoryblokRichtext;
-	marqueeDescriptionProjectWithProjects: string;
-	marqueeDescriptionProjectWithoutProjects: string;
-	marqueeLink?: StoryblokLabelLink[];
 	serviceBookingFormLink: StoryblokLabelLink[];
-	serviceTestimonialsTitle: string;
-	serviceTestimonialsDescription: string;
-	serviceTestimonialsLink?: StoryblokLabelLink[];
 	serviceOffersTitle: StoryblokRichtext;
 	serviceOffersDescription: string;
 	serviceOffersComparisonTitle: StoryblokRichtext;
-	errorTitle: StoryblokRichtext;
-	errorLink: StoryblokLabelLink[];
-	errorDescription: StoryblokRichtext;
 	identity: string;
 	email: string;
 	socials: StoryblokLabelLink[];
@@ -630,7 +516,6 @@ export interface StoryblokSiteConfig {
 
 export interface StoryblokSteps {
 	steps?: StoryblokStepsItem[];
-	circularStar?: boolean;
 	component: 'Steps';
 	_uid: string;
 }
@@ -655,6 +540,7 @@ export type ContentType =
 	| StoryblokBiography
 	| StoryblokForms
 	| StoryblokHome
+	| StoryblokLegal
 	| StoryblokLinks
 	| StoryblokProject
 	| StoryblokService

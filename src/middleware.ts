@@ -2,7 +2,6 @@ import { onRequest as storyblokMiddleware } from '@storyblok/astro/middleware.ts
 import { defineMiddleware, sequence } from 'astro:middleware';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-import { legal } from '#utils/legal.ts';
 import locales from '#utils/locales.json';
 import parseUrl from '#utils/parseUrl.ts';
 
@@ -26,9 +25,9 @@ const isInternalRoute = (pathname: string) =>
 	specialApiSlugs.some((slug) => pathname === `/${slug}` || pathname.startsWith(`/${slug}/`));
 
 /**
- * The pages made here, not in Storyblok, are known routes : 404, 500, the legal ones
+ * The pages made here, not in Storyblok, are known routes : 404 and 500
  */
-const ownPages = ['404', '500', ...Object.keys(legal[DEFAULT_LOCALE])];
+const ownPages = ['404', '500'];
 const isOwnPage = (pathname: string) => ownPages.includes(pathname.replace(/^\/(?:[a-z]{2}\/)?|\/$/g, ''));
 
 /**

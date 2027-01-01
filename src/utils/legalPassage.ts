@@ -23,7 +23,7 @@ let page: HTMLElement | null = null;
 let coming: SplitText | null = null;
 let gone: Promise<unknown> | null = null;
 
-/** A page of plain text (`LegalLayout`) comes as what is written on the pond does, line by line */
+/** A page of plain text (`Legal`) comes as what is written on the pond does, line by line */
 const arrive = async () => {
 	const root = document.querySelector<HTMLElement>('.legal');
 	if (root === page) return;
