@@ -1,6 +1,6 @@
 {
 	"$schema": "https://unpkg.com/wrangler@4/config-schema.json",
-	// The site online, on Cloudflare : the files of `dist` alone, no code runs there (`npm run deploy`)
+	// The site on Cloudflare : the files of `dist` alone, no code runs there. This one is to try it (`npm run deploy`)
 	"name": "portfolio",
 	"compatibility_date": "2026-12-24",
 	// Its address to try it on, https://portfolio.teogravel.workers.dev : never indexed (`public/_headers`)
@@ -11,5 +11,14 @@
 		"html_handling": "drop-trailing-slash",
 		// The nearest `404.html` : each language has its own
 		"not_found_handling": "404-page"
+	},
+	"env": {
+		// The real one, apart : a try never reaches it (`npm run deploy:prod`, from `env/production` only)
+		"production": {
+			"name": "portfolio-production",
+			"workers_dev": false,
+			"preview_urls": false,
+			"routes": [{ "pattern": "www.teogravel.com/*", "zone_name": "teogravel.com" }]
+		}
 	}
 }

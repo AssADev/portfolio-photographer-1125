@@ -36,9 +36,8 @@ src/assets/locales/*.json
 # Copy of the Storyblok space (`npm run sb:save`) : an address and access keys in it, never to be published
 scripts/storyblok/space/
 
-# Hosting (Cloudflare, and Vercel before it)
+# Hosting (Cloudflare)
 .wrangler
-.vercel
 
 # Performance reports and the phone's adb (tools/perf)
 .perf/

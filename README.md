@@ -48,11 +48,13 @@ My own photography portfolio, which I both **designed** and **developed** from s
 ### Put online
 
 ```bash
-npm run deploy
+npm run deploy       # the test address, https://portfolio.teogravel.workers.dev
+npm run deploy:prod  # the real site, https://www.teogravel.com, from `env/production` only
 ```
 
 Builds the site and sends it to Cloudflare (`wrangler.jsonc`), the first time after `npx wrangler@4 login`. Nothing goes
-online otherwise : neither a push, nor a change in Storyblok.
+online otherwise : neither a push, nor a change in Storyblok. The work is done and tried on `master`, then merged into
+`env/production` to go online.
 
 ### Checks
 
